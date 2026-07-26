@@ -9,7 +9,9 @@ import { ApiClient } from './infra/adapters/api-client';
 import { DefaultTokenProvider } from './infra/adapters/default-token-provider';
 import { HttpSiteRepository } from './infra/adapters/repositories/http-site-repo';
 import { HttpProjectRepository } from './infra/adapters/repositories/http-project-repo';
+import { HttpProjectEventRepository } from './infra/adapters/repositories/http-project-event-repo';
 import { HttpBriefRepository } from './infra/adapters/repositories/http-brief-repo';
+import { HttpKnowledgeBaseRepository } from './infra/adapters/repositories/http-knowledge-base-repo';
 import { HttpChatSessionRepository } from './infra/adapters/repositories/http-chat-session-repo';
 import { HttpContentRepo } from './infra/adapters/http/http-content-repo';
 import { HttpAssetEventRepo } from './infra/adapters/repositories/http-asset-event-repo';
@@ -45,7 +47,9 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     credentialsProvider: config.credentialsProvider,
     sitesRepo: new HttpSiteRepository(apiClient),
     projectsRepo: new HttpProjectRepository(apiClient),
+    projectEventRepo: new HttpProjectEventRepository(httpClient),
     briefRepo: new HttpBriefRepository(apiClient),
+    knowledgeBaseRepo: new HttpKnowledgeBaseRepository(apiClient),
     contentRepo: new HttpContentRepo(apiClient),
     uiUploadCredentialsRepo: new WriterApiAwsUiUploadCredentialsRepo(apiClient),
     assetUploadCredentialsRepo: new WriterApiAssetUploadCredentialsRepo(apiClient),

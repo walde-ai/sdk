@@ -1,20 +1,39 @@
 import { IWaldeWSSession } from '@/sdk/domain/ports/in/walde-ws-session';
 import { WSClientSession } from './ws-client-session';
-import type { BackgroundTaskAgent } from '@walde.ai/ws-protocol';
+import { IWebSocketClient } from '@/sdk/domain/ports/in/web-socket-client';
+import type { BackgroundTaskAgent, ChatAttachment } from '@walde.ai/ws-protocol';
+
+interface WaldeWSSessionParams {
+  session: WSClientSession;
+  client: IWebSocketClient;
+}
 
 export class WaldeWSSession implements IWaldeWSSession {
   private readonly session: WSClientSession;
+  private readonly client: IWebSocketClient;
+  private pendingPong: { resolve: () => void; reject: (error: Error) => void } | null = null;
 
-  constructor(params: { session: WSClientSession }) {
+  constructor(params: WaldeWSSessionParams) {
     this.session = params.session;
+    this.client = params.client;
+    // A transport close while a ping is in flight rejects the pending promise
+    // so the heartbeat provider observes a clean rejection rather than a leak.
+    this.client.onClose(() => {
+      this.rejectPendingPong(new Error('WebSocket closed before pong arrived'));
+    });
   }
 
   async chatNew(params: { message: string; agent: string; projectId: string; briefId: string }): Promise<void> {
     await this.session.send('chat.new', { message: params.message, agent: params.agent, projectId: params.projectId, briefId: params.briefId });
   }
 
-  async chatSend(params: { chatId: string; message: string }): Promise<void> {
-    await this.session.send('chat.send', { chatId: params.chatId, message: params.message });
+  async chatSend(params: { chatId: string; message: string; attachments?: ChatAttachment[]; siteId?: string }): Promise<void> {
+    await this.session.send('chat.send', {
+      chatId: params.chatId,
+      message: params.message,
+      attachments: params.attachments ?? [],
+      siteId: params.siteId ?? '',
+    });
   }
 
   async chatAbort(params: { chatId: string }): Promise<void> {
@@ -33,6 +52,45 @@ export class WaldeWSSession implements IWaldeWSSession {
 
   async taskCancel(params: { taskId: string }): Promise<void> {
     await this.session.send('task.cancel', { taskId: params.taskId });
+  }
+
+  async ping(): Promise<void> {
+    // A subsequent ping() while a previous one is pending rejects the previous
+    // promise with a "superseded" error before opening the new one, so the
+    // heartbeat provider sees a clean rejection rather than a leaked promise.
+    if (this.pendingPong !== null) {
+      const previous = this.pendingPong;
+      this.pendingPong = null;
+      previous.reject(new Error('Ping superseded by a newer ping'));
+    }
+    await this.session.send('ping', {});
+    return new Promise<void>((resolve, reject) => {
+      this.pendingPong = { resolve, reject };
+    });
+  }
+
+  onClose(callback: (code: number, reason: string) => void): void {
+    this.client.onClose(callback);
+  }
+
+  /**
+   * Resolves the pending ping promise, if any. Invoked by the `pong` operation
+   * listener registered on the protocol in `WebSocketSessionFuture.resolve()`.
+   */
+  resolvePendingPong(): void {
+    if (this.pendingPong !== null) {
+      const pending = this.pendingPong;
+      this.pendingPong = null;
+      pending.resolve();
+    }
+  }
+
+  private rejectPendingPong(error: Error): void {
+    if (this.pendingPong !== null) {
+      const pending = this.pendingPong;
+      this.pendingPong = null;
+      pending.reject(error);
+    }
   }
 
   close(): void {

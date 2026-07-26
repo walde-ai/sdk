@@ -33,8 +33,16 @@ export type { FormatPart } from './sdk/domain/entities';
 
 // Brief domain types
 export { Brief } from './sdk/domain/entities/brief';
-export type { BriefEnvelope, BriefState, SectionKey, BriefComment } from './sdk/domain/entities/brief';
+export type { BriefEnvelope, BriefState, SectionKey, BriefComment, Mockup, MockupState, BriefEventType } from './sdk/domain/entities/brief';
+export { MockupHtmlFuture } from './sdk/infra/futures/mockup-html-future';
+
+// Knowledge Base read-path types
+export type {
+  KnowledgeBaseMatch,
+  KnowledgeBaseObjectReference,
+  KnowledgeBaseFetchResult,
+} from './sdk/domain/entities/knowledge-base';
 
 // WebSocket session types for hub chat
-export type { ChatStreamData, ChatStreamEndData, BackgroundTaskAgent, BriefUpdatedData, UiNavData } from '@walde.ai/ws-protocol';
+export type { ChatStreamData, ChatStreamEndData, ChatThinkingData, BackgroundTaskAgent, BriefUpdatedData, UiNavData } from '@walde.ai/ws-protocol';
 export type { IWaldeWSSession } from './sdk/domain/ports/in/walde-ws-session';

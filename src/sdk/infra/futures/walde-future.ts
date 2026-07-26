@@ -28,10 +28,14 @@ export class WaldeFuture extends Future<WaldeFuture, never> {
   }
 
   /**
-   * Get manifest - resolves to actual manifest data
+   * Get manifest - resolves to actual manifest data.
+   *
+   * The content manifest lives at the consolidated `/_walde/manifests/` prefix on the
+   * site origin, not under the content-scoped base, so it is read through the
+   * site-origin HTTP client rather than the content-scoped one.
    */
   manifest(): ManifestFuture {
-    return new ManifestFuture(this.httpClient, this.manifestMapper);
+    return new ManifestFuture(this.cloudHttpClient, this.manifestMapper);
   }
 
   /**

@@ -1,8 +1,9 @@
 import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
-import { Brief, SectionKey } from '@/sdk/domain/entities/brief';
+import { Brief, SectionKey, BriefEventType } from '@/sdk/domain/entities/brief';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
 import { BriefEventsFuture } from './brief-events-future';
+import { MockupHtmlFuture } from './mockup-html-future';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
 export class BriefFuture extends Future<Brief, WaldeAdmin> {
@@ -150,7 +151,7 @@ export class BriefFuture extends Future<Brief, WaldeAdmin> {
    * and provide `projectId` in the params.
    */
   appendEvent(params: {
-    type: 'edit' | 'commentAdd';
+    type: BriefEventType;
     payload: Record<string, unknown>;
     projectId?: string;
     author?: { name: string };
@@ -166,6 +167,23 @@ export class BriefFuture extends Future<Brief, WaldeAdmin> {
       briefId: params.briefId ?? this.briefId,
     };
     return future;
+  }
+
+  /**
+   * Lazy accessor for a mockup version's HTML. When `version` is omitted the
+   * latest version is served. The returned future resolves to the HTML string.
+   */
+  mockup(opts: { name: string; version?: string }): MockupHtmlFuture {
+    if (!this.briefId) {
+      throw new WaldeConfigurationError('Brief ID required for mockup operation');
+    }
+    return new MockupHtmlFuture({
+      parent: this.parent,
+      briefRepo: this.briefRepo,
+      briefId: this.briefId,
+      name: opts.name,
+      version: opts.version,
+    });
   }
 
   async resolve(): Promise<Result<Brief, string>> {

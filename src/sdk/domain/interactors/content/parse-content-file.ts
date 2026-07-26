@@ -1,6 +1,9 @@
 import { Content, ContentVersion, ContentState, Format, ContentPart, FormatPart, KeyValuePart, MarkdownPart } from '@/sdk/domain/entities';
 import { WaldeValidationError } from '@/sdk/domain/errors';
 
+/** The single format ID the Walde CMS API accepts. */
+const SUPPORTED_FORMAT_ID = 'native:post:v01';
+
 /**
  * Interactor for parsing markdown files into Content and ContentVersion entities
  */
@@ -29,11 +32,18 @@ export class ParseContentFile {
     if (!frontmatter.format) {
       throw new WaldeValidationError('Content format is required in frontmatter', { field: 'format' });
     }
-    
+
+    const formatId: string = frontmatter.format;
+    if (formatId !== SUPPORTED_FORMAT_ID) {
+      throw new WaldeValidationError(
+        `Unsupported content format '${formatId}'. The only accepted value is '${SUPPORTED_FORMAT_ID}'.`,
+        { field: 'format', value: formatId }
+      );
+    }
+
     const name = frontmatter.name;
     const key = frontmatter.key;
     const state = frontmatter.state === 'DELETED' ? ContentState.DELETED : ContentState.PUBLISHED;
-    const formatId = frontmatter.format;
 
     // Create Content entity
     const content = new Content(contentId, siteId, name, key, state);

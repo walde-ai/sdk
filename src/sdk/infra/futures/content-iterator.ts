@@ -38,28 +38,54 @@ export class ContentIterator extends Future<ContentResult[], ContentIteratorPara
   }
 
   /**
-   * Scan folder for markdown files
+   * Scan folder for markdown files.
+   *
+   * Emits a `console.warn` when the folder is non-empty but yields zero `.md`
+   * files, because that is almost always a configuration mistake (for example,
+   * content authored as `.json` instead of `.md` with YAML frontmatter). The
+   * legitimate "fresh project" case — a folder containing only the seeded
+   * `.gitkeep` placeholder — does not warn, because dotfiles are excluded
+   * from the skipped-file count.
    */
   private async scanFolder(folderPath: string): Promise<string[]> {
     const { readdir, stat } = await import('fs/promises');
-    const { join, extname } = await import('path');
+    const { join, extname, basename } = await import('path');
     const files: string[] = [];
-    
+    const skipped: string[] = [];
+
     try {
       const entries = await readdir(folderPath);
-      
+
       for (const entry of entries) {
         const fullPath = join(folderPath, entry);
         const stats = await stat(fullPath);
-        
-        if (stats.isFile() && extname(entry) === '.md') {
-          files.push(fullPath);
+
+        if (!stats.isFile()) {
+          continue;
         }
+        if (extname(entry) === '.md') {
+          files.push(fullPath);
+          continue;
+        }
+        if (basename(entry).startsWith('.')) {
+          continue;
+        }
+        skipped.push(entry);
       }
     } catch (error) {
       // Folder doesn't exist or can't be read
     }
-    
+
+    if (skipped.length > 0) {
+      const preview = skipped.slice(0, 5).join(', ');
+      const more = skipped.length > 5 ? `, and ${skipped.length - 5} more` : '';
+      console.warn(
+        `[walde] WARNING: ${skipped.length} file(s) in "${folderPath}" were skipped because they do not have a .md extension. ` +
+        `Only markdown files (.md) with YAML frontmatter are pushed to the CMS. ` +
+        `Skipped: ${preview}${more}.`
+      );
+    }
+
     return files;
   }
 
@@ -117,13 +143,20 @@ export class ContentIterator extends Future<ContentResult[], ContentIteratorPara
   }
 
   /**
-   * Process all remaining files
+   * Process all remaining files.
+   *
+   * Every file is attempted regardless of earlier failures so the caller
+   * receives a complete picture of what succeeded and what did not.
+   * If one or more files fail to push, `resolve()` returns `err` with an
+   * aggregated message — it never silently swallows per-file API errors and
+   * reports the step as successful.
    */
   async resolve(): Promise<Result<ContentResult[], Error>> {
     try {
       await this.initialize();
-      
+
       const results: ContentResult[] = [];
+      const failures: Array<{ filePath: string; error: Error }> = [];
       const config = this.params.parent.getConfig();
       const { FileContentReader } = await import('@/sdk/infra/adapters/filesystem/file-content-reader');
       const { FileContentWriter } = await import('@/sdk/infra/adapters/filesystem/file-content-writer');
@@ -134,21 +167,30 @@ export class ContentIterator extends Future<ContentResult[], ContentIteratorPara
         contentFileReader,
         contentFileWriter
       );
-      
+
       let current = 0;
       while (this.currentIndex < this.files.length) {
         const filePath = this.files[this.currentIndex++];
         current++;
-        
+
         try {
           const content = await pushContent.execute(this.params.siteId, filePath);
           results.push({ filePath, content });
           this.params.onProgress(current, this.files.length, filePath, true);
         } catch (error) {
-          this.params.onProgress(current, this.files.length, filePath, false, error as Error);
+          const pushError = error as Error;
+          failures.push({ filePath, error: pushError });
+          this.params.onProgress(current, this.files.length, filePath, false, pushError);
         }
       }
-      
+
+      if (failures.length > 0) {
+        const summary = failures
+          .map((f) => `${f.filePath}: ${f.error.message}`)
+          .join('; ');
+        return err(new Error(`Failed to push ${failures.length} content file(s): ${summary}`));
+      }
+
       return ok(results);
     } catch (error) {
       return err(error as Error);

@@ -2,6 +2,8 @@ import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import { Project, ProjectState } from '@/sdk/domain/entities/project';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
+import { ProjectEventRepository, ProjectEventEmission } from '@/sdk/domain/ports/out/project-event-repository';
+import { ProjectEventFuture } from './project-event-future';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
 const INITIAL_POLL_INTERVAL_MS = 500;
@@ -16,13 +18,15 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
   private createParams?: { name: string; stages: Array<{ name: string; siteId: string }> };
   private stageData?: Record<string, unknown>;
 
-  constructor({ parent, projectsRepo, projectId }: { parent: WaldeAdmin; projectsRepo: ProjectRepository; projectId?: string }) {
+  constructor({ parent, projectsRepo, projectEventRepo, projectId }: { parent: WaldeAdmin; projectsRepo: ProjectRepository; projectEventRepo: ProjectEventRepository; projectId?: string }) {
     super({ parent });
     this.projectsRepo = projectsRepo;
+    this.projectEventRepo = projectEventRepo;
     this.projectId = projectId;
   }
 
   private projectsRepo: ProjectRepository;
+  private projectEventRepo: ProjectEventRepository;
 
   setCreateOperation(params: { name: string; stages: Array<{ name: string; siteId: string }> }): void {
     this.operation = 'create';
@@ -33,7 +37,7 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
     if (!this.projectId) {
       throw new WaldeConfigurationError('Project ID required for get operation');
     }
-    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectId: this.projectId });
+    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectEventRepo: this.projectEventRepo, projectId: this.projectId });
     future.operation = 'get';
     return future;
   }
@@ -42,7 +46,7 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
     if (!this.projectId) {
       throw new WaldeConfigurationError('Project ID required for ready operation');
     }
-    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectId: this.projectId });
+    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectEventRepo: this.projectEventRepo, projectId: this.projectId });
     future.operation = 'ready';
     future.readyTimeoutMs = params.timeoutMs;
     return future;
@@ -52,7 +56,33 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
     if (!this.projectId) {
       throw new WaldeConfigurationError('Project ID required for stage operations');
     }
-    return new StageController(this.parent, this.projectsRepo, this.projectId);
+    return new StageController(this.parent, this.projectsRepo, this.projectEventRepo, this.projectId);
+  }
+
+  /**
+   * Publish one or more project events to the project's notification topic
+   * through the Walde HTTP API (`POST /v1/projects/{projectId}/events`). The
+   * endpoint publishes them atomically via a single SNS `PublishBatch`. The
+   * caller supplies only `op` and `data` per event; the server is
+   * authoritative for `version` and `target`.
+   *
+   * This is the path the Coder tool uses to emit a `notification.capability_gap`
+   * (alongside a `notification.admin`); user Cloud-Lambda code reaches
+   * notifications through `MakeWaldeCloud` instead.
+   */
+  event(params: { events: ProjectEventEmission[] }): ProjectEventFuture {
+    if (!this.projectId) {
+      throw new WaldeConfigurationError('Project ID required for event operation');
+    }
+    if (!params.events || params.events.length === 0) {
+      throw new WaldeConfigurationError('At least one event is required');
+    }
+    return new ProjectEventFuture({
+      parent: this.parent,
+      projectEventRepo: this.projectEventRepo,
+      projectId: this.projectId,
+      events: params.events,
+    });
   }
 
   async resolve(): Promise<Result<Project, string>> {
@@ -145,25 +175,26 @@ class StageController {
   constructor(
     private readonly parent: WaldeAdmin,
     private readonly projectsRepo: ProjectRepository,
+    private readonly projectEventRepo: ProjectEventRepository,
     private readonly projectId: string
   ) {}
 
   add(params: { name: string; siteId: string }): ProjectFuture {
-    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectId: this.projectId });
+    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectEventRepo: this.projectEventRepo, projectId: this.projectId });
     future['operation'] = 'stage.add';
     future['stageData'] = params as unknown as Record<string, unknown>;
     return future;
   }
 
   update(params: { name: string; newName?: string; newSiteId?: string }): ProjectFuture {
-    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectId: this.projectId });
+    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectEventRepo: this.projectEventRepo, projectId: this.projectId });
     future['operation'] = 'stage.update';
     future['stageData'] = params as unknown as Record<string, unknown>;
     return future;
   }
 
   remove(params: { name: string }): ProjectFuture {
-    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectId: this.projectId });
+    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectEventRepo: this.projectEventRepo, projectId: this.projectId });
     future['operation'] = 'stage.remove';
     future['stageData'] = params as unknown as Record<string, unknown>;
     return future;

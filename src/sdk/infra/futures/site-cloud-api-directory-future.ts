@@ -3,6 +3,7 @@ import path from 'path';
 
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
+import { debugLog } from '@/std';
 import { Future, Result, ok } from '@/std';
 import { SiteCloudApiPushFuture } from './site-cloud-api-push-future';
 
@@ -42,9 +43,17 @@ export class SiteCloudApiDirectoryFuture extends Future<SiteCloudApiDirectoryFut
     }
 
     const entries = await fs.readdir(this.directoryPath, { withFileTypes: true });
-    return entries
+    const filePaths = entries
       .filter(entry => entry.isFile() && entry.name.endsWith('.ts') && entry.name !== 'index.ts')
       .map(entry => path.join(this.directoryPath, entry.name))
       .sort();
+    debugLog('Cloud API directory enumerated', {
+      directoryPath: this.directoryPath,
+      entryCount: entries.length,
+      entryNames: entries.map(entry => entry.name),
+      resolvedCount: filePaths.length,
+      resolvedNames: filePaths,
+    });
+    return filePaths;
   }
 }

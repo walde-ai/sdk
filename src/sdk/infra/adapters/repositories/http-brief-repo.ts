@@ -1,6 +1,14 @@
-import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
-import { Brief, BriefEvent, BriefEnvelope } from '@/sdk/domain/entities/brief';
+import { BriefRepository, AppendBriefEventParams } from '@/sdk/domain/ports/out/brief-repository';
+import { Brief, BriefEvent, BriefEnvelope, Mockup } from '@/sdk/domain/entities/brief';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
+
+interface MockupApiData {
+  name: string;
+  friendlyName: string;
+  latestVersion: string;
+  versionCount: number;
+  state: string;
+}
 
 interface BriefApiData {
   id: string;
@@ -15,6 +23,7 @@ interface BriefApiData {
     content: string;
     timestamp: string;
   }>;
+  mockups?: MockupApiData[];
 }
 
 interface BriefEventApiData {
@@ -35,18 +44,17 @@ interface BriefEnvelopeApiData {
   createdAt: string;
 }
 
+interface MockupHtmlApiData {
+  html: string;
+  contentType: string;
+}
+
 export class HttpBriefRepository implements BriefRepository {
   private static readonly BASE_PATH = '/v1/briefs';
 
   constructor(private readonly apiClient: ApiClient) {}
 
-  async appendEvent(params: {
-    briefId?: string;
-    projectId?: string;
-    type: 'edit' | 'commentAdd';
-    author: { name: string };
-    payload: Record<string, any>;
-  }): Promise<Brief> {
+  async appendEvent(params: AppendBriefEventParams): Promise<Brief> {
     const body: Record<string, any> = {
       type: params.type,
       author: params.author,
@@ -82,7 +90,22 @@ export class HttpBriefRepository implements BriefRepository {
     return envelopes.map(e => this.mapEnvelopeData(e));
   }
 
+  async getMockupHtml(briefId: string, name: string, version?: string): Promise<string> {
+    const query = version ? `?version=${encodeURIComponent(version)}` : '';
+    const data = await this.apiClient.get<MockupHtmlApiData>(
+      `${HttpBriefRepository.BASE_PATH}/${briefId}/mockups/${encodeURIComponent(name)}${query}`
+    );
+    return data.html;
+  }
+
   private mapBriefData(data: BriefApiData): Brief {
+    const mockups: Mockup[] = (data.mockups ?? []).map(m => ({
+      name: m.name,
+      friendlyName: m.friendlyName,
+      latestVersion: m.latestVersion,
+      versionCount: m.versionCount,
+      state: m.state as Mockup['state'],
+    }));
     return new Brief(
       data.id,
       data.projectId,
@@ -91,7 +114,8 @@ export class HttpBriefRepository implements BriefRepository {
       data.state as any,
       data.createdAt,
       data.sections,
-      data.comments
+      data.comments,
+      mockups
     );
   }
 

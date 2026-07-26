@@ -6,6 +6,7 @@ import path from 'path';
 
 import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
 import { BundleBuilderInput, CloudApiBundle, IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
+import { debugLog } from '@/std';
 
 function kebabToPascal(name: string): string {
   return name
@@ -40,6 +41,11 @@ function resolveSdkNodeModulePath(fromFilePath: string): string {
 
 export class BundleBuilder implements IBundleBuilder {
   async build(input: BundleBuilderInput): Promise<CloudApiBundle[]> {
+    debugLog('BundleBuilder build invoked', {
+      siteId: input.siteId,
+      inputFilePathCount: input.filePaths.length,
+      inputFilePaths: input.filePaths,
+    });
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'walde-cloud-api-'));
     try {
       const bundles: CloudApiBundle[] = [];
@@ -79,13 +85,38 @@ export class BundleBuilder implements IBundleBuilder {
         });
 
         const bundle = await fs.readFile(outPath);
+        // The esbuild output is a single self-contained CommonJS JavaScript
+        // file (bundle: true, format: cjs, target: node22, external esbuild).
+        // This mirrors how the control plane builds its own Lambdas
+        // (packages/api/build-lambdas.js → dist/lambdas/<name>/index.js), which
+        // the CDK then deploys via `lambda.Code.fromAsset(...)`. The cloud API
+        // deploy follows the same split: the SDK only produces the source
+        // artifact (this JS file), and the control-plane Lambda manager
+        // (`CloudApiLambdaManagerAWS`) packages it into the Lambda `ZipFile`
+        // shape just-in-time, exactly as CDK's `fromAsset` packages the
+        // directory asset into a Lambda ZIP. The SDK MUST NOT package a ZIP
+        // itself: doing so would leak the Lambda deploy-target contract into the
+        // SDK and couple the source artifact to a specific runtime packaging.
         bundles.push({
           name,
           lambdaName,
           hash: bundleHash(bundle),
           bundle,
         });
+        debugLog('BundleBuilder produced bundle', {
+          siteId: input.siteId,
+          filePath,
+          name,
+          lambdaName,
+          hash: bundleHash(bundle),
+          bundleBytes: bundle.length,
+        });
       }
+      debugLog('BundleBuilder build completed', {
+        siteId: input.siteId,
+        outputBundleCount: bundles.length,
+        outputNames: bundles.map(b => b.name),
+      });
       return bundles;
       } finally {
       await fs.rm(tmpDir, { recursive: true, force: true });

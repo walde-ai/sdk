@@ -16,11 +16,12 @@ export class ManifestFuture extends Future<Manifest, never> {
   }
 
   /**
-   * Resolve the manifest by fetching from the API
+   * Resolve the manifest by fetching it from the site origin at the consolidated
+   * `/_walde/manifests/` prefix.
    */
   async resolve(): Promise<Result<Manifest, any>> {
     try {
-      const manifestData = await this.httpClient.get<any>('/manifests/index.json');
+      const manifestData = await this.httpClient.get<any>('/_walde/manifests/content.json');
       const manifest = this.manifestMapper.toDomain(manifestData);
       return ok(manifest);
     } catch (error) {

@@ -61,10 +61,33 @@ export { SiteCloudApiPushFuture } from './infra/futures/site-cloud-api-push-futu
 
 // Brief domain types
 export { Brief } from './domain/entities/brief';
-export type { BriefEnvelope, BriefState, SectionKey, BriefComment } from './domain/entities/brief';
+export type { BriefEnvelope, BriefState, SectionKey, BriefComment, Mockup, MockupState, BriefEventType } from './domain/entities/brief';
+export { MockupHtmlFuture } from './infra/futures/mockup-html-future';
+
+// Knowledge Base read-path types
+export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseStagingUploadFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture } from './infra/futures/knowledge-base-future';
+export type {
+  KnowledgeBaseMatch,
+  KnowledgeBaseObjectReference,
+  KnowledgeBaseFetchResult,
+  KnowledgeBaseStructure,
+  KnowledgeBaseFolder,
+  KnowledgeBaseCustomLabel,
+  KnowledgeBaseFolderItem,
+  KnowledgeBaseCatalogRecord,
+  KnowledgeBaseThingVersion,
+  KnowledgeBaseWriteItem,
+  KnowledgeBaseWriteInlineItem,
+  KnowledgeBaseWriteStagingKeyItem,
+  KnowledgeBaseStagingUpload,
+  KnowledgeBaseAsset,
+  KnowledgeBaseAssetBytes,
+  KnowledgeBaseAssetDownloadResult,
+} from './domain/entities/knowledge-base';
+export type { KnowledgeBaseRepository } from './domain/ports/out/knowledge-base-repository';
 
 // Background task types
-export type { BackgroundTaskAgent } from '@walde.ai/ws-protocol';
+export type { BackgroundTaskAgent, ChatAttachment } from '@walde.ai/ws-protocol';
 
 // Interfaces
 export type { CredentialsProvider } from './domain/ports/out/credentials-provider';
@@ -96,3 +119,15 @@ export { WaldeUsageError } from './domain/errors/walde-usage-error';
 export { WaldeNetworkError } from './domain/errors/walde-network-error';
 export { WaldeLocalError } from './domain/errors/walde-local-error';
 export { WaldeUnexpectedError } from './domain/errors/walde-unexpected-error';
+
+// Notification system (backend event bus) — pure domain symbols only.
+// MakeWaldeCloud and SnsEventPublisher are node-only (AWS SDK / process.env)
+// and are exported from src/node.ts instead.
+export { NotificationTarget } from './domain/entities/notification-target';
+export { WaldeCloudEvent } from './domain/entities/walde-cloud-event';
+export type {
+  WaldeCloudEventEnvelope,
+  NotificationAdminData,
+} from './domain/entities/walde-cloud-event';
+export { EVENT_ENVELOPE_VERSION, NOTIFICATION_ADMIN_OP } from './domain/entities/walde-cloud-event';
+export type { IEventPublisher } from './domain/ports/out/event-publisher';

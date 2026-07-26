@@ -1,6 +1,6 @@
 import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client-factory';
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
-import { ChatSendData, ChatStreamData, ChatStreamEndData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData } from '@walde.ai/ws-protocol';
+import { ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData, PongData } from '@walde.ai/ws-protocol';
 import { WebSocketSessionFuture } from './web-socket-session-future';
 import type { WaldeAdmin } from './walde-admin-future';
 
@@ -16,6 +16,7 @@ export class WSSessionBuilder {
   private chatMessageCallback: ((data: ChatSendData) => void) | undefined;
   private chatStreamCallback: ((data: ChatStreamData) => void) | undefined;
   private chatStreamEndCallback: ((data: ChatStreamEndData) => void) | undefined;
+  private chatThinkingCallback: ((data: ChatThinkingData) => void) | undefined;
   private chatCreatedCallback: ((data: ChatCreatedData) => void) | undefined;
   private chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   private chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
@@ -28,6 +29,8 @@ export class WSSessionBuilder {
   private briefUpdatedCallback: ((data: BriefUpdatedData) => void) | undefined;
   private uiNavCallback: ((data: UiNavData) => void) | undefined;
   private errorCallback: ((data: ErrorData) => void) | undefined;
+  private pongCallback: ((data: PongData) => void) | undefined;
+  private closeCallback: ((code: number, reason: string) => void) | undefined;
 
   constructor(config: WSSessionBuilderConfig) {
     this.config = config;
@@ -45,6 +48,11 @@ export class WSSessionBuilder {
 
   onChatStreamEnd(callback: (data: ChatStreamEndData) => void): WSSessionBuilder {
     this.chatStreamEndCallback = callback;
+    return this;
+  }
+
+  onChatThinking(callback: (data: ChatThinkingData) => void): WSSessionBuilder {
+    this.chatThinkingCallback = callback;
     return this;
   }
 
@@ -108,6 +116,16 @@ export class WSSessionBuilder {
     return this;
   }
 
+  onPong(callback: (data: PongData) => void): WSSessionBuilder {
+    this.pongCallback = callback;
+    return this;
+  }
+
+  onClose(callback: (code: number, reason: string) => void): WSSessionBuilder {
+    this.closeCallback = callback;
+    return this;
+  }
+
   connect(): WebSocketSessionFuture {
     return new WebSocketSessionFuture({
       parent: this.config.parent,
@@ -117,6 +135,7 @@ export class WSSessionBuilder {
       chatMessageCallback: this.chatMessageCallback,
       chatStreamCallback: this.chatStreamCallback,
       chatStreamEndCallback: this.chatStreamEndCallback,
+      chatThinkingCallback: this.chatThinkingCallback,
       chatCreatedCallback: this.chatCreatedCallback,
       chatReadyCallback: this.chatReadyCallback,
       chatStatusCallback: this.chatStatusCallback,
@@ -129,6 +148,8 @@ export class WSSessionBuilder {
       briefUpdatedCallback: this.briefUpdatedCallback,
       uiNavCallback: this.uiNavCallback,
       errorCallback: this.errorCallback,
+      pongCallback: this.pongCallback,
+      closeCallback: this.closeCallback,
     });
   }
 }

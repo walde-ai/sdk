@@ -3,7 +3,7 @@ import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
 import { IWaldeWSSession } from '@/sdk/domain/ports/in/walde-ws-session';
 import { WebSocketConnect } from '@/sdk/domain/interactors/ws-connect';
-import { WSProtocolV20260411, IWSOperationListener, IWSSession, ProtocolV20260411Operations, ChatSendData, ChatStreamData, ChatStreamEndData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData, WS_PROTOCOL_V20260411_NAME } from '@walde.ai/ws-protocol';
+import { WSProtocolV20260411, IWSOperationListener, IWSSession, ProtocolV20260411Operations, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData, PongData, WS_PROTOCOL_V20260411_NAME } from '@walde.ai/ws-protocol';
 import { WSClientSession } from '../sessions/ws-client-session';
 import { WaldeWSSession } from '../sessions/walde-ws-session';
 import type { WaldeAdmin } from './walde-admin-future';
@@ -16,6 +16,7 @@ interface WebSocketSessionFutureConfig {
   chatMessageCallback: ((data: ChatSendData) => void) | undefined;
   chatStreamCallback: ((data: ChatStreamData) => void) | undefined;
   chatStreamEndCallback: ((data: ChatStreamEndData) => void) | undefined;
+  chatThinkingCallback: ((data: ChatThinkingData) => void) | undefined;
   chatCreatedCallback: ((data: ChatCreatedData) => void) | undefined;
   chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
@@ -28,6 +29,8 @@ interface WebSocketSessionFutureConfig {
   briefUpdatedCallback: ((data: BriefUpdatedData) => void) | undefined;
   uiNavCallback: ((data: UiNavData) => void) | undefined;
   errorCallback: ((data: ErrorData) => void) | undefined;
+  pongCallback: ((data: PongData) => void) | undefined;
+  closeCallback: ((code: number, reason: string) => void) | undefined;
 }
 
 class CallbackOperationListener<T> implements IWSOperationListener<T, ProtocolV20260411Operations> {
@@ -49,6 +52,7 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
   private readonly chatMessageCallback: ((data: ChatSendData) => void) | undefined;
   private readonly chatStreamCallback: ((data: ChatStreamData) => void) | undefined;
   private readonly chatStreamEndCallback: ((data: ChatStreamEndData) => void) | undefined;
+  private readonly chatThinkingCallback: ((data: ChatThinkingData) => void) | undefined;
   private readonly chatCreatedCallback: ((data: ChatCreatedData) => void) | undefined;
   private readonly chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   private readonly chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
@@ -61,6 +65,8 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
   private readonly briefUpdatedCallback: ((data: BriefUpdatedData) => void) | undefined;
   private readonly uiNavCallback: ((data: UiNavData) => void) | undefined;
   private readonly errorCallback: ((data: ErrorData) => void) | undefined;
+  private readonly pongCallback: ((data: PongData) => void) | undefined;
+  private readonly closeCallback: ((code: number, reason: string) => void) | undefined;
 
   constructor(config: WebSocketSessionFutureConfig) {
     super({ parent: config.parent });
@@ -70,6 +76,7 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     this.chatMessageCallback = config.chatMessageCallback;
     this.chatStreamCallback = config.chatStreamCallback;
     this.chatStreamEndCallback = config.chatStreamEndCallback;
+    this.chatThinkingCallback = config.chatThinkingCallback;
     this.chatCreatedCallback = config.chatCreatedCallback;
     this.chatReadyCallback = config.chatReadyCallback;
     this.chatStatusCallback = config.chatStatusCallback;
@@ -82,6 +89,8 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     this.briefUpdatedCallback = config.briefUpdatedCallback;
     this.uiNavCallback = config.uiNavCallback;
     this.errorCallback = config.errorCallback;
+    this.pongCallback = config.pongCallback;
+    this.closeCallback = config.closeCallback;
   }
 
   async resolve(): Promise<Result<IWaldeWSSession, string>> {
@@ -89,6 +98,7 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
       'chat.send': IWSOperationListener<ChatSendData, ProtocolV20260411Operations>;
       'chat.stream': IWSOperationListener<ChatStreamData, ProtocolV20260411Operations>;
       'chat.stream_end': IWSOperationListener<ChatStreamEndData, ProtocolV20260411Operations>;
+      'chat.thinking': IWSOperationListener<ChatThinkingData, ProtocolV20260411Operations>;
       'chat.created': IWSOperationListener<ChatCreatedData, ProtocolV20260411Operations>;
       'chat.ready': IWSOperationListener<ChatReadyData, ProtocolV20260411Operations>;
       'chat.status': IWSOperationListener<ChatStatusData, ProtocolV20260411Operations>;
@@ -100,8 +110,22 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
       'task.failed': IWSOperationListener<TaskFailedData, ProtocolV20260411Operations>;
       'brief.updated': IWSOperationListener<BriefUpdatedData, ProtocolV20260411Operations>;
       'ui.nav': IWSOperationListener<UiNavData, ProtocolV20260411Operations>;
+      'pong': IWSOperationListener<PongData, ProtocolV20260411Operations>;
       'error': IWSOperationListener<ErrorData, ProtocolV20260411Operations>;
     }> = {};
+
+    // The pong listener resolves the pending ping promise owned by the
+    // resolved WaldeWSSession. The session does not exist when the protocol is
+    // constructed, so the listener delegates through a ref that is populated
+    // once the session is built. Pong frames only arrive after the connection
+    // is fully established, so the ref is always set before any pong fires.
+    let resolvePendingPong: () => void = () => {};
+    listeners['pong'] = new CallbackOperationListener((data: PongData) => {
+      resolvePendingPong();
+      if (this.pongCallback) {
+        this.pongCallback(data);
+      }
+    });
 
     if (this.chatMessageCallback) {
       listeners['chat.send'] = new CallbackOperationListener(this.chatMessageCallback);
@@ -111,6 +135,9 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     }
     if (this.chatStreamEndCallback) {
       listeners['chat.stream_end'] = new CallbackOperationListener(this.chatStreamEndCallback);
+    }
+    if (this.chatThinkingCallback) {
+      listeners['chat.thinking'] = new CallbackOperationListener(this.chatThinkingCallback);
     }
     if (this.chatCreatedCallback) {
       listeners['chat.created'] = new CallbackOperationListener(this.chatCreatedCallback);
@@ -172,7 +199,16 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
         })();
       });
 
-      const waldeSession = new WaldeWSSession({ session: clientSession });
+      const waldeSession = new WaldeWSSession({ session: clientSession, client });
+      resolvePendingPong = () => waldeSession.resolvePendingPong();
+
+      // Register the late-close callback on the resolved client. This is an
+      // independent registration from the connect-timeout close handler inside
+      // WebSocketConnect.execute, which is settled and inert by this point.
+      if (this.closeCallback) {
+        client.onClose(this.closeCallback);
+      }
+
       return ok(waldeSession);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'WebSocket connection failed';
