@@ -18,18 +18,23 @@ export {
   ContentState,
   ContentVersion,
   Credentials,
+  DatePart,
   DnsEntry,
   File,
+  FilePart,
   Format,
   FrontendContent,
+  ImagePart,
   KeyValuePart,
   Manifest,
   ManifestContent,
   MarkdownPart,
+  NumberPart,
   Site,
   SiteState,
   CustomDomainStatus,
   StringPart,
+  TextPart,
   UiUploadCredentials,
   WaldeAdminConfig,
   WorkspaceConfig,
@@ -38,6 +43,8 @@ export {
 } from './domain/entities';
 export type {
   FormatPart,
+  FormatDefinition,
+  FieldDefinition,
   CustomDomain,
   DnsEntryRequirement,
   DnsEntryRole,
@@ -49,7 +56,7 @@ export type {
 
 // Cloud API entities
 export { WaldeApi } from './domain/entities/api';
-export type { WaldeApiRegistry } from './domain/entities/api';
+export type { WaldeApiRegistry, WaldeInputSchema, WaldeInputIssue } from './domain/entities/api';
 export type { CloudApiDeployResult } from './domain/entities/cloud-api-deploy-result';
 
 // Cloud API futures
@@ -61,11 +68,14 @@ export { SiteCloudApiPushFuture } from './infra/futures/site-cloud-api-push-futu
 
 // Brief domain types
 export { Brief } from './domain/entities/brief';
-export type { BriefEnvelope, BriefState, SectionKey, BriefComment, Mockup, MockupState, BriefEventType } from './domain/entities/brief';
+export type { BriefEnvelope, BriefState, SectionKey, BriefComment, Mockup, MockupState, BriefAsset, BriefEventType } from './domain/entities/brief';
 export { MockupHtmlFuture } from './infra/futures/mockup-html-future';
+export { AssetBytesFuture } from './infra/futures/asset-bytes-future';
+export { BriefAssetDownloadFuture } from './infra/futures/brief-asset-download-future';
+export type { BriefAssetDownloadResult } from './infra/futures/brief-asset-download-future';
 
 // Knowledge Base read-path types
-export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseStagingUploadFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture } from './infra/futures/knowledge-base-future';
+export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseStagingUploadFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture, KnowledgeBaseIngestFuture, KnowledgeBaseGetDeliveryFuture, KnowledgeBaseReadStagingAttachmentFuture } from './infra/futures/knowledge-base-future';
 export type {
   KnowledgeBaseMatch,
   KnowledgeBaseObjectReference,
@@ -83,11 +93,28 @@ export type {
   KnowledgeBaseAsset,
   KnowledgeBaseAssetBytes,
   KnowledgeBaseAssetDownloadResult,
+  KnowledgeBaseReadAttachmentResult,
+  IngestItem,
+  IngestContext,
+  IngestResume,
+  IngestOutcome,
+  IngestionDelivery,
 } from './domain/entities/knowledge-base';
 export type { KnowledgeBaseRepository } from './domain/ports/out/knowledge-base-repository';
 
+// Formats
+export {
+  FormatsFuture,
+  FormatsListFuture,
+  FormatsCreateFuture,
+  FormatsGetFuture,
+  FormatsEditFuture,
+  FormatsDeleteFuture,
+} from './infra/futures/formats-future';
+export type { FormatRepository } from './domain/ports/out/format-repository';
+
 // Background task types
-export type { BackgroundTaskAgent, ChatAttachment } from '@walde.ai/ws-protocol';
+export type { BackgroundTaskAgent, ChatAttachment, ContextItem, OpeningDisplay } from '@walde.ai/ws-protocol';
 
 // Interfaces
 export type { CredentialsProvider } from './domain/ports/out/credentials-provider';

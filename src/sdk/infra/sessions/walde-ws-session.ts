@@ -1,7 +1,7 @@
 import { IWaldeWSSession } from '@/sdk/domain/ports/in/walde-ws-session';
 import { WSClientSession } from './ws-client-session';
 import { IWebSocketClient } from '@/sdk/domain/ports/in/web-socket-client';
-import type { BackgroundTaskAgent, ChatAttachment } from '@walde.ai/ws-protocol';
+import type { BackgroundTaskAgent, ChatAttachment, ContextItem } from '@walde.ai/ws-protocol';
 
 interface WaldeWSSessionParams {
   session: WSClientSession;
@@ -23,8 +23,14 @@ export class WaldeWSSession implements IWaldeWSSession {
     });
   }
 
-  async chatNew(params: { message: string; agent: string; projectId: string; briefId: string }): Promise<void> {
-    await this.session.send('chat.new', { message: params.message, agent: params.agent, projectId: params.projectId, briefId: params.briefId });
+  async chatNew(params: { message: string; agent: string; context: ContextItem[]; attachments?: ChatAttachment[]; siteId?: string }): Promise<void> {
+    await this.session.send('chat.new', {
+      message: params.message,
+      agent: params.agent,
+      context: params.context,
+      attachments: params.attachments ?? [],
+      siteId: params.siteId ?? '',
+    });
   }
 
   async chatSend(params: { chatId: string; message: string; attachments?: ChatAttachment[]; siteId?: string }): Promise<void> {
@@ -40,11 +46,10 @@ export class WaldeWSSession implements IWaldeWSSession {
     await this.session.send('chat.abort', { chatId: params.chatId });
   }
 
-  async taskRun(params: { agent: BackgroundTaskAgent; projectId: string; briefId: string; initialPrompt: string; correlationId: string }): Promise<void> {
+  async taskRun(params: { agent: BackgroundTaskAgent; context: ContextItem[]; initialPrompt: string; correlationId: string }): Promise<void> {
     await this.session.send('task.run', {
       agent: params.agent,
-      projectId: params.projectId,
-      briefId: params.briefId,
+      context: params.context,
       initialPrompt: params.initialPrompt,
       correlationId: params.correlationId,
     });

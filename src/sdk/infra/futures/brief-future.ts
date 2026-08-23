@@ -4,6 +4,8 @@ import { Brief, SectionKey, BriefEventType } from '@/sdk/domain/entities/brief';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
 import { BriefEventsFuture } from './brief-events-future';
 import { MockupHtmlFuture } from './mockup-html-future';
+import { AssetBytesFuture } from './asset-bytes-future';
+import { BriefAssetDownloadFuture } from './brief-asset-download-future';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
 export class BriefFuture extends Future<Brief, WaldeAdmin> {
@@ -183,6 +185,48 @@ export class BriefFuture extends Future<Brief, WaldeAdmin> {
       briefId: this.briefId,
       name: opts.name,
       version: opts.version,
+    });
+  }
+
+  /**
+   * Lazy accessor for a brief asset version's bytes in the standard encoded
+   * shape. When `version` is omitted the latest version is served. The returned
+   * future resolves to `{ contentType, encoding, content }`.
+   */
+  asset(opts: { name: string; version?: string }): AssetBytesFuture {
+    if (!this.briefId) {
+      throw new WaldeConfigurationError('Brief ID required for asset operation');
+    }
+    return new AssetBytesFuture({
+      parent: this.parent,
+      briefRepo: this.briefRepo,
+      briefId: this.briefId,
+      name: opts.name,
+      version: opts.version,
+    });
+  }
+
+  /**
+   * Lazy accessor that fetches a brief asset version's bytes and writes them to
+   * a local filesystem path. The written file is the raw original. When
+   * `version` is omitted the latest version is served. Not supported in browser
+   * contexts.
+   */
+  downloadAsset(opts: { name: string; destPath: string; version?: string }): BriefAssetDownloadFuture {
+    if (!this.briefId) {
+      throw new WaldeConfigurationError('Brief ID required for downloadAsset operation');
+    }
+    if (!opts.name || opts.name.trim() === '') {
+      throw new WaldeConfigurationError('name is required and must be non-empty');
+    }
+    if (!opts.destPath || opts.destPath.trim() === '') {
+      throw new WaldeConfigurationError('destPath is required and must be non-empty');
+    }
+    return new BriefAssetDownloadFuture({
+      parent: this.parent,
+      briefRepo: this.briefRepo,
+      briefId: this.briefId,
+      params: { name: opts.name, destPath: opts.destPath, version: opts.version },
     });
   }
 

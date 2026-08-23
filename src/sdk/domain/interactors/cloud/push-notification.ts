@@ -5,7 +5,6 @@ import {
   resolveNotificationTarget,
 } from '@/sdk/domain/entities/notification-target';
 import { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
-import { WaldeUsageError } from '@/sdk/domain/errors';
 
 export interface PushNotificationInput {
   tenantId: string;
@@ -41,25 +40,12 @@ export class PushNotification {
       }
 
       for (const target of input.targets) {
-        // CapabilityGap is a project-topic-only target produced solely by the
-        // Coder tool via the project-event HTTP path. It must not be producible
-        // from user Cloud-Lambda code through this direct-SNS path.
-        if (target === NotificationTarget.CapabilityGap) {
-          return err(new WaldeUsageError(
-            'NotificationTarget.CapabilityGap cannot be produced from user Cloud-Lambda code; it is only available on the project-event HTTP path',
-            { target }
-          ));
-        }
         const targetString = resolveNotificationTarget(target, input.tenantId);
         const event = WaldeCloudEvent.forAdminNotification({
           tenantId: input.tenantId,
           title: input.title,
           body: input.body,
         });
-        // The target string is resolved from the target enum; for Admin it
-        // equals `tenant:<tenantId>` which forAdminNotification already uses.
-        // Emit using the resolved target so future multi-target expansion
-        // remains correct.
         await this.publisher.publish(
           new WaldeCloudEvent({ ...event.envelope, target: targetString }),
         );

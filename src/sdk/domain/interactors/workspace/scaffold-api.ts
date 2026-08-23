@@ -6,6 +6,8 @@ import { Result, ok, err } from '@/std';
 
 const REGISTRY_RELATIVE_PATH = 'dev/ui/types/walde-cloud-api/index.d.ts';
 const BARREL_RELATIVE_PATH = 'dev/cloud/src/apis/index.ts';
+const CLOUD_PACKAGE_RELATIVE_PATH = 'dev/cloud/package.json';
+const ZOD_VERSION_RANGE = '^4';
 
 export interface ScaffoldApiParams {
   /** PascalCase class name, e.g. "MyApi" */
@@ -32,11 +34,18 @@ function deriveNames(pascal: string): { pascal: string; kebab: string; camel: st
 function buildContractsContent(pascal: string, kebab: string): string {
   return [
     `// ${kebab}.ts — contracts for ${pascal}`,
-    `// TODO: define the input fields for ${pascal}`,
-    `export interface ${pascal}Input {}`,
+    `import { z } from 'zod';`,
+    '',
+    `// TODO: define the input fields for ${pascal} (the platform validates`,
+    `// every request against this schema before the handler runs)`,
+    `export const ${pascal}InputSchema = z.strictObject({});`,
+    '',
+    `export type ${pascal}Input = z.infer<typeof ${pascal}InputSchema>;`,
     '',
     `// TODO: define the output fields for ${pascal}`,
-    `export interface ${pascal}Output {}`,
+    `export const ${pascal}OutputSchema = z.strictObject({});`,
+    '',
+    `export type ${pascal}Output = z.infer<typeof ${pascal}OutputSchema>;`,
     '',
   ].join('\n');
 }
@@ -44,15 +53,58 @@ function buildContractsContent(pascal: string, kebab: string): string {
 function buildHandlerContent(pascal: string, kebab: string): string {
   return [
     "import { WaldeApi } from '@walde.ai/sdk';",
+    `import { ${pascal}InputSchema } from '../contracts/${kebab}';`,
     `import type { ${pascal}Input, ${pascal}Output } from '../contracts/${kebab}';`,
     '',
     `export class ${pascal} extends WaldeApi<${pascal}Input, ${pascal}Output> {`,
+    `  readonly inputSchema = ${pascal}InputSchema;`,
+    '',
     `  async handler(_input: ${pascal}Input): Promise<${pascal}Output> {`,
     `    throw new Error('Not implemented');`,
     '  }',
     '}',
     '',
   ].join('\n');
+}
+
+/**
+ * Ensures the `zod` dependency is present in the project's
+ * `dev/cloud/package.json`, adding it when absent without touching any other
+ * entry. Necessary so `walde api create` against a pre-existing project does
+ * not produce a cloud package whose schema-first contracts fail to install or
+ * type-check. A missing file is left alone: this command never creates the
+ * cloud package itself (the project template owns that file).
+ */
+async function ensureZodDependency(
+  scaffoldingRepo: IScaffoldingRepo,
+  targetPath: string
+): Promise<Result<void, string>> {
+  try {
+    const packagePath = path.join(targetPath, CLOUD_PACKAGE_RELATIVE_PATH);
+
+    if (!(await scaffoldingRepo.fileExists(packagePath))) {
+      return ok(undefined);
+    }
+
+    const raw = await scaffoldingRepo.readFile(packagePath);
+    let parsed: { dependencies?: Record<string, string> };
+    try {
+      parsed = JSON.parse(raw) as { dependencies?: Record<string, string> };
+    } catch {
+      return err(`Failed to parse ${CLOUD_PACKAGE_RELATIVE_PATH} as JSON; cannot ensure the zod dependency.`);
+    }
+
+    const dependencies = parsed.dependencies ?? {};
+    if (dependencies['zod'] !== undefined) {
+      return ok(undefined);
+    }
+
+    parsed.dependencies = { ...dependencies, zod: ZOD_VERSION_RANGE };
+    await scaffoldingRepo.writeFile(packagePath, JSON.stringify(parsed, null, 2));
+    return ok(undefined);
+  } catch (error) {
+    return err(error instanceof Error ? error.message : 'Failed to ensure the zod dependency');
+  }
 }
 
 /**
@@ -136,10 +188,14 @@ function addBarrelExport(existing: string, pascal: string, kebab: string): strin
  * Scaffolds a new API endpoint in the user's Walde project.
  *
  * Creates:
- * 1. `dev/cloud/src/contracts/<kebab>.ts` — empty input/output interfaces
- * 2. `dev/cloud/src/apis/<kebab>.ts` — WaldeApi subclass stub
+ * 1. `dev/cloud/src/contracts/<kebab>.ts` — schema-first input/output zod
+ *    schemas with the types inferred from them (`TODO` placeholders)
+ * 2. `dev/cloud/src/apis/<kebab>.ts` — WaldeApi subclass stub declaring the
+ *    input schema
  * 3. `dev/cloud/src/apis/index.ts` — updated barrel export (Walde-managed)
  * 4. `dev/ui/types/walde-cloud-api/index.d.ts` — updated typeRoots augmentation (Walde-managed)
+ *
+ * Also ensures the `zod` dependency exists in `dev/cloud/package.json`.
  */
 export class ScaffoldApi {
   private readonly ensureApiRegistry: EnsureApiRegistry;
@@ -155,6 +211,11 @@ export class ScaffoldApi {
       const registryResult = await this.ensureApiRegistry.execute({ targetPath: params.targetPath });
       if (registryResult.isErr()) {
         return err(registryResult.unwrapErr());
+      }
+
+      const zodResult = await ensureZodDependency(this.scaffoldingRepo, params.targetPath);
+      if (zodResult.isErr()) {
+        return err(zodResult.unwrapErr());
       }
 
       const registryPath = path.join(params.targetPath, REGISTRY_RELATIVE_PATH);

@@ -7,6 +7,7 @@ import { ProjectFuture } from './project-future';
 import { BriefsFuture } from './briefs-future';
 import { BriefFuture } from './brief-future';
 import { KnowledgeBaseFuture } from './knowledge-base-future';
+import { FormatsFuture } from './formats-future';
 import { WorkspaceFuture } from './workspace-future';
 import { ApiFuture } from './api-future';
 import { WebSocketFuture } from './web-socket-future';
@@ -15,9 +16,9 @@ import { ChatFuture } from './chat-future';
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
-import { ProjectEventRepository } from '@/sdk/domain/ports/out/project-event-repository';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
+import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
 import { WorkspaceConfigRepo } from '@/sdk/domain/ports/out/workspace-config-repo';
 import { WaldeConfigurationError, WaldeUsageError } from '@/sdk/domain/errors';
@@ -41,9 +42,9 @@ interface WaldeAdminConfig {
   credentialsProvider: CredentialsProvider;
   sitesRepo: SiteRepository;
   projectsRepo: ProjectRepository;
-  projectEventRepo: ProjectEventRepository;
   briefRepo: BriefRepository;
   knowledgeBaseRepo: KnowledgeBaseRepository;
+  formatsRepo: FormatRepository;
   contentRepo: ContentRepo;
   workspaceConfigRepo?: WorkspaceConfigRepo;
   uiUploadCredentialsRepo: UiUploadCredentialsRepo;
@@ -82,14 +83,13 @@ export class WaldeAdmin extends Future<never, never> {
   }
 
   projects(): ProjectsFuture {
-    return new ProjectsFuture({ parent: this, projectsRepo: this.config.projectsRepo, projectEventRepo: this.config.projectEventRepo });
+    return new ProjectsFuture({ parent: this, projectsRepo: this.config.projectsRepo });
   }
 
   project(params: { id: string }): ProjectFuture {
     return new ProjectFuture({
       parent: this,
       projectsRepo: this.config.projectsRepo,
-      projectEventRepo: this.config.projectEventRepo,
       projectId: params.id,
     });
   }
@@ -106,6 +106,14 @@ export class WaldeAdmin extends Future<never, never> {
     return new KnowledgeBaseFuture({
       parent: this,
       knowledgeBaseRepo: this.config.knowledgeBaseRepo,
+      projectId: params.projectId,
+    });
+  }
+
+  formats(params: { projectId: string }): FormatsFuture {
+    return new FormatsFuture({
+      parent: this,
+      formatsRepo: this.config.formatsRepo,
       projectId: params.projectId,
     });
   }

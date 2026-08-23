@@ -4,8 +4,8 @@ import * as fs from 'fs/promises';
 import { pathToFileURL } from 'url';
 
 import { WaldeApi } from '@/sdk/domain/entities/api';
+import { WaldeApiHandler, LambdaProxyResult } from '@/sdk/infra/lambda/walde-api-handler';
 
-const API_PORT = 3001;
 const API_ROUTE_PREFIX = '/_walde/api/';
 
 interface WaldeDevServerResponse {
@@ -17,6 +17,7 @@ type WaldeApiConstructor = new () => WaldeApi<unknown, unknown>;
 
 export interface WaldeDevServerParams {
   apisDirectory: string;
+  port: number;
 }
 
 export class WaldeDevServer {
@@ -35,7 +36,7 @@ export class WaldeDevServer {
 
     await new Promise<void>((resolve, reject) => {
       server.once('error', reject);
-      server.listen(API_PORT, () => {
+      server.listen(this.params.port, () => {
         resolve();
       });
     });
@@ -86,6 +87,17 @@ export class WaldeDevServer {
     return undefined;
   }
 
+  /**
+   * Route matching, method handling, and 404s live here; everything else is
+   * delegated to the same `WaldeApiHandler` the deployed Lambda runs, so the
+   * request-handling contract (raw-body parsing, schema validation, response
+   * envelope and headers) has exactly one implementation. Duplicating those
+   * rules here is what produced the #939 request-body drift: the dev server
+   * and the Lambda runtime were parallel implementations of one contract and
+   * they diverged. The dev server now synthesizes an API-Gateway-v2-shaped
+   * event carrying the raw body string and maps the returned proxy result
+   * (status, headers, JSON body) onto the HTTP response.
+   */
   private async handleRequest(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
     const requestPath = request.url ?? '/';
     const routeMatch = requestPath.match(/^\/_walde\/api\/([a-z0-9-]+)$/);
@@ -112,22 +124,7 @@ export class WaldeDevServer {
       return;
     }
 
-    let input: unknown | undefined;
-
-    if (method === 'GET') {
-      input = undefined;
-    } else if (method === 'POST') {
-      try {
-        input = await this.readJsonBody(request);
-      } catch {
-        this.writeJsonResponse(response, 400, {
-          payload: {},
-          metadata: { error: 'Invalid JSON body' },
-        });
-        this.logRequest(requestPath, 400);
-        return;
-      }
-    } else {
+    if (method !== 'GET' && method !== 'POST') {
       this.writeJsonResponse(response, 404, {
         payload: {},
         metadata: { error: 'Not found' },
@@ -137,15 +134,19 @@ export class WaldeDevServer {
     }
 
     try {
-      const handler = new handlerConstructor();
-      const output = await handler.handler(input as never);
-
-      this.writeJsonResponse(response, 200, {
-        payload: output,
-        metadata: {},
+      const rawBody = method === 'POST' ? await this.readRawBody(request) : undefined;
+      const proxyResult = await this.invokeSharedHandler(handlerConstructor, {
+        method,
+        requestPath,
+        routeKey,
+        rawBody,
       });
-      this.logRequest(requestPath, 200);
+      this.writeProxyResult(response, proxyResult);
+      this.logRequest(requestPath, proxyResult.statusCode);
     } catch (error) {
+      // Only handler construction or the wrapper itself can throw here —
+      // `WaldeApiHandler.handle` maps handler errors onto envelopes. Surface
+      // construction failures the same way the old implementation did.
       const message = error instanceof Error ? error.message : 'Unexpected error';
       this.writeJsonResponse(response, 500, {
         payload: {},
@@ -155,7 +156,39 @@ export class WaldeDevServer {
     }
   }
 
-  private async readJsonBody(request: http.IncomingMessage): Promise<unknown | undefined> {
+  private async invokeSharedHandler(
+    handlerConstructor: WaldeApiConstructor,
+    request: { method: string; requestPath: string; routeKey: string; rawBody: string | undefined }
+  ): Promise<LambdaProxyResult> {
+    const handler = new handlerConstructor();
+    const wrapper = new WaldeApiHandler(handler);
+    // API Gateway HTTP API (v2) shape: `body` carries the raw (unparsed)
+    // request-body string; an empty body is normalized to `undefined` exactly
+    // like the Lambda runtime observes for a body-less request.
+    const event = {
+      body: request.rawBody === '' ? undefined : request.rawBody,
+      rawPath: request.requestPath,
+      routeKey: `${request.method} ${API_ROUTE_PREFIX}${request.routeKey}`,
+      requestContext: {
+        requestId: `local-${Date.now()}`,
+        http: {
+          method: request.method,
+          path: request.requestPath,
+        },
+      },
+    };
+    return await wrapper.handle(event);
+  }
+
+  private writeProxyResult(response: http.ServerResponse, proxyResult: LambdaProxyResult): void {
+    response.statusCode = proxyResult.statusCode;
+    for (const [headerName, headerValue] of Object.entries(proxyResult.headers ?? {})) {
+      response.setHeader(headerName, headerValue);
+    }
+    response.end(proxyResult.body);
+  }
+
+  private async readRawBody(request: http.IncomingMessage): Promise<string | undefined> {
     const chunks: Uint8Array[] = [];
 
     await new Promise<void>((resolve, reject) => {
@@ -174,12 +207,7 @@ export class WaldeDevServer {
       return undefined;
     }
 
-    const raw = Buffer.concat(chunks).toString('utf8');
-    if (raw.trim().length === 0) {
-      return undefined;
-    }
-
-    return JSON.parse(raw);
+    return Buffer.concat(chunks).toString('utf8');
   }
 
   private writeJsonResponse(

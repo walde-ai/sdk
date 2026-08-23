@@ -1,8 +1,10 @@
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
 import { PublishContentParams } from '@/sdk/domain/ports/out/content-repo';
 import { Content, ContentVersion, ContentState } from '@/sdk/domain/entities';
+import { FormatDefinition } from '@/sdk/domain/entities/format-definition';
+import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
-import { WaldeUnexpectedError } from '@/sdk/domain/errors';
+import { WaldeUnexpectedError, WaldeValidationError } from '@/sdk/domain/errors';
 
 /**
  * Content list API response format
@@ -29,6 +31,11 @@ interface ContentDetailApiResponse {
   locale: string;
   availableLocales: string[];
   latestVersion: object | null;
+  formatId: string;
+}
+
+interface ProjectListApiData {
+  projects: Array<{ id: string; stages: Array<{ siteId: string }> }>;
 }
 
 /**
@@ -47,7 +54,8 @@ interface ContentPushApiResponse {
  */
 export class HttpContentRepo implements ContentRepo {
   constructor(
-    private readonly apiClient: ApiClient
+    private readonly apiClient: ApiClient,
+    private readonly formatRepository: FormatRepository
   ) {}
 
   /**
@@ -81,6 +89,7 @@ export class HttpContentRepo implements ContentRepo {
     locale: string;
     availableLocales: string[];
     latestVersion: object | null;
+    formatId: string;
   }> {
     try {
       const response = await this.apiClient.get<ContentDetailApiResponse>(
@@ -95,7 +104,8 @@ export class HttpContentRepo implements ContentRepo {
         state: response.state,
         locale: response.locale,
         availableLocales: response.availableLocales,
-        latestVersion: response.latestVersion
+        latestVersion: response.latestVersion,
+        formatId: response.formatId
       };
     } catch (error) {
       throw new WaldeUnexpectedError('Failed to get content', error as Error);
@@ -160,20 +170,84 @@ export class HttpContentRepo implements ContentRepo {
   }
 
   public async publishContent(params: PublishContentParams): Promise<{ id: string }> {
-    const payload = {
+    const payload = await this.buildPublishPayload(params);
+    const endpoint = params.contentId ? `/v1/contents/${params.contentId}` : '/v1/contents';
+    const response = await this.apiClient.post<{ id: string }>(endpoint, payload);
+    return { id: response.id };
+  }
+
+  /**
+   * Builds the wire payload for the unified publish contract. The native
+   * format keeps today's exact payload shape (only the source of the body
+   * string moves, from a body param to the fields map's body entry); any
+   * other format id takes the custom branch.
+   */
+  private async buildPublishPayload(params: PublishContentParams): Promise<Record<string, unknown>> {
+    if (params.formatId === 'native:post:v01') {
+      return {
+        name: params.name,
+        key: params.key,
+        siteId: params.siteId,
+        state: 'PUBLISHED',
+        locale: params.locale,
+        format: { id: 'native:post:v01' },
+        parts: {
+          body: { data: params.fields.body, format: 'markdown' },
+          metadata: { data: {}, format: 'key-value' },
+        },
+      };
+    }
+
+    const definition = await this.resolveFormatDefinition(params);
+    const parts: Record<string, { data: string | number; format: string }> = {};
+    for (const [fieldName, value] of Object.entries(params.fields)) {
+      const field = definition.fields.find((entry) => entry.name === fieldName);
+      if (field === undefined) {
+        throw new WaldeValidationError(`Field '${fieldName}' is not part of format '${params.formatId}'`);
+      }
+      parts[fieldName] = { data: value, format: field.type };
+    }
+    return {
       name: params.name,
       key: params.key,
       siteId: params.siteId,
       state: 'PUBLISHED',
       locale: params.locale,
-      format: { id: 'native:post:v01' },
-      parts: {
-        body: { data: params.body, format: 'markdown' },
-        metadata: { data: {}, format: 'key-value' },
-      },
+      format: { id: params.formatId },
+      parts,
     };
-    const endpoint = params.contentId ? `/v1/contents/${params.contentId}` : '/v1/contents';
-    const response = await this.apiClient.post<{ id: string }>(endpoint, payload);
-    return { id: response.id };
+  }
+
+  /**
+   * Resolves the format definition a custom publish needs for its part type
+   * tokens. The REST format-get is project-scoped (a cross-project get is a
+   * 404) and PublishContentParams deliberately carries no projectId, so the
+   * owning project is resolved from the publish site: the server's own
+   * project-site consistency rule accepts a custom-format post only when the
+   * siteId is one of the format's project's stage site ids, and the same
+   * stage binding names the candidate projects here. Each candidate is tried
+   * until the format resolves; the server re-validates everything on the
+   * subsequent POST.
+   */
+  private async resolveFormatDefinition(params: PublishContentParams): Promise<FormatDefinition> {
+    const data = await this.apiClient.get<ProjectListApiData>('/v1/projects');
+    const candidateProjectIds = data.projects
+      .filter((project) => project.stages.some((stage) => stage.siteId === params.siteId))
+      .map((project) => project.id);
+    if (candidateProjectIds.length === 0) {
+      throw new WaldeValidationError(
+        `Site '${params.siteId}' is not a stage of any project, so format '${params.formatId}' cannot be published against it`
+      );
+    }
+
+    let lastError: unknown;
+    for (const candidateProjectId of candidateProjectIds) {
+      try {
+        return await this.formatRepository.get(candidateProjectId, { formatId: params.formatId });
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError;
   }
 }

@@ -2,30 +2,27 @@ import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import { Project } from '@/sdk/domain/entities/project';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
-import { ProjectEventRepository } from '@/sdk/domain/ports/out/project-event-repository';
 import { ProjectFuture } from './project-future';
 
 export class ProjectsFuture extends Future<Project[], WaldeAdmin> {
   private operation: 'list' | null = null;
   private createParams?: { name: string; stages: Array<{ name: string; siteId: string }> };
 
-  constructor({ parent, projectsRepo, projectEventRepo }: { parent: WaldeAdmin; projectsRepo: ProjectRepository; projectEventRepo: ProjectEventRepository }) {
+  constructor({ parent, projectsRepo }: { parent: WaldeAdmin; projectsRepo: ProjectRepository }) {
     super({ parent });
     this.projectsRepo = projectsRepo;
-    this.projectEventRepo = projectEventRepo;
   }
 
   private projectsRepo: ProjectRepository;
-  private projectEventRepo: ProjectEventRepository;
 
   list(): ProjectsFuture {
-    const future = new ProjectsFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectEventRepo: this.projectEventRepo });
+    const future = new ProjectsFuture({ parent: this.parent, projectsRepo: this.projectsRepo });
     future.operation = 'list';
     return future;
   }
 
   create(params: { name: string; stages: Array<{ name: string; siteId: string }> }): ProjectFuture {
-    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo, projectEventRepo: this.projectEventRepo });
+    const future = new ProjectFuture({ parent: this.parent, projectsRepo: this.projectsRepo });
     future.setCreateOperation(params);
     return future;
   }

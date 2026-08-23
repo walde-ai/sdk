@@ -1,4 +1,5 @@
-import { WaldeApi } from '@/sdk/domain/entities/api';
+import { WaldeApi, WaldeInputSchema } from '@/sdk/domain/entities/api';
+import { formatInputIssues } from '@/sdk/infra/lambda/format-input-issues';
 
 export interface LambdaProxyResult {
   statusCode: number;
@@ -169,6 +170,52 @@ export class WaldeApiHandler<TInput = unknown, TOutput = unknown> {
 
       input = parsed as TInput;
     }
+
+    // Schema validation sits between the JSON parse and the handler
+    // invocation. The wrapped instance's `inputSchema` is read
+    // unconditionally: the deploy path is duck-typed (esbuild strips types
+    // without checking them), so a handler class that never extended the
+    // `WaldeApi` base class could otherwise slip through unvalidated. A
+    // wrapped instance without a schema is a developer configuration error.
+    const inputSchema = (this.api as { inputSchema?: WaldeInputSchema<TInput> }).inputSchema;
+
+    if (inputSchema === undefined || inputSchema === null) {
+      const apiName = this.api.constructor?.name ?? 'WaldeApi';
+      logInvocation('Cloud API Lambda rejecting invocation: missing input schema', {
+        requestId: requestCorrelationId,
+        apiName,
+        statusCode: 500,
+      });
+      return {
+        statusCode: 500,
+        headers: RESPONSE_HEADERS,
+        body: JSON.stringify(
+          errorEnvelope(`Cloud API handler ${apiName} is misconfigured: an input schema is required.`)
+        ),
+      };
+    }
+
+    // The safe-parse call executes the user's zod copy (the SDK holds only the
+    // structural type), so transforms and defaults apply exactly as the
+    // contract file declares them. On failure the handler never runs.
+    const parseResult = inputSchema.safeParse(input);
+
+    if (!parseResult.success) {
+      const issues = parseResult.error?.issues ?? [];
+      const message = formatInputIssues(issues);
+      logInvocation('Cloud API Lambda rejecting body: schema validation failed', {
+        requestId: requestCorrelationId,
+        statusCode: 400,
+        issueCount: issues.length,
+      });
+      return {
+        statusCode: 400,
+        headers: RESPONSE_HEADERS,
+        body: JSON.stringify(errorEnvelope(message)),
+      };
+    }
+
+    input = parseResult.data as TInput;
 
     try {
       const output = await this.api.handler(input);

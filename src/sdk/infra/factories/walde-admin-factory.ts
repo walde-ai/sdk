@@ -13,9 +13,9 @@ import { AssetS3FilesRepoFactory } from '@/sdk/domain/interactors/asset/upload-a
 import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provider';
 import { HttpSiteRepository } from '@/sdk/infra/adapters/repositories/http-site-repo';
 import { HttpProjectRepository } from '@/sdk/infra/adapters/repositories/http-project-repo';
-import { HttpProjectEventRepository } from '@/sdk/infra/adapters/repositories/http-project-event-repo';
 import { HttpBriefRepository } from '@/sdk/infra/adapters/repositories/http-brief-repo';
 import { HttpKnowledgeBaseRepository } from '@/sdk/infra/adapters/repositories/http-knowledge-base-repo';
+import { HttpFormatRepository } from '@/sdk/infra/adapters/repositories/http-format-repo';
 import { HttpChatSessionRepository } from '@/sdk/infra/adapters/repositories/http-chat-session-repo';
 import { HttpContentRepo } from '@/sdk/infra/adapters/http/http-content-repo';
 import { HttpAssetEventRepo } from '@/sdk/infra/adapters/repositories/http-asset-event-repo';
@@ -55,11 +55,11 @@ export class WaldeAdminFactory {
     const apiClient = new ApiClient(httpClient);
     const sitesRepo: SiteRepository = new HttpSiteRepository(apiClient);
     const projectsRepo = new HttpProjectRepository(apiClient);
-    const projectEventRepo = new HttpProjectEventRepository(httpClient);
     const briefRepo = new HttpBriefRepository(apiClient);
     const knowledgeBaseRepo = new HttpKnowledgeBaseRepository(apiClient);
+    const formatsRepo = new HttpFormatRepository(apiClient);
     const chatSessionRepo = new HttpChatSessionRepository(apiClient);
-    const contentRepo: ContentRepo = new HttpContentRepo(apiClient);
+    const contentRepo: ContentRepo = new HttpContentRepo(apiClient, formatsRepo);
     const assetEventRepo = new HttpAssetEventRepo(apiClient);
     const uiUploadCredentialsRepo: UiUploadCredentialsRepo = new WriterApiAwsUiUploadCredentialsRepo(apiClient);
     const assetUploadCredentialsRepo: AssetUploadCredentialsRepo = new WriterApiAssetUploadCredentialsRepo(apiClient);
@@ -81,9 +81,9 @@ export class WaldeAdminFactory {
       credentialsProvider: config.credentialsProvider,
       sitesRepo,
       projectsRepo,
-      projectEventRepo,
       briefRepo,
       knowledgeBaseRepo,
+      formatsRepo,
       contentRepo,
       workspaceConfigRepo: config.workspaceConfigRepo,
       uiUploadCredentialsRepo,

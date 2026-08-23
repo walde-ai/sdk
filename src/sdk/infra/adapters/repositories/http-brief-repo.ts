@@ -1,5 +1,5 @@
-import { BriefRepository, AppendBriefEventParams } from '@/sdk/domain/ports/out/brief-repository';
-import { Brief, BriefEvent, BriefEnvelope, Mockup } from '@/sdk/domain/entities/brief';
+import { BriefRepository, AppendBriefEventParams, BriefAssetBytesResult } from '@/sdk/domain/ports/out/brief-repository';
+import { Brief, BriefEvent, BriefEnvelope, Mockup, BriefAsset } from '@/sdk/domain/entities/brief';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 
 interface MockupApiData {
@@ -8,6 +8,14 @@ interface MockupApiData {
   latestVersion: string;
   versionCount: number;
   state: string;
+}
+
+interface BriefAssetApiData {
+  name: string;
+  latestVersion: string;
+  versionCount: number;
+  contentType: string;
+  sizeBytes: number;
 }
 
 interface BriefApiData {
@@ -24,6 +32,8 @@ interface BriefApiData {
     timestamp: string;
   }>;
   mockups?: MockupApiData[];
+  assets?: BriefAssetApiData[];
+  tags?: Record<string, string>;
 }
 
 interface BriefEventApiData {
@@ -42,6 +52,7 @@ interface BriefEnvelopeApiData {
   title: string;
   state: string;
   createdAt: string;
+  tags?: Record<string, string>;
 }
 
 interface MockupHtmlApiData {
@@ -98,6 +109,13 @@ export class HttpBriefRepository implements BriefRepository {
     return data.html;
   }
 
+  async getAssetBytes(briefId: string, name: string, version?: string): Promise<BriefAssetBytesResult> {
+    const query = version ? `?version=${encodeURIComponent(version)}` : '';
+    return await this.apiClient.get<BriefAssetBytesResult>(
+      `${HttpBriefRepository.BASE_PATH}/${briefId}/assets/${encodeURIComponent(name)}${query}`
+    );
+  }
+
   private mapBriefData(data: BriefApiData): Brief {
     const mockups: Mockup[] = (data.mockups ?? []).map(m => ({
       name: m.name,
@@ -105,6 +123,13 @@ export class HttpBriefRepository implements BriefRepository {
       latestVersion: m.latestVersion,
       versionCount: m.versionCount,
       state: m.state as Mockup['state'],
+    }));
+    const assets: BriefAsset[] = (data.assets ?? []).map(a => ({
+      name: a.name,
+      latestVersion: a.latestVersion,
+      versionCount: a.versionCount,
+      contentType: a.contentType,
+      sizeBytes: a.sizeBytes,
     }));
     return new Brief(
       data.id,
@@ -115,7 +140,9 @@ export class HttpBriefRepository implements BriefRepository {
       data.createdAt,
       data.sections,
       data.comments,
-      mockups
+      mockups,
+      assets,
+      data.tags ?? {}
     );
   }
 
@@ -138,6 +165,7 @@ export class HttpBriefRepository implements BriefRepository {
       title: data.title,
       state: data.state as any,
       createdAt: data.createdAt,
+      tags: data.tags ?? {},
     };
   }
 }

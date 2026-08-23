@@ -1,11 +1,16 @@
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import {
+  IngestContext,
+  IngestItem,
+  IngestionDelivery,
+  IngestResume,
   KnowledgeBaseAsset,
   KnowledgeBaseAssetBytes,
   KnowledgeBaseCatalogRecord,
   KnowledgeBaseFetchResult,
   KnowledgeBaseFolderItem,
   KnowledgeBaseMatch,
+  KnowledgeBaseReadAttachmentResult,
   KnowledgeBaseStagingUpload,
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
@@ -54,9 +59,16 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
     return data.matches;
   }
 
-  async fetch(projectId: string, params: { path: string }): Promise<KnowledgeBaseFetchResult> {
+  async fetch(projectId: string, params: { id: string; version?: string; chatId?: string }): Promise<KnowledgeBaseFetchResult> {
     const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/kb/fetch`;
-    return await this.apiClient.post<KnowledgeBaseFetchResult>(path, { path: params.path });
+    const body: Record<string, unknown> = { id: params.id };
+    if (params.version !== undefined) {
+      body.version = params.version;
+    }
+    if (params.chatId !== undefined) {
+      body.chatId = params.chatId;
+    }
+    return await this.apiClient.post<KnowledgeBaseFetchResult>(path, body);
   }
 
   async structure(projectId: string): Promise<KnowledgeBaseStructure> {
@@ -136,6 +148,39 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
     return await this.apiClient.post<KnowledgeBaseAssetBytes>(path, {
       id: params.id,
       version: params.version,
+    });
+  }
+
+  async ingest(projectId: string, params: {
+    item: IngestItem;
+    context: IngestContext;
+    resume?: IngestResume;
+  }): Promise<{ deliveryToken: string; delivery: IngestionDelivery }> {
+    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/ingest`;
+    const body: Record<string, unknown> = {
+      item: params.item,
+      context: params.context,
+    };
+    if (params.resume !== undefined) {
+      body.resume = params.resume;
+    }
+    return await this.apiClient.post<{ deliveryToken: string; delivery: IngestionDelivery }>(path, body);
+  }
+
+  async getDelivery(projectId: string, params: { deliveryToken: string }): Promise<IngestionDelivery | null> {
+    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/ingest/${encodeURIComponent(params.deliveryToken)}`;
+    const data = await this.apiClient.get<{ delivery: IngestionDelivery } | null>(path);
+    if (data === null) {
+      return null;
+    }
+    return data.delivery;
+  }
+
+  async readStagingAttachment(projectId: string, params: { stagingKey: string; chatId: string }): Promise<KnowledgeBaseReadAttachmentResult> {
+    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/attachments/read`;
+    return await this.apiClient.post<KnowledgeBaseReadAttachmentResult>(path, {
+      stagingKey: params.stagingKey,
+      chatId: params.chatId,
     });
   }
 }

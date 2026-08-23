@@ -2,9 +2,9 @@ import { Future, Result } from '@/std';
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
-import { ProjectEventRepository } from '@/sdk/domain/ports/out/project-event-repository';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
+import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
 import { UiUploadCredentialsRepo } from '@/sdk/domain/ports/out/ui-upload-credentials-repo';
 import { AssetUploadCredentialsRepo } from '@/sdk/domain/ports/out/asset-upload-credentials-repo';
@@ -25,6 +25,7 @@ import { ProjectFuture } from './project-future';
 import { BriefsFuture } from './briefs-future';
 import { BriefFuture } from './brief-future';
 import { KnowledgeBaseFuture } from './knowledge-base-future';
+import { FormatsFuture } from './formats-future';
 import { ChatsFuture } from './chats-future';
 import { ChatFuture } from './chat-future';
 import { WebSocketFuture } from './web-socket-future';
@@ -33,9 +34,9 @@ export interface WaldeAdminBrowserConfig {
   credentialsProvider: CredentialsProvider;
   sitesRepo: SiteRepository;
   projectsRepo: ProjectRepository;
-  projectEventRepo: ProjectEventRepository;
   briefRepo: BriefRepository;
   knowledgeBaseRepo: KnowledgeBaseRepository;
+  formatsRepo: FormatRepository;
   contentRepo: ContentRepo;
   uiUploadCredentialsRepo: UiUploadCredentialsRepo;
   assetUploadCredentialsRepo: AssetUploadCredentialsRepo;
@@ -61,11 +62,11 @@ export class WaldeAdminBrowser extends Future<never, never> {
   }
 
   projects(): ProjectsFuture {
-    return new ProjectsFuture({ parent: this as never, projectsRepo: this.config.projectsRepo, projectEventRepo: this.config.projectEventRepo });
+    return new ProjectsFuture({ parent: this as never, projectsRepo: this.config.projectsRepo });
   }
 
   project(params: { id: string }): ProjectFuture {
-    return new ProjectFuture({ parent: this as never, projectsRepo: this.config.projectsRepo, projectEventRepo: this.config.projectEventRepo, projectId: params.id });
+    return new ProjectFuture({ parent: this as never, projectsRepo: this.config.projectsRepo, projectId: params.id });
   }
 
   briefs(): BriefsFuture {
@@ -80,6 +81,14 @@ export class WaldeAdminBrowser extends Future<never, never> {
     return new KnowledgeBaseFuture({
       parent: this as never,
       knowledgeBaseRepo: this.config.knowledgeBaseRepo,
+      projectId: params.projectId,
+    });
+  }
+
+  formats(params: { projectId: string }): FormatsFuture {
+    return new FormatsFuture({
+      parent: this as never,
+      formatsRepo: this.config.formatsRepo,
       projectId: params.projectId,
     });
   }

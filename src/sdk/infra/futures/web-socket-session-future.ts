@@ -3,7 +3,7 @@ import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
 import { IWaldeWSSession } from '@/sdk/domain/ports/in/walde-ws-session';
 import { WebSocketConnect } from '@/sdk/domain/interactors/ws-connect';
-import { WSProtocolV20260411, IWSOperationListener, IWSSession, ProtocolV20260411Operations, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData, PongData, WS_PROTOCOL_V20260411_NAME } from '@walde.ai/ws-protocol';
+import { WSProtocolV20260411, IWSOperationListener, IWSSession, ProtocolV20260411Operations, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData, PongData, WS_PROTOCOL_V20260411_NAME } from '@walde.ai/ws-protocol';
 import { WSClientSession } from '../sessions/ws-client-session';
 import { WaldeWSSession } from '../sessions/walde-ws-session';
 import type { WaldeAdmin } from './walde-admin-future';
@@ -17,9 +17,11 @@ interface WebSocketSessionFutureConfig {
   chatStreamCallback: ((data: ChatStreamData) => void) | undefined;
   chatStreamEndCallback: ((data: ChatStreamEndData) => void) | undefined;
   chatThinkingCallback: ((data: ChatThinkingData) => void) | undefined;
+  chatMessageCompleteCallback: ((data: ChatMessageCompleteData) => void) | undefined;
   chatCreatedCallback: ((data: ChatCreatedData) => void) | undefined;
   chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
+  chatAttachmentStatusCallback: ((data: ChatAttachmentStatusData) => void) | undefined;
   chatTerminatedCallback: ((data: ChatTerminatedData) => void) | undefined;
   chatAbortAckCallback: ((data: ChatAbortAckData) => void) | undefined;
   taskStartedCallback: ((data: TaskStartedData) => void) | undefined;
@@ -53,9 +55,11 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
   private readonly chatStreamCallback: ((data: ChatStreamData) => void) | undefined;
   private readonly chatStreamEndCallback: ((data: ChatStreamEndData) => void) | undefined;
   private readonly chatThinkingCallback: ((data: ChatThinkingData) => void) | undefined;
+  private readonly chatMessageCompleteCallback: ((data: ChatMessageCompleteData) => void) | undefined;
   private readonly chatCreatedCallback: ((data: ChatCreatedData) => void) | undefined;
   private readonly chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   private readonly chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
+  private readonly chatAttachmentStatusCallback: ((data: ChatAttachmentStatusData) => void) | undefined;
   private readonly chatTerminatedCallback: ((data: ChatTerminatedData) => void) | undefined;
   private readonly chatAbortAckCallback: ((data: ChatAbortAckData) => void) | undefined;
   private readonly taskStartedCallback: ((data: TaskStartedData) => void) | undefined;
@@ -77,9 +81,11 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     this.chatStreamCallback = config.chatStreamCallback;
     this.chatStreamEndCallback = config.chatStreamEndCallback;
     this.chatThinkingCallback = config.chatThinkingCallback;
+    this.chatMessageCompleteCallback = config.chatMessageCompleteCallback;
     this.chatCreatedCallback = config.chatCreatedCallback;
     this.chatReadyCallback = config.chatReadyCallback;
     this.chatStatusCallback = config.chatStatusCallback;
+    this.chatAttachmentStatusCallback = config.chatAttachmentStatusCallback;
     this.chatTerminatedCallback = config.chatTerminatedCallback;
     this.chatAbortAckCallback = config.chatAbortAckCallback;
     this.taskStartedCallback = config.taskStartedCallback;
@@ -99,9 +105,11 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
       'chat.stream': IWSOperationListener<ChatStreamData, ProtocolV20260411Operations>;
       'chat.stream_end': IWSOperationListener<ChatStreamEndData, ProtocolV20260411Operations>;
       'chat.thinking': IWSOperationListener<ChatThinkingData, ProtocolV20260411Operations>;
+      'chat.message_complete': IWSOperationListener<ChatMessageCompleteData, ProtocolV20260411Operations>;
       'chat.created': IWSOperationListener<ChatCreatedData, ProtocolV20260411Operations>;
       'chat.ready': IWSOperationListener<ChatReadyData, ProtocolV20260411Operations>;
       'chat.status': IWSOperationListener<ChatStatusData, ProtocolV20260411Operations>;
+      'chat.attachment_status': IWSOperationListener<ChatAttachmentStatusData, ProtocolV20260411Operations>;
       'chat.terminated': IWSOperationListener<ChatTerminatedData, ProtocolV20260411Operations>;
       'chat.abort_ack': IWSOperationListener<ChatAbortAckData, ProtocolV20260411Operations>;
       'task.started': IWSOperationListener<TaskStartedData, ProtocolV20260411Operations>;
@@ -139,6 +147,9 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     if (this.chatThinkingCallback) {
       listeners['chat.thinking'] = new CallbackOperationListener(this.chatThinkingCallback);
     }
+    if (this.chatMessageCompleteCallback) {
+      listeners['chat.message_complete'] = new CallbackOperationListener(this.chatMessageCompleteCallback);
+    }
     if (this.chatCreatedCallback) {
       listeners['chat.created'] = new CallbackOperationListener(this.chatCreatedCallback);
     }
@@ -147,6 +158,9 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     }
     if (this.chatStatusCallback) {
       listeners['chat.status'] = new CallbackOperationListener(this.chatStatusCallback);
+    }
+    if (this.chatAttachmentStatusCallback) {
+      listeners['chat.attachment_status'] = new CallbackOperationListener(this.chatAttachmentStatusCallback);
     }
     if (this.chatTerminatedCallback) {
       listeners['chat.terminated'] = new CallbackOperationListener(this.chatTerminatedCallback);
