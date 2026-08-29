@@ -1,6 +1,6 @@
 {
   "name": "@walde.ai/sdk",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "TypeScript SDK for Walde",
   "main": "dist/node.js",
   "types": "dist/node.d.ts",
@@ -67,6 +67,6 @@
     "esbuild": "^0.24.0",
     "gray-matter": "^4.0.3",
     "ws": "^8.20.0",
-    "@walde.ai/ws-protocol": "0.3.1"
+    "@walde.ai/ws-protocol": "0.3.2"
   }
 }
