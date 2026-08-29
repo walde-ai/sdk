@@ -97,22 +97,32 @@ export interface KnowledgeBaseWriteInlineItem {
   content: string;
 }
 
-export interface KnowledgeBaseWriteStagingKeyItem {
-  type: 'stagingKey';
-  stagingKey: string;
+/**
+ * A durable chat attachment as a write item's byte source: names the object
+ * under `chat-attachments/{tenantId}/{chatId}/{refKey}` the caller uploaded at
+ * attach time. Mirrors the agent-harness `IngestItem` `chatAttachment` member.
+ */
+export interface KnowledgeBaseWriteChatAttachmentItem {
+  type: 'chatAttachment';
+  chatId: string;
+  refKey: string;
 }
 
-export type KnowledgeBaseWriteItem = KnowledgeBaseWriteInlineItem | KnowledgeBaseWriteStagingKeyItem;
+export type KnowledgeBaseWriteItem =
+  | KnowledgeBaseWriteInlineItem
+  | KnowledgeBaseWriteChatAttachmentItem;
 
 /**
- * A one-time upload target for a file the caller wants placed into the
- * project's staging area. `stagingKey` names where the file will live under the
- * reserved `_walde/staging/` prefix in `p-{projectId}-main`, and `uploadUrl` is
- * a short-lived presigned URL scoped to that single key which the client PUTs
- * the bytes to directly, never holding tenant credentials.
+ * A one-time upload target for a file the caller wants placed into a chat's
+ * durable attachment area. `refKey` names where the file will live under
+ * `chat-attachments/{tenantId}/{chatId}/` in the environment-wide storage
+ * bucket, and `uploadUrl` is a short-lived presigned `PUT` scoped to that
+ * single key which the client PUTs the bytes to directly with the declared
+ * content type (stored as S3 object metadata), never holding tenant
+ * credentials.
  */
-export interface KnowledgeBaseStagingUpload {
-  stagingKey: string;
+export interface KnowledgeBaseAttachmentUpload {
+  refKey: string;
   uploadUrl: string;
 }
 
@@ -153,39 +163,113 @@ export interface KnowledgeBaseAssetDownloadResult {
 }
 
 /**
- * The result of reading a staged attachment for the current conversation. The
- * `refKey` is always present: the opaque handle naming the object durably
- * written under `chat-attachments/{tenantId}/{chatId}/{refKey}`, held by the
- * tool and the persistence adapter and never surfaced to the model.
- *
- * The bytes reach the caller in one of two mutually-exclusive shapes. For an
- * attachment small enough to fit a Lambda response, `encoding` (`utf-8` for
- * text content types, `base64` otherwise) and `content` (the encoded payload)
- * carry the bytes inline — the exact shape `fetch` established. For an
- * attachment too large for a Lambda response (AWS Lambda caps a synchronous
- * response payload at 6 MiB, and a multi-megabyte file base64-encoded into the
- * JSON body blows past that), `encoding`/`content` are absent and
- * `downloadUrl` carries a short-lived presigned `GET` to the durable object;
- * the caller `fetch`es the bytes over HTTPS once. Either form resolves the
- * read; the caller must check which fields are present.
+ * A short-lived presigned download URL for an existing durable chat
+ * attachment, minted by the project's `POST /v1/projects/{id}/attachments/
+ * download` endpoint. The URL is scoped to exactly
+ * `chat-attachments/{tenantId}/{chatId}/{refKey}` and carries no credential;
+ * the caller `fetch`es the bytes over HTTPS once (the
+ * `AttachmentMaterializer` in the agent harness).
  */
-export interface KnowledgeBaseReadAttachmentResult {
-  contentType: string;
+export interface KnowledgeBaseAttachmentDownload {
   refKey: string;
-  encoding?: 'utf-8' | 'base64';
-  content?: string;
-  downloadUrl?: string;
+  downloadUrl: string;
 }
 
 /**
- * The handle to an item's bytes given to `ingest`. For a stored file it is a
- * `stagingKey` naming an object the caller placed under `_walde/staging/`; for
- * an item that is not a stored file it is the `content` itself. Mirrors the
- * agent-harness `IngestItem` shape so the two packages stay structurally
- * identical without the SDK depending on `@walde.ai/agent-harness`.
+ * One durably-stored piece of a split attachment view, with its own
+ * short-lived presigned `GET`. `objectKey` is the piece's full durable key
+ * under `chat-attachments/{tenantId}/{chatId}/{refKey}.views/{viewKey}/` —
+ * the key a persisted structured-result reference records so replay reads
+ * the piece instead of recomputing it.
+ */
+export interface KnowledgeBaseAttachmentSplitPiece {
+  objectKey: string;
+  downloadUrl: string;
+  contentType: string;
+}
+
+/** One tile of a split image: its spreadsheet-style label, its pixel region
+ * (top-left + bottom-right corners relative to the original image, origin
+ * top-left, x right, y down), and its durable piece. */
+export interface KnowledgeBaseAttachmentSplitTile {
+  label: string;
+  region: { left: number; top: number; right: number; bottom: number };
+  piece: KnowledgeBaseAttachmentSplitPiece;
+}
+
+/** The image split manifest: the encoded `format` of the overview and tiles,
+ * the pixel `width`/`height` the grid is expressed against (after the
+ * 8000×8000 pre-tiling downscale cap, when it applied), the tile geometry
+ * that produced the grid, the overview piece, and every tile in reading
+ * order. */
+export interface KnowledgeBaseAttachmentSplitImageManifest {
+  format: string;
+  width: number;
+  height: number;
+  tileSide: number;
+  overlapFraction: number;
+  overview: KnowledgeBaseAttachmentSplitPiece;
+  tiles: KnowledgeBaseAttachmentSplitTile[];
+}
+
+/** One page of a split PDF's prepared page set. A `native` page opens as its
+ * own single-page PDF (`page`); a `parts` page — whose own bytes still exceed
+ * the native inline limit — opens as its components: the extracted `text`,
+ * each embedded image re-encoded to PNG (`images`, in placement order), and
+ * one targeted `raster` of the page. */
+export interface KnowledgeBaseAttachmentSplitPdfPage {
+  pageNumber: number;
+  sizeClass: 'native' | 'parts';
+  page?: KnowledgeBaseAttachmentSplitPiece;
+  text?: KnowledgeBaseAttachmentSplitPiece;
+  images: KnowledgeBaseAttachmentSplitPiece[];
+  raster?: KnowledgeBaseAttachmentSplitPiece;
+}
+
+/** The PDF split manifest: the total page count, whether pages beyond the
+ * prepared bound were omitted, and one entry per prepared page. The plan is
+ * the PDF's overview; PDFs have no overview image. */
+export interface KnowledgeBaseAttachmentSplitPdfManifest {
+  totalPages: number;
+  truncated: boolean;
+  pages: KnowledgeBaseAttachmentSplitPdfPage[];
+}
+
+/**
+ * The view descriptor the split endpoint answers with. `whole`: the file does
+ * not exceed its format's limits — the descriptor carries a presigned `GET`
+ * for the original object and its content type, and the caller downloads and
+ * returns the file whole. `split`: the file exceeds its format's limits — the
+ * pieces are already durably stored under the view key and every manifest
+ * entry carries its own presigned `GET`; exactly one of `image`/`pdf` is
+ * non-null, matching the file's format.
+ */
+export type KnowledgeBaseAttachmentSplit =
+  | {
+      kind: 'whole';
+      refKey: string;
+      contentType: string;
+      downloadUrl: string;
+    }
+  | {
+      kind: 'split';
+      refKey: string;
+      contentType: string;
+      viewKey: string;
+      image: KnowledgeBaseAttachmentSplitImageManifest | null;
+      pdf: KnowledgeBaseAttachmentSplitPdfManifest | null;
+    };
+
+/**
+ * The handle to an item's bytes given to `ingest`. For a chat attachment it is
+ * the durable reference `{type: 'chatAttachment', chatId, refKey}` naming the
+ * object the caller uploaded under `chat-attachments/`; for an item that is
+ * not a stored file it is the `content` itself. Mirrors the agent-harness
+ * `IngestItem` shape so the two packages stay structurally identical without
+ * the SDK depending on `@walde.ai/agent-harness`.
  */
 export type IngestItem =
-  | { type: 'stagingKey'; stagingKey: string }
+  | { type: 'chatAttachment'; chatId: string; refKey: string }
   | { type: 'content'; content: string };
 
 /**

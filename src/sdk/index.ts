@@ -75,7 +75,7 @@ export { BriefAssetDownloadFuture } from './infra/futures/brief-asset-download-f
 export type { BriefAssetDownloadResult } from './infra/futures/brief-asset-download-future';
 
 // Knowledge Base read-path types
-export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseStagingUploadFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture, KnowledgeBaseIngestFuture, KnowledgeBaseGetDeliveryFuture, KnowledgeBaseReadStagingAttachmentFuture } from './infra/futures/knowledge-base-future';
+export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture, KnowledgeBaseIngestFuture, KnowledgeBaseGetDeliveryFuture, KnowledgeBaseAttachmentDownloadFuture, KnowledgeBaseAttachmentSplitFuture } from './infra/futures/knowledge-base-future';
 export type {
   KnowledgeBaseMatch,
   KnowledgeBaseObjectReference,
@@ -88,12 +88,17 @@ export type {
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
   KnowledgeBaseWriteInlineItem,
-  KnowledgeBaseWriteStagingKeyItem,
-  KnowledgeBaseStagingUpload,
   KnowledgeBaseAsset,
   KnowledgeBaseAssetBytes,
   KnowledgeBaseAssetDownloadResult,
-  KnowledgeBaseReadAttachmentResult,
+  KnowledgeBaseAttachmentUpload,
+  KnowledgeBaseAttachmentDownload,
+  KnowledgeBaseAttachmentSplit,
+  KnowledgeBaseAttachmentSplitPiece,
+  KnowledgeBaseAttachmentSplitTile,
+  KnowledgeBaseAttachmentSplitImageManifest,
+  KnowledgeBaseAttachmentSplitPdfPage,
+  KnowledgeBaseAttachmentSplitPdfManifest,
   IngestItem,
   IngestContext,
   IngestResume,

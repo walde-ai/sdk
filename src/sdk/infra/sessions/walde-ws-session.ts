@@ -23,8 +23,12 @@ export class WaldeWSSession implements IWaldeWSSession {
     });
   }
 
-  async chatNew(params: { message: string; agent: string; context: ContextItem[]; attachments?: ChatAttachment[]; siteId?: string }): Promise<void> {
+  async chatNew(params: { chatId?: string; message: string; agent: string; context: ContextItem[]; attachments?: ChatAttachment[]; siteId?: string }): Promise<void> {
     await this.session.send('chat.new', {
+      // The hub-created id of the brand-new chat: the caller's durable
+      // attachments were uploaded under it at pick time, and the server
+      // adopts the identity it is given (generating one when absent).
+      ...(params.chatId !== undefined ? { chatId: params.chatId } : {}),
       message: params.message,
       agent: params.agent,
       context: params.context,

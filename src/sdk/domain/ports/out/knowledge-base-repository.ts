@@ -9,8 +9,9 @@ import {
   KnowledgeBaseFetchResult,
   KnowledgeBaseFolderItem,
   KnowledgeBaseMatch,
-  KnowledgeBaseReadAttachmentResult,
-  KnowledgeBaseStagingUpload,
+  KnowledgeBaseAttachmentUpload,
+  KnowledgeBaseAttachmentDownload,
+  KnowledgeBaseAttachmentSplit,
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
@@ -49,7 +50,16 @@ export interface KnowledgeBaseRepository {
 
   checkHash(projectId: string, params: { hash: string }): Promise<KnowledgeBaseThingVersion | null>;
 
-  requestStagingUpload(projectId: string, params: { fileName: string; contentType: string }): Promise<KnowledgeBaseStagingUpload>;
+  /**
+   * Requests a one-time upload target for a chat's durable attachment area
+   * against the project's `POST /v1/projects/{id}/attachments/upload`
+   * endpoint. The endpoint validates the tenant, project, and chat, creates a
+   * fresh `refKey`, and returns it alongside a presigned `PUT` scoped to
+   * exactly `chat-attachments/{tenantId}/{chatId}/{refKey}` in the
+   * environment-wide storage bucket; the caller PUTs the bytes directly with
+   * the declared content type.
+   */
+  requestAttachmentUpload(projectId: string, params: { chatId: string; fileName: string; contentType: string }): Promise<KnowledgeBaseAttachmentUpload>;
 
   listAssets(projectId: string): Promise<KnowledgeBaseAsset[]>;
 
@@ -77,13 +87,26 @@ export interface KnowledgeBaseRepository {
   getDelivery(projectId: string, params: { deliveryToken: string }): Promise<IngestionDelivery | null>;
 
   /**
-   * Reads a staged attachment's bytes for the current conversation against the
-   * project's `POST /v1/projects/{id}/attachments/read` endpoint. The endpoint
-   * resolves the staged bytes through the shared `StagingAttachmentReader`,
-   * writes them durably under `chat-attachments/{tenantId}/{chatId}/{refKey}`,
-   * and returns the encoded content plus the `refKey`. The bytes are therefore
-   * permanent for the life of the chat regardless of whether the staging object
-   * is later cleaned up.
+   * Mints a short-lived presigned `GET` for an existing durable chat
+   * attachment against the project's `POST /v1/projects/{id}/attachments/
+   * download` endpoint. The endpoint validates the tenant, project, and chat
+   * with the same tenant-and-chat validation as the upload endpoint and
+   * returns the `downloadUrl` the `AttachmentMaterializer` fetches the bytes
+   * over HTTPS from — the lazy pull behind the `view_file` tool's first view.
    */
-  readStagingAttachment(projectId: string, params: { stagingKey: string; chatId: string }): Promise<KnowledgeBaseReadAttachmentResult>;
+  downloadChatAttachment(projectId: string, params: { chatId: string; refKey: string }): Promise<KnowledgeBaseAttachmentDownload>;
+
+  /**
+   * Asks the project's `POST /v1/projects/{id}/attachments/split` endpoint
+   * whether a durable chat attachment exceeds its format's limits and, when
+   * it does, prepares and durably stores the split pieces. The endpoint is
+   * the single decision point; the caller supplies the tile geometry it
+   * resolved for the model that will perceive the pieces (`tileSide` and
+   * `overlapPercent`, used only when the file is an image). The returned
+   * descriptor is one of two closed kinds: `whole` (a presigned `GET` for the
+   * original — download and return the file whole) or `split` (the piece
+   * manifest, every entry with its own presigned `GET` — the pieces are
+   * already stored under `{refKey}.views/{viewKey}/`).
+   */
+  splitChatAttachment(projectId: string, params: { chatId: string; refKey: string; tileSide: number; overlapPercent: number }): Promise<KnowledgeBaseAttachmentSplit>;
 }

@@ -10,8 +10,9 @@ import {
   KnowledgeBaseFetchResult,
   KnowledgeBaseFolderItem,
   KnowledgeBaseMatch,
-  KnowledgeBaseReadAttachmentResult,
-  KnowledgeBaseStagingUpload,
+  KnowledgeBaseAttachmentUpload,
+  KnowledgeBaseAttachmentDownload,
+  KnowledgeBaseAttachmentSplit,
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
@@ -129,9 +130,10 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
     return data.match;
   }
 
-  async requestStagingUpload(projectId: string, params: { fileName: string; contentType: string }): Promise<KnowledgeBaseStagingUpload> {
-    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/kb/staging-upload`;
-    return await this.apiClient.post<KnowledgeBaseStagingUpload>(path, {
+  async requestAttachmentUpload(projectId: string, params: { chatId: string; fileName: string; contentType: string }): Promise<KnowledgeBaseAttachmentUpload> {
+    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/attachments/upload`;
+    return await this.apiClient.post<KnowledgeBaseAttachmentUpload>(path, {
+      chatId: params.chatId,
       fileName: params.fileName,
       contentType: params.contentType,
     });
@@ -176,11 +178,21 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
     return data.delivery;
   }
 
-  async readStagingAttachment(projectId: string, params: { stagingKey: string; chatId: string }): Promise<KnowledgeBaseReadAttachmentResult> {
-    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/attachments/read`;
-    return await this.apiClient.post<KnowledgeBaseReadAttachmentResult>(path, {
-      stagingKey: params.stagingKey,
+  async downloadChatAttachment(projectId: string, params: { chatId: string; refKey: string }): Promise<KnowledgeBaseAttachmentDownload> {
+    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/attachments/download`;
+    return await this.apiClient.post<KnowledgeBaseAttachmentDownload>(path, {
       chatId: params.chatId,
+      refKey: params.refKey,
+    });
+  }
+
+  async splitChatAttachment(projectId: string, params: { chatId: string; refKey: string; tileSide: number; overlapPercent: number }): Promise<KnowledgeBaseAttachmentSplit> {
+    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/attachments/split`;
+    return await this.apiClient.post<KnowledgeBaseAttachmentSplit>(path, {
+      chatId: params.chatId,
+      refKey: params.refKey,
+      tileSide: params.tileSide,
+      overlapPercent: params.overlapPercent,
     });
   }
 }

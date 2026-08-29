@@ -12,8 +12,9 @@ import {
   KnowledgeBaseFetchResult,
   KnowledgeBaseFolderItem,
   KnowledgeBaseMatch,
-  KnowledgeBaseReadAttachmentResult,
-  KnowledgeBaseStagingUpload,
+  KnowledgeBaseAttachmentUpload,
+  KnowledgeBaseAttachmentDownload,
+  KnowledgeBaseAttachmentSplit,
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
@@ -179,21 +180,21 @@ export class KnowledgeBaseHashFuture extends Future<KnowledgeBaseThingVersion | 
   }
 }
 
-export class KnowledgeBaseStagingUploadFuture extends Future<KnowledgeBaseStagingUpload, WaldeAdmin> {
+export class KnowledgeBaseAttachmentUploadFuture extends Future<KnowledgeBaseAttachmentUpload, WaldeAdmin> {
   constructor(
     private readonly input: {
       parent: WaldeAdmin;
       knowledgeBaseRepo: KnowledgeBaseRepository;
       projectId: string;
-      params: { fileName: string; contentType: string };
+      params: { chatId: string; fileName: string; contentType: string };
     }
   ) {
     super({ parent: input.parent });
   }
 
-  async resolve(): Promise<Result<KnowledgeBaseStagingUpload, string>> {
+  async resolve(): Promise<Result<KnowledgeBaseAttachmentUpload, string>> {
     try {
-      return ok(await this.input.knowledgeBaseRepo.requestStagingUpload(this.input.projectId, this.input.params));
+      return ok(await this.input.knowledgeBaseRepo.requestAttachmentUpload(this.input.projectId, this.input.params));
     } catch (e: unknown) {
       return err(e instanceof Error ? e.message : String(e));
     }
@@ -311,21 +312,42 @@ export class KnowledgeBaseGetDeliveryFuture extends Future<IngestionDelivery | n
   }
 }
 
-export class KnowledgeBaseReadStagingAttachmentFuture extends Future<KnowledgeBaseReadAttachmentResult, WaldeAdmin> {
+export class KnowledgeBaseAttachmentDownloadFuture extends Future<KnowledgeBaseAttachmentDownload, WaldeAdmin> {
   constructor(
     private readonly input: {
       parent: WaldeAdmin;
       knowledgeBaseRepo: KnowledgeBaseRepository;
       projectId: string;
-      params: { stagingKey: string; chatId: string };
+      params: { chatId: string; refKey: string };
     }
   ) {
     super({ parent: input.parent });
   }
 
-  async resolve(): Promise<Result<KnowledgeBaseReadAttachmentResult, string>> {
+  async resolve(): Promise<Result<KnowledgeBaseAttachmentDownload, string>> {
     try {
-      return ok(await this.input.knowledgeBaseRepo.readStagingAttachment(this.input.projectId, this.input.params));
+      return ok(await this.input.knowledgeBaseRepo.downloadChatAttachment(this.input.projectId, this.input.params));
+    } catch (e: unknown) {
+      return err(e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
+export class KnowledgeBaseAttachmentSplitFuture extends Future<KnowledgeBaseAttachmentSplit, WaldeAdmin> {
+  constructor(
+    private readonly input: {
+      parent: WaldeAdmin;
+      knowledgeBaseRepo: KnowledgeBaseRepository;
+      projectId: string;
+      params: { chatId: string; refKey: string; tileSide: number; overlapPercent: number };
+    }
+  ) {
+    super({ parent: input.parent });
+  }
+
+  async resolve(): Promise<Result<KnowledgeBaseAttachmentSplit, string>> {
+    try {
+      return ok(await this.input.knowledgeBaseRepo.splitChatAttachment(this.input.projectId, this.input.params));
     } catch (e: unknown) {
       return err(e instanceof Error ? e.message : String(e));
     }
@@ -456,8 +478,11 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
     if (params.item.type === 'inline' && typeof params.item.content !== 'string') {
       throw new WaldeConfigurationError('item.content is required when item.type is inline');
     }
-    if (params.item.type === 'stagingKey' && (!params.item.stagingKey || params.item.stagingKey.trim() === '')) {
-      throw new WaldeConfigurationError('item.stagingKey is required when item.type is stagingKey');
+    if (params.item.type === 'chatAttachment' && (!params.item.chatId || params.item.chatId.trim() === '')) {
+      throw new WaldeConfigurationError('item.chatId is required when item.type is chatAttachment');
+    }
+    if (params.item.type === 'chatAttachment' && (!params.item.refKey || params.item.refKey.trim() === '')) {
+      throw new WaldeConfigurationError('item.refKey is required when item.type is chatAttachment');
     }
     return new KnowledgeBaseAddFuture({
       parent: this.parent,
@@ -491,14 +516,24 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
     });
   }
 
-  requestStagingUpload(params: { fileName: string; contentType: string }): KnowledgeBaseStagingUploadFuture {
+  /**
+   * Requests a one-time upload target for a chat's durable attachment area
+   * against the project's `POST /v1/projects/{id}/attachments/upload`
+   * endpoint. The returned `refKey` names the object the caller's `PUT` will
+   * create under `chat-attachments/{tenantId}/{chatId}/`; the content type
+   * travels with the `PUT` and is stored as S3 object metadata.
+   */
+  requestAttachmentUpload(params: { chatId: string; fileName: string; contentType: string }): KnowledgeBaseAttachmentUploadFuture {
+    if (!params.chatId || params.chatId.trim() === '') {
+      throw new WaldeConfigurationError('chatId is required and must be non-empty');
+    }
     if (!params.fileName || params.fileName.trim() === '') {
       throw new WaldeConfigurationError('fileName is required and must be non-empty');
     }
     if (!params.contentType || params.contentType.trim() === '') {
       throw new WaldeConfigurationError('contentType is required and must be non-empty');
     }
-    return new KnowledgeBaseStagingUploadFuture({
+    return new KnowledgeBaseAttachmentUploadFuture({
       parent: this.parent,
       knowledgeBaseRepo: this.knowledgeBaseRepo,
       projectId: this.projectId,
@@ -543,8 +578,11 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
     context: IngestContext;
     resume?: IngestResume;
   }): KnowledgeBaseIngestFuture {
-    if (params.item.type === 'stagingKey' && (!params.item.stagingKey || params.item.stagingKey.trim() === '')) {
-      throw new WaldeConfigurationError('item.stagingKey is required when item.type is stagingKey');
+    if (params.item.type === 'chatAttachment' && (!params.item.chatId || params.item.chatId.trim() === '')) {
+      throw new WaldeConfigurationError('item.chatId is required when item.type is chatAttachment');
+    }
+    if (params.item.type === 'chatAttachment' && (!params.item.refKey || params.item.refKey.trim() === '')) {
+      throw new WaldeConfigurationError('item.refKey is required when item.type is chatAttachment');
     }
     if (params.item.type === 'content' && typeof params.item.content !== 'string') {
       throw new WaldeConfigurationError('item.content is required when item.type is content');
@@ -596,21 +634,50 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
   }
 
   /**
-   * Reads a staged attachment's bytes for the current conversation against the
-   * project's `POST /v1/projects/{id}/attachments/read` endpoint. The endpoint
-   * resolves the staged bytes, writes them durably under
-   * `chat-attachments/{tenantId}/{chatId}/{refKey}`, and returns the encoded
-   * content plus the `refKey`. Used by the `process_attachments` `read`
-   * operation to make an attachment's native content visible for the turn.
+   * Mints a short-lived presigned `GET` for an existing durable chat
+   * attachment against the project's `POST /v1/projects/{id}/attachments/
+   * download` endpoint — the lazy pull behind the `view_file` tool's first
+   * view of a file (the `AttachmentMaterializer` fetches the bytes over
+   * HTTPS once and caches them on disk).
    */
-  readStagingAttachment(params: { stagingKey: string; chatId: string }): KnowledgeBaseReadStagingAttachmentFuture {
-    if (!params.stagingKey || params.stagingKey.trim() === '') {
-      throw new WaldeConfigurationError('stagingKey is required and must be non-empty');
-    }
+  downloadChatAttachment(params: { chatId: string; refKey: string }): KnowledgeBaseAttachmentDownloadFuture {
     if (!params.chatId || params.chatId.trim() === '') {
       throw new WaldeConfigurationError('chatId is required and must be non-empty');
     }
-    return new KnowledgeBaseReadStagingAttachmentFuture({
+    if (!params.refKey || params.refKey.trim() === '') {
+      throw new WaldeConfigurationError('refKey is required and must be non-empty');
+    }
+    return new KnowledgeBaseAttachmentDownloadFuture({
+      parent: this.parent,
+      knowledgeBaseRepo: this.knowledgeBaseRepo,
+      projectId: this.projectId,
+      params,
+    });
+  }
+
+  /**
+   * Asks the project's `POST /v1/projects/{id}/attachments/split` endpoint
+   * whether a durable chat attachment exceeds its format's limits and, when
+   * it does, prepares and durably stores the split pieces — the decision the
+   * `AttachmentMaterializer`'s split path consumes on the first view of a
+   * file. The tile geometry is required on every call (the resolved tile
+   * side and overlap percent of the model that will perceive the pieces);
+   * the endpoint uses it only when the file is an image.
+   */
+  splitChatAttachment(params: { chatId: string; refKey: string; tileSide: number; overlapPercent: number }): KnowledgeBaseAttachmentSplitFuture {
+    if (!params.chatId || params.chatId.trim() === '') {
+      throw new WaldeConfigurationError('chatId is required and must be non-empty');
+    }
+    if (!params.refKey || params.refKey.trim() === '') {
+      throw new WaldeConfigurationError('refKey is required and must be non-empty');
+    }
+    if (!Number.isInteger(params.tileSide) || params.tileSide <= 0) {
+      throw new WaldeConfigurationError('tileSide is required and must be a positive integer');
+    }
+    if (!Number.isInteger(params.overlapPercent) || params.overlapPercent < 0 || params.overlapPercent > 50) {
+      throw new WaldeConfigurationError('overlapPercent is required and must be an integer between 0 and 50');
+    }
+    return new KnowledgeBaseAttachmentSplitFuture({
       parent: this.parent,
       knowledgeBaseRepo: this.knowledgeBaseRepo,
       projectId: this.projectId,

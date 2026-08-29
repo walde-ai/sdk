@@ -1,7 +1,7 @@
 import type { BackgroundTaskAgent, ChatAttachment, ContextItem } from '@walde.ai/ws-protocol';
 
 export interface IWaldeWSSession {
-  chatNew(params: { message: string; agent: string; context: ContextItem[]; attachments?: ChatAttachment[]; siteId?: string }): Promise<void>;
+  chatNew(params: { chatId?: string; message: string; agent: string; context: ContextItem[]; attachments?: ChatAttachment[]; siteId?: string }): Promise<void>;
   chatSend(params: { chatId: string; message: string; attachments?: ChatAttachment[]; siteId?: string }): Promise<void>;
   chatAbort(params: { chatId: string }): Promise<void>;
   taskRun(params: { agent: BackgroundTaskAgent; context: ContextItem[]; initialPrompt: string; correlationId: string }): Promise<void>;
