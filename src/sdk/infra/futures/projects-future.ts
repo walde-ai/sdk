@@ -3,22 +3,25 @@ import type { WaldeAdmin } from './walde-admin-future';
 import { Project } from '@/sdk/domain/entities/project';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
 import { ProjectFuture } from './project-future';
+import { FutureMediator } from '@/sdk/domain/ports/out/future-mediator';
+import { MediableFuture } from '@/sdk/domain/ports/in/mediable-future';
+import { CommandDescriptor } from '@/sdk/domain/entities/command-descriptor';
+import { consultMediator } from './consult-mediator';
+import { deserializeResult } from '@/sdk/domain/entities/serialized-result';
 
 export class ProjectsFuture extends Future<Project[], WaldeAdmin> {
-  private operation: 'list' | null = null;
-  private createParams?: { name: string; stages: Array<{ name: string; siteId: string }> };
+  private readonly mediator?: FutureMediator;
 
-  constructor({ parent, projectsRepo }: { parent: WaldeAdmin; projectsRepo: ProjectRepository }) {
+  constructor({ parent, projectsRepo, mediator }: { parent: WaldeAdmin; projectsRepo: ProjectRepository; mediator?: FutureMediator }) {
     super({ parent });
     this.projectsRepo = projectsRepo;
+    this.mediator = mediator;
   }
 
   private projectsRepo: ProjectRepository;
 
-  list(): ProjectsFuture {
-    const future = new ProjectsFuture({ parent: this.parent, projectsRepo: this.projectsRepo });
-    future.operation = 'list';
-    return future;
+  list(): ProjectsListFuture {
+    return new ProjectsListFuture({ parent: this.parent, projectsRepo: this.projectsRepo, mediator: this.mediator });
   }
 
   create(params: { name: string; stages: Array<{ name: string; siteId: string }> }): ProjectFuture {
@@ -28,21 +31,40 @@ export class ProjectsFuture extends Future<Project[], WaldeAdmin> {
   }
 
   async resolve(): Promise<Result<Project[], string>> {
-    if (!this.operation) {
-      return err('No operation specified');
-    }
+    return err('No operation specified');
+  }
+}
 
-    switch (this.operation) {
-      case 'list': {
-        try {
-          const projects = await this.projectsRepo.getAll();
-          return ok(projects);
-        } catch (e: unknown) {
-          return err(e instanceof Error ? e.message : String(e));
-        }
-      }
-      default:
-        return err(`Unknown operation: ${this.operation}`);
+/**
+ * The mediable `projects.list` future: `dehydrate()` emits the command
+ * descriptor, `resolve()` offers it to the mediator first, and an absent,
+ * declining, or failing mediator falls back to local execution. Project
+ * records are data-only classes, so they cross the boundary losslessly.
+ */
+export class ProjectsListFuture extends Future<Project[], WaldeAdmin> implements MediableFuture {
+  constructor({ parent, projectsRepo, mediator }: { parent: WaldeAdmin; projectsRepo: ProjectRepository; mediator?: FutureMediator }) {
+    super({ parent });
+    this.projectsRepo = projectsRepo;
+    this.mediator = mediator;
+  }
+
+  private projectsRepo: ProjectRepository;
+  private readonly mediator?: FutureMediator;
+
+  dehydrate(): CommandDescriptor {
+    return { op: 'projects.list', params: {} };
+  }
+
+  async resolve(): Promise<Result<Project[], string>> {
+    const mediated = await consultMediator(this.mediator, this.dehydrate());
+    if (mediated !== null) {
+      return deserializeResult<Project[]>(mediated);
+    }
+    try {
+      const projects = await this.projectsRepo.getAll();
+      return ok(projects);
+    } catch (e: unknown) {
+      return err(e instanceof Error ? e.message : String(e));
     }
   }
 }

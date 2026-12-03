@@ -1,5 +1,4 @@
-import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
-import { PublishContentParams } from '@/sdk/domain/ports/out/content-repo';
+import { ContentRepo, DeleteContentParams, PublishContentParams, RestoreContentResult } from '@/sdk/domain/ports/out/content-repo';
 import { Content, ContentVersion, ContentState } from '@/sdk/domain/entities';
 import { FormatDefinition } from '@/sdk/domain/entities/format-definition';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
@@ -16,6 +15,7 @@ interface ContentListApiResponse {
     name: string;
     key: string;
     state: string;
+    formatId: string;
   }>;
 }
 
@@ -47,6 +47,19 @@ interface ContentPushApiResponse {
   name: string;
   key: string;
   state: string;
+  formatId: string;
+}
+
+/**
+ * Content API response format for restore
+ */
+interface ContentRestoreApiResponse {
+  id: string;
+  siteId: string;
+  name: string;
+  key: string;
+  state: string;
+  formatId: string;
 }
 
 /**
@@ -59,7 +72,10 @@ export class HttpContentRepo implements ContentRepo {
   ) {}
 
   /**
-   * Lists contents for a site using the site-scoped endpoint
+   * Lists the contents of a site through the site-scoped listing endpoint.
+   * The server answers the listing without the soft-deleted posts, so the
+   * rows mapped here are the published ones; a deleted post stays
+   * reachable through `get`.
    */
   public async list(siteId: string): Promise<Content[]> {
     try {
@@ -70,7 +86,8 @@ export class HttpContentRepo implements ContentRepo {
         item.siteId,
         item.name,
         item.key,
-        item.state as ContentState
+        item.state as ContentState,
+        item.formatId
       ));
     } catch (error) {
       throw new WaldeUnexpectedError('Failed to list contents', error as Error);
@@ -126,6 +143,7 @@ export class HttpContentRepo implements ContentRepo {
       key: content.key,
       state: content.state,
       siteId: content.siteId,
+      locale: contentVersion.locale,
       format: {
         id: contentVersion.format.id
       },
@@ -145,7 +163,8 @@ export class HttpContentRepo implements ContentRepo {
         content.siteId,
         content.name,
         content.key,
-        content.state
+        content.state,
+        response.formatId
       );
     } catch (error) {
       // Preserve the original error with response data
@@ -177,6 +196,37 @@ export class HttpContentRepo implements ContentRepo {
   }
 
   /**
+   * Soft-deletes a post through the site-scoped endpoint. Like the formats
+   * adapter, no error wrapping: the HTTP failure reaches the caller as the
+   * WaldeError the client built from the server's message (a `404` for an
+   * unknown or foreign post), so the hub can surface it verbatim.
+   */
+  public async delete(siteId: string, params: DeleteContentParams): Promise<void> {
+    const endpoint = `/v1/sites/${encodeURIComponent(siteId)}/contents/${encodeURIComponent(params.contentId)}`;
+    await this.apiClient.delete<Record<string, never>>(endpoint);
+  }
+
+  /**
+   * Restores a soft-deleted post through the site-scoped endpoint. Like
+   * `delete`, no error wrapping: the HTTP failure reaches the caller as
+   * the WaldeError the client built from the server's message (a `404`
+   * for an unknown or foreign post).
+   */
+  public async restore(siteId: string, params: DeleteContentParams): Promise<RestoreContentResult> {
+    const endpoint = `/v1/sites/${encodeURIComponent(siteId)}/contents/${encodeURIComponent(params.contentId)}/restore`;
+    const response = await this.apiClient.post<ContentRestoreApiResponse>(endpoint);
+
+    return {
+      id: response.id,
+      siteId: response.siteId,
+      name: response.name,
+      key: response.key,
+      state: response.state,
+      formatId: response.formatId,
+    };
+  }
+
+  /**
    * Builds the wire payload for the unified publish contract. The native
    * format keeps today's exact payload shape (only the source of the body
    * string moves, from a body param to the fields map's body entry); any
@@ -193,13 +243,15 @@ export class HttpContentRepo implements ContentRepo {
         format: { id: 'native:post:v01' },
         parts: {
           body: { data: params.fields.body, format: 'markdown' },
-          metadata: { data: {}, format: 'key-value' },
+          metadata: { data: params.metadata ?? {}, format: 'keyvalue' },
         },
       };
     }
 
     const definition = await this.resolveFormatDefinition(params);
-    const parts: Record<string, { data: string | number; format: string }> = {};
+    // Each entry becomes one part typed by the field's token; the values —
+    // a string, a number, an array of ids — travel unvalidated.
+    const parts: Record<string, { data: string | number | string[]; format: string }> = {};
     for (const [fieldName, value] of Object.entries(params.fields)) {
       const field = definition.fields.find((entry) => entry.name === fieldName);
       if (field === undefined) {

@@ -2,24 +2,41 @@ import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import { Brief, SectionKey, BriefEventType } from '@/sdk/domain/entities/brief';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
+import { FutureMediator } from '@/sdk/domain/ports/out/future-mediator';
+import { MediableFuture } from '@/sdk/domain/ports/in/mediable-future';
+import { CommandDescriptor } from '@/sdk/domain/entities/command-descriptor';
+import { consultMediator } from './consult-mediator';
+import { deserializeResult } from '@/sdk/domain/entities/serialized-result';
 import { BriefEventsFuture } from './brief-events-future';
 import { MockupHtmlFuture } from './mockup-html-future';
 import { AssetBytesFuture } from './asset-bytes-future';
 import { BriefAssetDownloadFuture } from './brief-asset-download-future';
+import { BriefAssetUploadFuture } from './brief-asset-upload-future';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
-export class BriefFuture extends Future<Brief, WaldeAdmin> {
+export class BriefFuture extends Future<Brief, WaldeAdmin> implements MediableFuture {
   private briefId?: string;
   private operation: 'create' | 'setSections' | 'implement' | 'markImplemented' | 'fail' | 'archive' | 'addComment' | 'appendEvent' | null = null;
   private operationParams: Record<string, any> = {};
+  private readonly mediator?: FutureMediator;
 
-  constructor({ parent, briefRepo, briefId }: { parent: WaldeAdmin; briefRepo: BriefRepository; briefId?: string }) {
+  constructor({ parent, briefRepo, briefId, mediator }: { parent: WaldeAdmin; briefRepo: BriefRepository; briefId?: string; mediator?: FutureMediator }) {
     super({ parent });
     this.briefRepo = briefRepo;
     this.briefId = briefId;
+    this.mediator = mediator;
   }
 
   private briefRepo: BriefRepository;
+
+  /**
+   * The mediable `briefs.get` descriptor. Only meaningful for the read
+   * shape of this future (a bound briefId and no operation): the mutation
+   * operations never consult the mediator.
+   */
+  dehydrate(): CommandDescriptor {
+    return { op: 'briefs.get', params: { briefId: this.briefId ?? '' } };
+  }
 
   /**
    * Create a new brief with initial content.
@@ -165,7 +182,7 @@ export class BriefFuture extends Future<Brief, WaldeAdmin> {
       type: params.type,
       payload: params.payload,
       projectId: params.projectId,
-      author: params.author ?? { name: 'user' },
+      author: params.author,
       briefId: params.briefId ?? this.briefId,
     };
     return future;
@@ -230,10 +247,45 @@ export class BriefFuture extends Future<Brief, WaldeAdmin> {
     });
   }
 
+  /**
+   * Lazy accessor that attaches a local file to the brief as a first-class
+   * brief asset through the presigned direct-to-S3 transport — the symmetric
+   * sibling of `downloadAsset` (download reads bytes to a path, upload reads
+   * bytes from a path). The returned future performs the three-step transport
+   * internally (presign, raw-byte `PUT` streamed from disk, confirming
+   * `assetAdd`) and resolves to the uploaded asset's identity drawn from the
+   * materialised brief the confirm returns. Not supported in browser
+   * contexts.
+   */
+  uploadAsset(opts: { name: string; path: string; contentType: string }): BriefAssetUploadFuture {
+    if (!this.briefId) {
+      throw new WaldeConfigurationError('Brief ID required for uploadAsset operation');
+    }
+    if (!opts.name || opts.name.trim() === '') {
+      throw new WaldeConfigurationError('name is required and must be non-empty');
+    }
+    if (!opts.path || opts.path.trim() === '') {
+      throw new WaldeConfigurationError('path is required and must be non-empty');
+    }
+    if (!opts.contentType || opts.contentType.trim() === '') {
+      throw new WaldeConfigurationError('contentType is required and must be non-empty');
+    }
+    return new BriefAssetUploadFuture({
+      parent: this.parent,
+      briefRepo: this.briefRepo,
+      briefId: this.briefId,
+      params: { name: opts.name, path: opts.path, contentType: opts.contentType },
+    });
+  }
+
   async resolve(): Promise<Result<Brief, string>> {
     if (!this.operation) {
       if (!this.briefId) {
         return err('No operation specified and no briefId provided');
+      }
+      const mediated = await consultMediator(this.mediator, this.dehydrate());
+      if (mediated !== null) {
+        return deserializeResult<Brief>(mediated);
       }
       try {
         const brief = await this.briefRepo.getById(this.briefId);

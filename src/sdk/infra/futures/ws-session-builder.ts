@@ -1,6 +1,6 @@
 import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client-factory';
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
-import { ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData, PongData } from '@walde.ai/ws-protocol';
+import { ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatCostEstimateData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ErrorData, PongData } from '@walde.ai/ws-protocol';
 import { WebSocketSessionFuture } from './web-socket-session-future';
 import type { WaldeAdmin } from './walde-admin-future';
 
@@ -22,6 +22,7 @@ export class WSSessionBuilder {
   private chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   private chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
   private chatAttachmentStatusCallback: ((data: ChatAttachmentStatusData) => void) | undefined;
+  private chatCostEstimateCallback: ((data: ChatCostEstimateData) => void) | undefined;
   private chatTerminatedCallback: ((data: ChatTerminatedData) => void) | undefined;
   private chatAbortAckCallback: ((data: ChatAbortAckData) => void) | undefined;
   private taskStartedCallback: ((data: TaskStartedData) => void) | undefined;
@@ -29,6 +30,8 @@ export class WSSessionBuilder {
   private taskCompletedCallback: ((data: TaskCompletedData) => void) | undefined;
   private taskFailedCallback: ((data: TaskFailedData) => void) | undefined;
   private briefUpdatedCallback: ((data: BriefUpdatedData) => void) | undefined;
+  private briefTodosCallback: ((data: BriefTodosData) => void) | undefined;
+  private estimateUpdatedCallback: ((data: EstimateUpdatedData) => void) | undefined;
   private uiNavCallback: ((data: UiNavData) => void) | undefined;
   private errorCallback: ((data: ErrorData) => void) | undefined;
   private pongCallback: ((data: PongData) => void) | undefined;
@@ -83,6 +86,11 @@ export class WSSessionBuilder {
     return this;
   }
 
+  onChatCostEstimate(callback: (data: ChatCostEstimateData) => void): WSSessionBuilder {
+    this.chatCostEstimateCallback = callback;
+    return this;
+  }
+
   onChatTerminated(callback: (data: ChatTerminatedData) => void): WSSessionBuilder {
     this.chatTerminatedCallback = callback;
     return this;
@@ -115,6 +123,16 @@ export class WSSessionBuilder {
 
   onBriefUpdated(callback: (data: BriefUpdatedData) => void): WSSessionBuilder {
     this.briefUpdatedCallback = callback;
+    return this;
+  }
+
+  onBriefTodos(callback: (data: BriefTodosData) => void): WSSessionBuilder {
+    this.briefTodosCallback = callback;
+    return this;
+  }
+
+  onEstimateUpdated(callback: (data: EstimateUpdatedData) => void): WSSessionBuilder {
+    this.estimateUpdatedCallback = callback;
     return this;
   }
 
@@ -153,6 +171,7 @@ export class WSSessionBuilder {
       chatReadyCallback: this.chatReadyCallback,
       chatStatusCallback: this.chatStatusCallback,
       chatAttachmentStatusCallback: this.chatAttachmentStatusCallback,
+      chatCostEstimateCallback: this.chatCostEstimateCallback,
       chatTerminatedCallback: this.chatTerminatedCallback,
       chatAbortAckCallback: this.chatAbortAckCallback,
       taskStartedCallback: this.taskStartedCallback,
@@ -160,6 +179,8 @@ export class WSSessionBuilder {
       taskCompletedCallback: this.taskCompletedCallback,
       taskFailedCallback: this.taskFailedCallback,
       briefUpdatedCallback: this.briefUpdatedCallback,
+      briefTodosCallback: this.briefTodosCallback,
+      estimateUpdatedCallback: this.estimateUpdatedCallback,
       uiNavCallback: this.uiNavCallback,
       errorCallback: this.errorCallback,
       pongCallback: this.pongCallback,

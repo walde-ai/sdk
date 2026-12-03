@@ -1,0 +1,138 @@
+import { describe, it, expect, vi } from 'vitest';
+
+import { HttpUsageRepository } from '@/sdk/infra/adapters/repositories/http-usage-repo';
+import { ApiClient } from '@/sdk/infra/adapters/api-client';
+import type { AdminHttpClient } from '@/sdk/infra/adapters/admin-http-client';
+import { WaldeValidationError } from '@/sdk/domain/errors';
+
+/**
+ * The HTTP usage repository's two reads (spec
+ * issues/2026-11-14-plan-included-usage): each is one `GET` under
+ * `/v1/usage`; the wire payload passes through as the SDK entity with the
+ * dated contract's `apiVersion` stamp dropped; the range rides the
+ * breakdown's query string verbatim (the repository adds no client-side
+ * validation); and the HTTP client's mapped server refusal rejects
+ * untouched.
+ */
+
+/** One credit is 1,000,000 micro-credits — the fixture below is the mockup's canonical wallet. */
+const CREDIT = 1000000;
+
+const PERIOD_START_MS = Date.UTC(2026, 10, 1);
+const PERIOD_END_MS = Date.UTC(2026, 11, 1);
+
+const WIRE_SUMMARY = {
+  apiVersion: '2026-11-21',
+  periodStart: PERIOD_START_MS,
+  periodEnd: PERIOD_END_MS,
+  includedMicroCredits: 200 * CREDIT,
+  includedExpiresAt: PERIOD_END_MS,
+  purchasedMicroCredits: 80 * CREDIT,
+  purchasedExpiresAt: 0,
+  usedMicroCredits: 142340000,
+  allowances: { storageGb: 20, egressGb: 100, projects: 5, apiRequests: 10000, apiComputeGbHours: 2 },
+  activeProjects: 2,
+};
+
+const WIRE_BREAKDOWN = {
+  apiVersion: '2026-11-21',
+  fromDt: '2026-11-01',
+  toDt: '2026-11-21',
+  agents: [
+    { agentSlug: 'coder', microCredits: 100 * CREDIT },
+    { agentSlug: 'product-manager', microCredits: 37480000 },
+  ],
+  projects: [
+    {
+      projectId: 'proj-1',
+      projectName: 'Acme Site',
+      items: [
+        {
+          category: 'storage',
+          quantities: { bytes: 4500000000 },
+          allowance: { bytes: 20000000000 },
+          includedQuantities: { bytes: 4500000000 },
+          overageQuantities: { bytes: 0 },
+          overageMicroCredits: 0,
+        },
+        {
+          category: 'egress',
+          quantities: { bytes: 120000000000 },
+          allowance: { bytes: 100000000000 },
+          includedQuantities: { bytes: 100000000000 },
+          overageQuantities: { bytes: 20000000000 },
+          overageMicroCredits: 4860000,
+        },
+      ],
+      overageMicroCredits: 4860000,
+    },
+  ],
+  // The two agent lines plus the project's overage: 100,000,000 + 37,480,000 + 4,860,000.
+  totalMicroCredits: 142340000,
+};
+
+function makeRepo(reply: Record<string, unknown>): {
+  repo: HttpUsageRepository;
+  get: ReturnType<typeof vi.fn>;
+} {
+  const get = vi.fn().mockResolvedValue({ payload: reply });
+  const httpClient = { get } as unknown as AdminHttpClient;
+  return { repo: new HttpUsageRepository(new ApiClient(httpClient)), get };
+}
+
+describe('HttpUsageRepository', () => {
+  it('getSummary reads GET /v1/usage/summary and answers the entity without the wire version stamp', async () => {
+    const { repo, get } = makeRepo(WIRE_SUMMARY);
+
+    const summary = await repo.getSummary();
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get.mock.calls[0]?.[0]).toBe('/v1/usage/summary');
+    expect(summary).toEqual({
+      periodStart: PERIOD_START_MS,
+      periodEnd: PERIOD_END_MS,
+      includedMicroCredits: 200000000,
+      includedExpiresAt: PERIOD_END_MS,
+      purchasedMicroCredits: 80000000,
+      purchasedExpiresAt: 0,
+      usedMicroCredits: 142340000,
+      allowances: { storageGb: 20, egressGb: 100, projects: 5, apiRequests: 10000, apiComputeGbHours: 2 },
+      activeProjects: 2,
+    });
+    expect('apiVersion' in summary).toBe(false);
+  });
+
+  it('getBreakdown reads GET /v1/usage/breakdown with the range as the fromDt/toDt query string', async () => {
+    const { repo, get } = makeRepo(WIRE_BREAKDOWN);
+
+    const breakdown = await repo.getBreakdown({ fromDt: '2026-11-01', toDt: '2026-11-21' });
+
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get.mock.calls[0]?.[0]).toBe('/v1/usage/breakdown?fromDt=2026-11-01&toDt=2026-11-21');
+    expect(breakdown).toEqual({
+      fromDt: '2026-11-01',
+      toDt: '2026-11-21',
+      agents: WIRE_BREAKDOWN.agents,
+      projects: WIRE_BREAKDOWN.projects,
+      totalMicroCredits: 142340000,
+    });
+    expect('apiVersion' in breakdown).toBe(false);
+  });
+
+  it('adds no client-side validation: an implausible range still reaches the query string verbatim', async () => {
+    const { repo, get } = makeRepo(WIRE_BREAKDOWN);
+
+    await repo.getBreakdown({ fromDt: '2026-11-21', toDt: 'not-a-date' });
+
+    expect(get.mock.calls[0]?.[0]).toBe('/v1/usage/breakdown?fromDt=2026-11-21&toDt=not-a-date');
+  });
+
+  it("rejects with the HTTP client's mapped server message, untouched", async () => {
+    const message = 'usage/range-future: toDt must not be later than today (UTC)';
+    const get = vi.fn().mockRejectedValue(new WaldeValidationError(message));
+    const httpClient = { get } as unknown as AdminHttpClient;
+    const repo = new HttpUsageRepository(new ApiClient(httpClient));
+
+    await expect(repo.getBreakdown({ fromDt: '2026-11-01', toDt: '2026-12-31' })).rejects.toThrow(message);
+  });
+});

@@ -1,4 +1,5 @@
 import { type Option, none } from '@/std';
+import type { Locale } from './locale-catalogue';
 
 export enum SiteState {
   UPDATED = 'UPDATED',
@@ -30,7 +31,10 @@ export interface CustomDomain {
 }
 
 /**
- * Represents a website with its configuration
+ * Represents a website with its configuration.
+ *
+ * `defaultLocale` is the site's declared primary language: `none()` when
+ * the site has not declared one (the same convention `url` uses).
  */
 export class Site {
   public constructor(
@@ -40,6 +44,7 @@ export class Site {
     public readonly region?: string,
     public readonly url: Option<string> = none(),
     public readonly customDomains: CustomDomain[] = [],
-    public readonly createdAt: string | null = null
+    public readonly createdAt: string | null = null,
+    public readonly defaultLocale: Option<Locale> = none()
   ) {}
 }

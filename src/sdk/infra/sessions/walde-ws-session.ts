@@ -23,7 +23,16 @@ export class WaldeWSSession implements IWaldeWSSession {
     });
   }
 
-  async chatNew(params: { chatId?: string; message: string; agent: string; context: ContextItem[]; attachments?: ChatAttachment[]; siteId?: string }): Promise<void> {
+  async chatNew(params: {
+    chatId?: string;
+    message: string;
+    agent: string;
+    context: ContextItem[];
+    attachments?: ChatAttachment[];
+    siteId?: string;
+    deferOpening?: true;
+    seedAssistantMessage?: string;
+  }): Promise<void> {
     await this.session.send('chat.new', {
       // The hub-created id of the brand-new chat: the caller's durable
       // attachments were uploaded under it at pick time, and the server
@@ -34,6 +43,11 @@ export class WaldeWSSession implements IWaldeWSSession {
       context: params.context,
       attachments: params.attachments ?? [],
       siteId: params.siteId ?? '',
+      // The deferred-opening fields are additive and presence-discriminated:
+      // omitted for an immediate opening, exactly one of them for a deferred
+      // opening (a seed implies deferred; the validator rejects both).
+      ...(params.deferOpening !== undefined ? { deferOpening: params.deferOpening } : {}),
+      ...(params.seedAssistantMessage !== undefined ? { seedAssistantMessage: params.seedAssistantMessage } : {}),
     });
   }
 
@@ -50,12 +64,13 @@ export class WaldeWSSession implements IWaldeWSSession {
     await this.session.send('chat.abort', { chatId: params.chatId });
   }
 
-  async taskRun(params: { agent: BackgroundTaskAgent; context: ContextItem[]; initialPrompt: string; correlationId: string }): Promise<void> {
+  async taskRun(params: { agent: BackgroundTaskAgent; context: ContextItem[]; initialPrompt: string; correlationId: string; continueImplementation?: boolean }): Promise<void> {
     await this.session.send('task.run', {
       agent: params.agent,
       context: params.context,
       initialPrompt: params.initialPrompt,
       correlationId: params.correlationId,
+      ...(params.continueImplementation === true ? { continueImplementation: true } : {}),
     });
   }
 

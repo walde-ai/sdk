@@ -1,6 +1,7 @@
 import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import { Site } from '@/sdk/domain/entities';
+import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
 import { ListSites } from '@/sdk/domain/interactors/list-sites';
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 import { SiteFuture } from './site-future';
@@ -21,9 +22,13 @@ export class SitesFuture extends Future<Site[], WaldeAdmin> {
     return future;
   }
 
-  create({ name, region }: { name: string; region: string }): SiteFuture {
+  /**
+   * Creates a site. `defaultLocale` is optional: omitted, the site is
+   * created without a declared primary language.
+   */
+  create({ name, region, defaultLocale }: { name: string; region: string; defaultLocale?: Locale }): SiteFuture {
     const future = new SiteFuture({ parent: this.parent, sitesRepo: this.sitesRepo });
-    future.setCreateOperation(name, region);
+    future.setCreateOperation(name, region, defaultLocale);
     return future;
   }
 

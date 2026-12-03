@@ -1,5 +1,5 @@
-import { BriefRepository, AppendBriefEventParams, BriefAssetBytesResult } from '@/sdk/domain/ports/out/brief-repository';
-import { Brief, BriefEvent, BriefEnvelope, Mockup, BriefAsset } from '@/sdk/domain/entities/brief';
+import { BriefRepository, AppendBriefEventParams, BriefAssetBytesResult, BriefAssetUploadTarget } from '@/sdk/domain/ports/out/brief-repository';
+import { Brief, BriefEvent, BriefEventAuthor, BriefEnvelope, Mockup, BriefAsset, BriefTodos, TodoItem } from '@/sdk/domain/entities/brief';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 
 interface MockupApiData {
@@ -16,6 +16,39 @@ interface BriefAssetApiData {
   versionCount: number;
   contentType: string;
   sizeBytes: number;
+  /**
+   * The provenance field (which byte source resolved the `assetAdd`).
+   * Additive: an older server never carries it, and the mapper backfills
+   * `unrecorded`.
+   */
+  source?: string;
+}
+
+interface TodoItemApiData {
+  text: string;
+  status: string;
+}
+
+/**
+ * The wire shape of the brief's materialised todo state. The field is
+ * additive: older servers never carry it, so every member is optional and
+ * the mapper backfills to the empty state.
+ */
+interface BriefTodosApiData {
+  items?: TodoItemApiData[];
+  startedAt?: string;
+}
+
+interface BriefEventAuthorApiData {
+  name: string;
+  /**
+   * The hidden user id and the avatar discriminator. Additive: an older
+   * server never carries them, and the mapper backfills `userId` to the
+   * empty string and `authorType` to `user` (the no-optional-fields
+   * discipline — the legacy author is always a person's neutral avatar).
+   */
+  userId?: string;
+  authorType?: string;
 }
 
 interface BriefApiData {
@@ -27,20 +60,28 @@ interface BriefApiData {
   createdAt: string;
   sections: Record<string, string>;
   comments: Array<{
-    author: { name: string };
+    author: BriefEventAuthorApiData;
     content: string;
     timestamp: string;
   }>;
   mockups?: MockupApiData[];
   assets?: BriefAssetApiData[];
   tags?: Record<string, string>;
+  costEstimates?: Record<string, number>;
+  todos?: BriefTodosApiData;
+  /**
+   * The derived frozen pre-archive state (the brief progress header
+   * series). Additive: an older server never carries it, and the mapper
+   * backfills to the empty string.
+   */
+  stateBeforeArchive?: string;
 }
 
 interface BriefEventApiData {
   id: string;
   briefId: string;
   type: string;
-  author: { name: string };
+  author: BriefEventAuthorApiData;
   timestamp: string;
   payload: Record<string, any>;
 }
@@ -68,9 +109,11 @@ export class HttpBriefRepository implements BriefRepository {
   async appendEvent(params: AppendBriefEventParams): Promise<Brief> {
     const body: Record<string, any> = {
       type: params.type,
-      author: params.author,
       payload: params.payload,
     };
+    if (params.author !== undefined) {
+      body.author = params.author;
+    }
 
     if (params.briefId) {
       body.briefId = params.briefId;
@@ -116,6 +159,13 @@ export class HttpBriefRepository implements BriefRepository {
     );
   }
 
+  async requestAssetUpload(briefId: string, contentType: string): Promise<BriefAssetUploadTarget> {
+    return await this.apiClient.post<BriefAssetUploadTarget>(
+      `${HttpBriefRepository.BASE_PATH}/${briefId}/asset-uploads`,
+      { contentType }
+    );
+  }
+
   private mapBriefData(data: BriefApiData): Brief {
     const mockups: Mockup[] = (data.mockups ?? []).map(m => ({
       name: m.name,
@@ -130,7 +180,11 @@ export class HttpBriefRepository implements BriefRepository {
       versionCount: a.versionCount,
       contentType: a.contentType,
       sizeBytes: a.sizeBytes,
+      source: a.source === 'chatAttachment' || a.source === 'kbObject' || a.source === 'agentUpload' || a.source === 'unrecorded'
+        ? a.source
+        : 'unrecorded',
     }));
+    const todos: BriefTodos = this.mapTodosData(data.todos);
     return new Brief(
       data.id,
       data.projectId,
@@ -139,11 +193,47 @@ export class HttpBriefRepository implements BriefRepository {
       data.state as any,
       data.createdAt,
       data.sections,
-      data.comments,
+      data.comments.map(c => ({
+        author: this.mapAuthorData(c.author),
+        content: c.content,
+        timestamp: c.timestamp,
+      })),
       mockups,
       assets,
-      data.tags ?? {}
+      data.tags ?? {},
+      data.costEstimates ?? {},
+      todos,
+      data.stateBeforeArchive ?? ''
     );
+  }
+
+  /**
+   * Backfill the author identity from the wire: an absent `userId` or
+   * `authorType` (an older server, or a legacy event stored with only the
+   * name) reads back as the neutral user author.
+   */
+  private mapAuthorData(data: BriefEventAuthorApiData): BriefEventAuthor {
+    return {
+      name: data.name,
+      userId: data.userId ?? '',
+      authorType: data.authorType === 'agent' ? 'agent' : 'user',
+    };
+  }
+
+  /**
+   * Backfill the materialised todo state from the wire: an absent or partial
+   * `todos` value (an older server never carries it) reads back as the empty
+   * state — empty `items`, empty-string `startedAt`.
+   */
+  private mapTodosData(data: BriefTodosApiData | undefined): BriefTodos {
+    const items: TodoItem[] = (data?.items ?? []).map(i => ({
+      text: i.text,
+      status: i.status as TodoItem['status'],
+    }));
+    return {
+      items,
+      startedAt: data?.startedAt ?? '',
+    };
   }
 
   private mapEventData(data: BriefEventApiData): BriefEvent {
@@ -151,7 +241,7 @@ export class HttpBriefRepository implements BriefRepository {
       data.id,
       data.briefId,
       data.type as any,
-      data.author,
+      this.mapAuthorData(data.author),
       data.timestamp,
       data.payload
     );

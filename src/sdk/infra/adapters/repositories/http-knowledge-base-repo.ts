@@ -1,12 +1,7 @@
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import {
-  IngestContext,
-  IngestItem,
-  IngestionDelivery,
-  IngestResume,
   KnowledgeBaseAsset,
   KnowledgeBaseAssetBytes,
-  KnowledgeBaseCatalogRecord,
   KnowledgeBaseFetchResult,
   KnowledgeBaseFolderItem,
   KnowledgeBaseMatch,
@@ -16,6 +11,7 @@ import {
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
+  KnowledgeBaseWriteResult,
 } from '@/sdk/domain/entities/knowledge-base';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 
@@ -27,16 +23,8 @@ interface ItemsApiData {
   items: KnowledgeBaseFolderItem[];
 }
 
-interface AddApiData {
-  record: KnowledgeBaseCatalogRecord;
-}
-
 interface RemoveApiData {
   removed: KnowledgeBaseThingVersion;
-}
-
-interface HashApiData {
-  match: KnowledgeBaseThingVersion | null;
 }
 
 interface AssetsApiData {
@@ -91,7 +79,6 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
     version: number;
     id?: string;
     item: KnowledgeBaseWriteItem;
-    hash: string;
     path: string;
     kind: string;
     name: string;
@@ -99,14 +86,13 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
     labels: string[];
     embed: boolean;
     siteId?: string;
-  }): Promise<KnowledgeBaseCatalogRecord> {
+  }): Promise<KnowledgeBaseWriteResult> {
     const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/kb/write`;
-    const data = await this.apiClient.post<AddApiData>(path, {
+    return await this.apiClient.post<KnowledgeBaseWriteResult>(path, {
       op: 'add',
       version: params.version,
       id: params.id,
       item: params.item,
-      hash: params.hash,
       path: params.path,
       kind: params.kind,
       name: params.name,
@@ -115,19 +101,12 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
       embed: params.embed,
       siteId: params.siteId,
     });
-    return data.record;
   }
 
   async remove(projectId: string, params: { id: string }): Promise<KnowledgeBaseThingVersion> {
     const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/kb/write`;
     const data = await this.apiClient.post<RemoveApiData>(path, { op: 'remove', id: params.id });
     return data.removed;
-  }
-
-  async checkHash(projectId: string, params: { hash: string }): Promise<KnowledgeBaseThingVersion | null> {
-    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/kb/hash`;
-    const data = await this.apiClient.post<HashApiData>(path, { hash: params.hash });
-    return data.match;
   }
 
   async requestAttachmentUpload(projectId: string, params: { chatId: string; fileName: string; contentType: string }): Promise<KnowledgeBaseAttachmentUpload> {
@@ -151,31 +130,6 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
       id: params.id,
       version: params.version,
     });
-  }
-
-  async ingest(projectId: string, params: {
-    item: IngestItem;
-    context: IngestContext;
-    resume?: IngestResume;
-  }): Promise<{ deliveryToken: string; delivery: IngestionDelivery }> {
-    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/ingest`;
-    const body: Record<string, unknown> = {
-      item: params.item,
-      context: params.context,
-    };
-    if (params.resume !== undefined) {
-      body.resume = params.resume;
-    }
-    return await this.apiClient.post<{ deliveryToken: string; delivery: IngestionDelivery }>(path, body);
-  }
-
-  async getDelivery(projectId: string, params: { deliveryToken: string }): Promise<IngestionDelivery | null> {
-    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/ingest/${encodeURIComponent(params.deliveryToken)}`;
-    const data = await this.apiClient.get<{ delivery: IngestionDelivery } | null>(path);
-    if (data === null) {
-      return null;
-    }
-    return data.delivery;
   }
 
   async downloadChatAttachment(projectId: string, params: { chatId: string; refKey: string }): Promise<KnowledgeBaseAttachmentDownload> {

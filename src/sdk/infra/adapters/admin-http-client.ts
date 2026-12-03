@@ -1,6 +1,6 @@
 import { TokenProvider } from '../../domain/ports/in/token-provider';
 import { WaldeNetworkError, WaldeSystemError, WaldeAuthenticationError, WaldeValidationError, WaldeUnexpectedError } from '@/sdk/domain/errors';
-import { CoreHttpRequestHandler } from './http-request-handler';
+import { CoreHttpRequestHandler, FetchImplementation } from './http-request-handler';
 
 /**
  * HTTP client for making authenticated admin API requests with read/write operations
@@ -10,9 +10,10 @@ export class AdminHttpClient {
 
   constructor(
     baseUrl: string,
-    private readonly tokenProvider: TokenProvider
+    private readonly tokenProvider: TokenProvider,
+    fetchImpl?: FetchImplementation
   ) {
-    this.requestHandler = new CoreHttpRequestHandler(baseUrl);
+    this.requestHandler = new CoreHttpRequestHandler(baseUrl, fetchImpl);
   }
 
   async get(path: string, customHeaders?: Record<string, string>): Promise<any> {

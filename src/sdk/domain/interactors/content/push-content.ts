@@ -18,13 +18,14 @@ export class PushContent {
    * Pushes content from file path
    * @param siteId - The site identifier
    * @param filePath - Path to content file
+   * @param locale - The locale of the published version (required: the caller applies any default)
    * @returns The pushed content
    */
-  async execute(siteId: string, filePath: string): Promise<Content> {
+  async execute(siteId: string, filePath: string, locale: string): Promise<Content> {
     const { frontmatter, body } = await this.contentFileReader.readContentFile(filePath);
     
     const parseContentFile = new ParseContentFile();
-    const { content, contentVersion } = parseContentFile.execute(frontmatter, body, siteId);
+    const { content, contentVersion } = parseContentFile.execute(frontmatter, body, { siteId, locale });
 
     const result = await this.contentRepo.pushContent(content, contentVersion);
     

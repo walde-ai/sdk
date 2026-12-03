@@ -4,7 +4,9 @@ import * as fs from 'fs/promises';
 import { pathToFileURL } from 'url';
 
 import { WaldeApi } from '@/sdk/domain/entities/api';
+import { LocalWaldeCloudConfigSource } from '@/sdk/infra/dev/local-notification-relay';
 import { WaldeApiHandler, LambdaProxyResult } from '@/sdk/infra/lambda/walde-api-handler';
+import { setDefaultWaldeCloudConfigSource } from '@/sdk/make-walde-cloud';
 
 const API_ROUTE_PREFIX = '/_walde/api/';
 
@@ -28,6 +30,7 @@ export class WaldeDevServer {
   }
 
   async start(): Promise<void> {
+    this.configureLocalNotificationRelay();
     await this.loadRoutes();
 
     const server = http.createServer(async (request, response) => {
@@ -40,6 +43,34 @@ export class WaldeDevServer {
         resolve();
       });
     });
+  }
+
+  /**
+   * Stand in for the deploy path's notification configuration so the
+   * documented no-argument `MakeWaldeCloud()` works locally: the deploy path
+   * injects `WALDE_NOTIFICATION_TOPIC_ARN` / `WALDE_TENANT_ID` into every
+   * user Cloud Lambda, and this process runs the same handlers with neither
+   * set — every local notification would otherwise fail with a
+   * `WaldeConfigurationError`. The local sentinel source is injected through
+   * the factory's composition seam (dependency injection — the environment
+   * is never written), so the environment-loading code is not exercised in
+   * local dev; the sentinel ARN it carries routes publishes to the
+   * log-based `ConsoleEventPublisher` (see `local-notification-relay.ts`).
+   * A developer who exported a real topic ARN keeps the environment
+   * source — the real (SNS) publish path.
+   */
+  private configureLocalNotificationRelay(): void {
+    if (process.env.WALDE_NOTIFICATION_TOPIC_ARN) {
+      console.log(
+        'Notification relay: WALDE_NOTIFICATION_TOPIC_ARN is set in the environment; MakeWaldeCloud() will publish to it.'
+      );
+      return;
+    }
+
+    setDefaultWaldeCloudConfigSource(new LocalWaldeCloudConfigSource());
+    console.log(
+      'Notification relay: local mode — MakeWaldeCloud() notifications are logged to this console instead of emailed.'
+    );
   }
 
   private async loadRoutes(): Promise<void> {

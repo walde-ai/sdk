@@ -1,0 +1,56 @@
+import { UsageBreakdown, UsageBreakdownInput, UsageSummary } from '@/sdk/domain/entities/usage';
+import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
+import { ApiClient } from '@/sdk/infra/adapters/api-client';
+
+/**
+ * The wire summary: the SDK entity plus the dated contract's version
+ * stamp — the one field the entity omits. The SDK never branches on the
+ * stamp, so a later dated contract answers the same entity.
+ */
+interface UsageSummaryApiData extends UsageSummary {
+  readonly apiVersion: string;
+}
+
+/** The wire breakdown: the SDK entity plus the dated contract's version stamp. */
+interface UsageBreakdownApiData extends UsageBreakdown {
+  readonly apiVersion: string;
+}
+
+/**
+ * The HTTP usage repository (spec
+ * issues/2026-11-14-plan-included-usage): two authenticated `GET`s under
+ * `/v1/usage`, the tenant resolved server-side from the credential. The
+ * repository adds no client-side validation — the range rides the
+ * breakdown's query string verbatim, and a server refusal (a `400` whose
+ * `metadata.error` names the rule) rejects with that message.
+ */
+export class HttpUsageRepository implements UsageRepository {
+  private static readonly BASE_PATH = '/v1/usage';
+
+  constructor(private readonly apiClient: ApiClient) {}
+
+  async getSummary(): Promise<UsageSummary> {
+    const data = await this.apiClient.get<UsageSummaryApiData>(`${HttpUsageRepository.BASE_PATH}/summary`);
+    return this.mapSummaryData(data);
+  }
+
+  async getBreakdown(input: UsageBreakdownInput): Promise<UsageBreakdown> {
+    const params = new URLSearchParams({ fromDt: input.fromDt, toDt: input.toDt });
+    const data = await this.apiClient.get<UsageBreakdownApiData>(
+      `${HttpUsageRepository.BASE_PATH}/breakdown?${params.toString()}`,
+    );
+    return this.mapBreakdownData(data);
+  }
+
+  /** Passes the wire payload through, dropping only the version stamp. */
+  private mapSummaryData(data: UsageSummaryApiData): UsageSummary {
+    const { apiVersion: _apiVersion, ...summary } = data;
+    return summary;
+  }
+
+  /** Passes the wire payload through, dropping only the version stamp. */
+  private mapBreakdownData(data: UsageBreakdownApiData): UsageBreakdown {
+    const { apiVersion: _apiVersion, ...breakdown } = data;
+    return breakdown;
+  }
+}

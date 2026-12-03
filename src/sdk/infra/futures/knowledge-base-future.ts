@@ -1,10 +1,6 @@
 import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import {
-  IngestContext,
-  IngestItem,
-  IngestionDelivery,
-  IngestResume,
   KnowledgeBaseAsset,
   KnowledgeBaseAssetBytes,
   KnowledgeBaseAssetDownloadResult,
@@ -18,6 +14,7 @@ import {
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
+  KnowledgeBaseWriteResult,
 } from '@/sdk/domain/entities/knowledge-base';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
@@ -105,7 +102,7 @@ export class KnowledgeBaseItemsFuture extends Future<KnowledgeBaseFolderItem[], 
   }
 }
 
-export class KnowledgeBaseAddFuture extends Future<KnowledgeBaseCatalogRecord, WaldeAdmin> {
+export class KnowledgeBaseAddFuture extends Future<KnowledgeBaseWriteResult, WaldeAdmin> {
   constructor(
     private readonly input: {
       parent: WaldeAdmin;
@@ -115,7 +112,6 @@ export class KnowledgeBaseAddFuture extends Future<KnowledgeBaseCatalogRecord, W
         version: number;
         id?: string;
         item: KnowledgeBaseWriteItem;
-        hash: string;
         path: string;
         kind: string;
         name: string;
@@ -129,7 +125,7 @@ export class KnowledgeBaseAddFuture extends Future<KnowledgeBaseCatalogRecord, W
     super({ parent: input.parent });
   }
 
-  async resolve(): Promise<Result<KnowledgeBaseCatalogRecord, string>> {
+  async resolve(): Promise<Result<KnowledgeBaseWriteResult, string>> {
     try {
       return ok(await this.input.knowledgeBaseRepo.add(this.input.projectId, this.input.params));
     } catch (e: unknown) {
@@ -153,27 +149,6 @@ export class KnowledgeBaseRemoveFuture extends Future<KnowledgeBaseThingVersion,
   async resolve(): Promise<Result<KnowledgeBaseThingVersion, string>> {
     try {
       return ok(await this.input.knowledgeBaseRepo.remove(this.input.projectId, this.input.params));
-    } catch (e: unknown) {
-      return err(e instanceof Error ? e.message : String(e));
-    }
-  }
-}
-
-export class KnowledgeBaseHashFuture extends Future<KnowledgeBaseThingVersion | null, WaldeAdmin> {
-  constructor(
-    private readonly input: {
-      parent: WaldeAdmin;
-      knowledgeBaseRepo: KnowledgeBaseRepository;
-      projectId: string;
-      params: { hash: string };
-    }
-  ) {
-    super({ parent: input.parent });
-  }
-
-  async resolve(): Promise<Result<KnowledgeBaseThingVersion | null, string>> {
-    try {
-      return ok(await this.input.knowledgeBaseRepo.checkHash(this.input.projectId, this.input.params));
     } catch (e: unknown) {
       return err(e instanceof Error ? e.message : String(e));
     }
@@ -260,52 +235,6 @@ export class KnowledgeBaseAssetDownloadFuture extends Future<KnowledgeBaseAssetD
 
       await fsPromises.writeFile(this.input.params.destPath, body);
       return ok({ destPath: this.input.params.destPath, contentType: bytes.contentType });
-    } catch (e: unknown) {
-      return err(e instanceof Error ? e.message : String(e));
-    }
-  }
-}
-
-export class KnowledgeBaseIngestFuture extends Future<{ deliveryToken: string; delivery: IngestionDelivery }, WaldeAdmin> {
-  constructor(
-    private readonly input: {
-      parent: WaldeAdmin;
-      knowledgeBaseRepo: KnowledgeBaseRepository;
-      projectId: string;
-      params: {
-        item: IngestItem;
-        context: IngestContext;
-        resume?: IngestResume;
-      };
-    }
-  ) {
-    super({ parent: input.parent });
-  }
-
-  async resolve(): Promise<Result<{ deliveryToken: string; delivery: IngestionDelivery }, string>> {
-    try {
-      return ok(await this.input.knowledgeBaseRepo.ingest(this.input.projectId, this.input.params));
-    } catch (e: unknown) {
-      return err(e instanceof Error ? e.message : String(e));
-    }
-  }
-}
-
-export class KnowledgeBaseGetDeliveryFuture extends Future<IngestionDelivery | null, WaldeAdmin> {
-  constructor(
-    private readonly input: {
-      parent: WaldeAdmin;
-      knowledgeBaseRepo: KnowledgeBaseRepository;
-      projectId: string;
-      params: { deliveryToken: string };
-    }
-  ) {
-    super({ parent: input.parent });
-  }
-
-  async resolve(): Promise<Result<IngestionDelivery | null, string>> {
-    try {
-      return ok(await this.input.knowledgeBaseRepo.getDelivery(this.input.projectId, this.input.params));
     } catch (e: unknown) {
       return err(e instanceof Error ? e.message : String(e));
     }
@@ -436,7 +365,6 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
     version: number;
     id?: string;
     item: KnowledgeBaseWriteItem;
-    hash: string;
     path: string;
     kind: string;
     name: string;
@@ -447,9 +375,6 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
   }): KnowledgeBaseAddFuture {
     if (!Number.isInteger(params.version) || params.version <= 0) {
       throw new WaldeConfigurationError('version is required and must be a positive integer');
-    }
-    if (!params.hash || params.hash.trim() === '') {
-      throw new WaldeConfigurationError('hash is required and must be non-empty');
     }
     if (typeof params.path !== 'string') {
       throw new WaldeConfigurationError('path is required and must be a string');
@@ -504,18 +429,6 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
     });
   }
 
-  checkHash(params: { hash: string }): KnowledgeBaseHashFuture {
-    if (!params.hash || params.hash.trim() === '') {
-      throw new WaldeConfigurationError('hash is required and must be non-empty');
-    }
-    return new KnowledgeBaseHashFuture({
-      parent: this.parent,
-      knowledgeBaseRepo: this.knowledgeBaseRepo,
-      projectId: this.projectId,
-      params,
-    });
-  }
-
   /**
    * Requests a one-time upload target for a chat's durable attachment area
    * against the project's `POST /v1/projects/{id}/attachments/upload`
@@ -560,72 +473,6 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
       throw new WaldeConfigurationError('version, when provided, must be a positive integer');
     }
     return new KnowledgeBaseAssetDownloadFuture({
-      parent: this.parent,
-      knowledgeBaseRepo: this.knowledgeBaseRepo,
-      projectId: this.projectId,
-      params,
-    });
-  }
-
-  /**
-   * Fires ingestion of an item against the project's `POST /ingest` endpoint and
-   * returns the delivery token (plus the initial `pending` delivery). Poll
-   * {@link KnowledgeBaseFuture.getDelivery} until the delivery resolves. A
-   * clarification is resumed by passing `resume`.
-   */
-  ingest(params: {
-    item: IngestItem;
-    context: IngestContext;
-    resume?: IngestResume;
-  }): KnowledgeBaseIngestFuture {
-    if (params.item.type === 'chatAttachment' && (!params.item.chatId || params.item.chatId.trim() === '')) {
-      throw new WaldeConfigurationError('item.chatId is required when item.type is chatAttachment');
-    }
-    if (params.item.type === 'chatAttachment' && (!params.item.refKey || params.item.refKey.trim() === '')) {
-      throw new WaldeConfigurationError('item.refKey is required when item.type is chatAttachment');
-    }
-    if (params.item.type === 'content' && typeof params.item.content !== 'string') {
-      throw new WaldeConfigurationError('item.content is required when item.type is content');
-    }
-    if (!params.context || !params.context.caller || params.context.caller.trim() === '') {
-      throw new WaldeConfigurationError('context.caller is required and must be non-empty');
-    }
-    if (params.context.kind !== null && (typeof params.context.kind !== 'string')) {
-      throw new WaldeConfigurationError('context.kind must be a string or null');
-    }
-    if (!params.context || typeof params.context.circumstances !== 'object' || params.context.circumstances === null) {
-      throw new WaldeConfigurationError('context.circumstances is required and must be an object');
-    }
-    if (typeof params.context.siteId !== 'string') {
-      throw new WaldeConfigurationError('context.siteId is required and must be a string');
-    }
-    if (params.resume !== undefined) {
-      if (!params.resume.workSoFar || params.resume.workSoFar.trim() === '') {
-        throw new WaldeConfigurationError('resume.workSoFar is required and must be non-empty');
-      }
-      if (typeof params.resume.answer !== 'string') {
-        throw new WaldeConfigurationError('resume.answer is required and must be a string');
-      }
-    }
-    return new KnowledgeBaseIngestFuture({
-      parent: this.parent,
-      knowledgeBaseRepo: this.knowledgeBaseRepo,
-      projectId: this.projectId,
-      params,
-    });
-  }
-
-  /**
-   * Polls the project's `GET /ingest/{deliveryToken}` delivery endpoint. Returns
-   * the current delivery (`pending` while the ingestion agent is still running,
-   * or the terminal `ingested` / `clarification` outcome), or `null` when the
-   * token is unknown or has expired.
-   */
-  getDelivery(params: { deliveryToken: string }): KnowledgeBaseGetDeliveryFuture {
-    if (!params.deliveryToken || params.deliveryToken.trim() === '') {
-      throw new WaldeConfigurationError('deliveryToken is required and must be non-empty');
-    }
-    return new KnowledgeBaseGetDeliveryFuture({
       parent: this.parent,
       knowledgeBaseRepo: this.knowledgeBaseRepo,
       projectId: this.projectId,

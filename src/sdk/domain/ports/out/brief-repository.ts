@@ -4,7 +4,13 @@ export interface AppendBriefEventParams {
   briefId?: string;
   projectId?: string;
   type: BriefEventType;
-  author: { name: string };
+  /**
+   * The author the client declares. Optional: the server stamps user
+   * callers itself (a client must not be able to spoof another person's
+   * name) and requires it only for scope-token callers (the agents, which
+   * self-identify).
+   */
+  author?: { name: string };
   payload: Record<string, any>;
 }
 
@@ -30,6 +36,21 @@ export interface BriefRepository {
    * shapes.
    */
   getAssetBytes(briefId: string, name: string, version?: string): Promise<BriefAssetBytesResult>;
+
+  /**
+   * Request a one-time presigned upload target staging a local file's bytes
+   * under `brief-asset-uploads/{tenantId}/{briefId}/{refKey}` in the
+   * environment-wide storage bucket. The returned `uploadUrl` is a raw-byte
+   * `PUT` target with the declared content type signed in (stored as the
+   * object's metadata); the confirming `assetAdd` carries the returned
+   * `refKey` as its `uploadRefKey`.
+   */
+  requestAssetUpload(briefId: string, contentType: string): Promise<BriefAssetUploadTarget>;
+}
+
+export interface BriefAssetUploadTarget {
+  refKey: string;
+  uploadUrl: string;
 }
 
 export interface BriefAssetBytesResult {

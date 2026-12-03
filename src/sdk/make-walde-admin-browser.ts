@@ -5,14 +5,19 @@ import { BrowserCognitoTokenRefreshProvider } from './infra/adapters/browser-cog
 import { NoOpS3FilesRepoFactory } from './infra/adapters/noop-s3-files-repo-factory';
 import { NoOpS3AssetFilesRepoFactory } from './infra/adapters/noop-s3-asset-files-repo-factory';
 import { AdminHttpClient } from './infra/adapters/admin-http-client';
+import { FetchImplementation } from './infra/adapters/http-request-handler';
 import { ApiClient } from './infra/adapters/api-client';
 import { DefaultTokenProvider } from './infra/adapters/default-token-provider';
 import { HttpSiteRepository } from './infra/adapters/repositories/http-site-repo';
 import { HttpProjectRepository } from './infra/adapters/repositories/http-project-repo';
 import { HttpBriefRepository } from './infra/adapters/repositories/http-brief-repo';
+import { HttpEstimateRepository } from './infra/adapters/repositories/http-estimate-repo';
 import { HttpKnowledgeBaseRepository } from './infra/adapters/repositories/http-knowledge-base-repo';
 import { HttpFormatRepository } from './infra/adapters/repositories/http-format-repo';
 import { HttpChatSessionRepository } from './infra/adapters/repositories/http-chat-session-repo';
+import { HttpConversationsRepository } from './infra/adapters/repositories/http-conversations-repo';
+import { HttpConversationResourcesRepository } from './infra/adapters/repositories/http-conversation-resources-repo';
+import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
 import { HttpContentRepo } from './infra/adapters/http/http-content-repo';
 import { HttpAssetEventRepo } from './infra/adapters/repositories/http-asset-event-repo';
 import { WriterApiAwsUiUploadCredentialsRepo } from './infra/adapters/repositories/writer-api-aws-ui-upload-credentials-repo';
@@ -20,6 +25,7 @@ import { WriterApiAssetUploadCredentialsRepo } from './infra/adapters/repositori
 import { HttpCacheInvalidationRepo } from './infra/adapters/repositories/http-cache-invalidation-repo';
 import { WaldeAdminBrowser, WaldeAdminBrowserConfig } from './infra/futures/walde-admin-browser';
 import { BackendCommunication } from './domain/ports/out/backend-communication';
+import { FutureMediator } from './domain/ports/out/future-mediator';
 
 export interface WaldeAdminBrowserConfigInput {
   credentialsProvider: CredentialsProvider;
@@ -29,6 +35,20 @@ export interface WaldeAdminBrowserConfigInput {
   region: string;
   userPoolId: string;
   webSocketClientFactory?: IWebSocketClientFactory;
+  /**
+   * Optional mediation port for mediable futures (reads whose params and
+   * result are structured-clone-safe). When present, a mediable future
+   * offers its dehydrated descriptor to the mediator on `resolve()` and
+   * honors a returned serialized result; when absent, declining, or failing,
+   * the future executes locally exactly as before.
+   */
+  mediator?: FutureMediator;
+  /**
+   * Optional fetch implementation threaded into the admin HTTP client.
+   * Defaults to the global fetch. Install `createLoggingFetch` here to make
+   * unmediated direct requests visible.
+   */
+  fetchImpl?: FetchImplementation;
 }
 
 function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAdminBrowserConfig {
@@ -39,7 +59,7 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     config.region,
   );
   const tokenProvider = new DefaultTokenProvider(config.credentialsProvider, tokenRefreshProvider);
-  const httpClient = new AdminHttpClient(config.endpoint, tokenProvider);
+  const httpClient = new AdminHttpClient(config.endpoint, tokenProvider, config.fetchImpl);
   const backendCommunication: BackendCommunication = new ApiClient(httpClient);
   const apiClient = backendCommunication as ApiClient;
   const formatsRepo = new HttpFormatRepository(apiClient);
@@ -49,6 +69,7 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     sitesRepo: new HttpSiteRepository(apiClient),
     projectsRepo: new HttpProjectRepository(apiClient),
     briefRepo: new HttpBriefRepository(apiClient),
+    estimateRepo: new HttpEstimateRepository(apiClient),
     knowledgeBaseRepo: new HttpKnowledgeBaseRepository(apiClient),
     formatsRepo,
     contentRepo: new HttpContentRepo(apiClient, formatsRepo),
@@ -64,6 +85,10 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     webSocketClientFactory,
     assetEventRepo: new HttpAssetEventRepo(apiClient),
     chatSessionRepo: new HttpChatSessionRepository(apiClient),
+    conversationsRepo: new HttpConversationsRepository(apiClient),
+    conversationResourcesRepo: new HttpConversationResourcesRepository(apiClient),
+    usageRepo: new HttpUsageRepository(apiClient),
+    mediator: config.mediator,
   };
 }
 

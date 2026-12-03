@@ -1,4 +1,4 @@
-import { FieldDefinition, FormatDefinition } from '@/sdk/domain/entities/format-definition';
+import { FieldDefinition, FieldDefinitionInput, FormatDefinition } from '@/sdk/domain/entities/format-definition';
 
 /**
  * Port for the custom post formats surface. Backs the
@@ -9,11 +9,11 @@ import { FieldDefinition, FormatDefinition } from '@/sdk/domain/entities/format-
 export interface FormatRepository {
   list(projectId: string): Promise<FormatDefinition[]>;
 
-  create(projectId: string, params: { name: string; fields: FieldDefinition[] }): Promise<FormatDefinition>;
+  create(projectId: string, params: { name: string; fields: FieldDefinitionInput[] }): Promise<FormatDefinition>;
 
   get(projectId: string, params: { formatId: string }): Promise<FormatDefinition>;
 
-  edit(projectId: string, params: { formatId: string; name: string; fields: FieldDefinition[] }): Promise<FormatDefinition>;
+  edit(projectId: string, params: { formatId: string; name: string; fields: FieldDefinitionInput[] }): Promise<FormatDefinition>;
 
   delete(projectId: string, params: { formatId: string }): Promise<void>;
 }

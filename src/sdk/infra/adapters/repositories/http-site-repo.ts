@@ -1,5 +1,6 @@
 import { SiteRepository, CertificateAssociationsResult, CertificateAssociation } from '@/sdk/domain/ports/out/site-repository';
 import { Site, SiteState, CustomDomain } from '@/sdk/domain/entities';
+import { type Locale, isLocale } from '@/sdk/domain/entities/locale-catalogue';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 import { type Option, some, none } from '@/std';
 
@@ -15,6 +16,8 @@ interface SiteApiData {
   url: string | null;
   customDomains?: CustomDomain[];
   createdAt?: string | null;
+  /** A catalogue code, or `null`/absent when the site declared no language. */
+  defaultLocale?: string | null;
 }
 
 interface AssociateCertificatesApiResponse extends SiteApiData {
@@ -52,6 +55,13 @@ export class HttpSiteRepository implements SiteRepository {
       payload.region = site.region;
     }
 
+    // The primary language is sent on creation only: the update endpoint
+    // (the reprovision) is not a write path for the field, and the server
+    // keeps the stored value whatever the body says.
+    if (site.id === '' && site.defaultLocale.isSome()) {
+      payload.defaultLocale = site.defaultLocale.value;
+    }
+
     const path = site.id ? `${HttpSiteRepository.BASE_PATH}/${site.id}` : HttpSiteRepository.BASE_PATH;
     const siteData = await this.apiClient.post<SiteApiData>(path, payload);
     return this.mapSiteData(siteData);
@@ -76,6 +86,27 @@ export class HttpSiteRepository implements SiteRepository {
     };
   }
 
+  public async setDefaultLocale(siteId: string, locale: Locale): Promise<Site> {
+    const siteData = await this.apiClient.post<SiteApiData>(
+      `${HttpSiteRepository.BASE_PATH}/${siteId}/default-locale`,
+      { locale }
+    );
+    return this.mapSiteData(siteData);
+  }
+
+  /**
+   * The wire `defaultLocale`: `null` or absent maps to "not declared"; a
+   * code maps to a declared language. A value outside the catalogue is read
+   * as not declared rather than failing the whole site read — the server
+   * validates on write, so this only guards a future catalogue change.
+   */
+  private mapDefaultLocale(siteData: SiteApiData): Option<Locale> {
+    if (isLocale(siteData.defaultLocale)) {
+      return some(siteData.defaultLocale);
+    }
+    return none();
+  }
+
   private mapSiteData(siteData: SiteApiData): Site {
     const url: Option<string> = siteData.url ? some(siteData.url) : none();
     return new Site(
@@ -85,7 +116,8 @@ export class HttpSiteRepository implements SiteRepository {
       siteData.region,
       url,
       siteData.customDomains ?? [],
-      siteData.createdAt ?? null
+      siteData.createdAt ?? null,
+      this.mapDefaultLocale(siteData)
     );
   }
 }

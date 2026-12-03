@@ -1,8 +1,4 @@
 import {
-  IngestContext,
-  IngestItem,
-  IngestionDelivery,
-  IngestResume,
   KnowledgeBaseAsset,
   KnowledgeBaseAssetBytes,
   KnowledgeBaseCatalogRecord,
@@ -15,6 +11,7 @@ import {
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
+  KnowledgeBaseWriteResult,
 } from '@/sdk/domain/entities/knowledge-base';
 
 /**
@@ -36,7 +33,6 @@ export interface KnowledgeBaseRepository {
     version: number;
     id?: string;
     item: KnowledgeBaseWriteItem;
-    hash: string;
     path: string;
     kind: string;
     name: string;
@@ -44,11 +40,9 @@ export interface KnowledgeBaseRepository {
     labels: string[];
     embed: boolean;
     siteId?: string;
-  }): Promise<KnowledgeBaseCatalogRecord>;
+  }): Promise<KnowledgeBaseWriteResult>;
 
   remove(projectId: string, params: { id: string }): Promise<KnowledgeBaseThingVersion>;
-
-  checkHash(projectId: string, params: { hash: string }): Promise<KnowledgeBaseThingVersion | null>;
 
   /**
    * Requests a one-time upload target for a chat's durable attachment area
@@ -64,27 +58,6 @@ export interface KnowledgeBaseRepository {
   listAssets(projectId: string): Promise<KnowledgeBaseAsset[]>;
 
   fetchAssetBytes(projectId: string, params: { id: string; version?: number }): Promise<KnowledgeBaseAssetBytes>;
-
-  /**
-   * Fires ingestion of an item against the project's `POST /v1/projects/{id}/ingest`
-   * endpoint. Returns the `deliveryToken` and the initial `pending` delivery so
-   * the caller can poll {@link KnowledgeBaseRepository.getDelivery} until the
-   * ingestion agent writes the terminal outcome. A clarification is resumed by a
-   * second `ingest` carrying `resume`.
-   */
-  ingest(projectId: string, params: {
-    item: IngestItem;
-    context: IngestContext;
-    resume?: IngestResume;
-  }): Promise<{ deliveryToken: string; delivery: IngestionDelivery }>;
-
-  /**
-   * Polls the project's `GET /v1/projects/{id}/ingest/{deliveryToken}` delivery
-   * endpoint. Returns the current delivery (`pending` while the ingestion agent
-   * is still running, or the terminal `ingested` / `clarification` outcome), or
-   * `null` when the token is unknown or has expired.
-   */
-  getDelivery(projectId: string, params: { deliveryToken: string }): Promise<IngestionDelivery | null>;
 
   /**
    * Mints a short-lived presigned `GET` for an existing durable chat

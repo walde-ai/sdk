@@ -6,17 +6,32 @@ import { ProjectsFuture } from './projects-future';
 import { ProjectFuture } from './project-future';
 import { BriefsFuture } from './briefs-future';
 import { BriefFuture } from './brief-future';
+import { EstimatesFuture } from './estimates-future';
+import { EstimateFuture } from './estimate-future';
+import { SharesFuture } from './shares-future';
 import { KnowledgeBaseFuture } from './knowledge-base-future';
 import { FormatsFuture } from './formats-future';
+import { TenantFuture } from './tenant-future';
+import { SessionContextFuture } from './session-context-future';
+import { UsageFuture } from './usage-future';
 import { WorkspaceFuture } from './workspace-future';
 import { ApiFuture } from './api-future';
 import { WebSocketFuture } from './web-socket-future';
 import { ChatsFuture } from './chats-future';
+import { ConversationsFuture } from './conversations-future';
+import { ConversationResourcesFuture } from './conversation-resources-future';
+import { HttpConversationsRepository } from '../adapters/repositories/http-conversations-repo';
+import { HttpConversationResourcesRepository } from '../adapters/repositories/http-conversation-resources-repo';
 import { ChatFuture } from './chat-future';
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
+import { EstimateRepository } from '@/sdk/domain/ports/out/estimate-repository';
+import { ShareRepository } from '@/sdk/domain/ports/out/share-repository';
+import { ProfileRepository } from '@/sdk/domain/ports/out/profile-repository';
+import { SessionContextRepository } from '@/sdk/domain/ports/out/session-context-repository';
+import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
@@ -43,6 +58,8 @@ interface WaldeAdminConfig {
   sitesRepo: SiteRepository;
   projectsRepo: ProjectRepository;
   briefRepo: BriefRepository;
+  estimateRepo: EstimateRepository;
+  shareRepo: ShareRepository;
   knowledgeBaseRepo: KnowledgeBaseRepository;
   formatsRepo: FormatRepository;
   contentRepo: ContentRepo;
@@ -60,6 +77,11 @@ interface WaldeAdminConfig {
   wsEndpoint: string;
   assetEventRepo: IAssetEventRepo;
   chatSessionRepo: ChatSessionRepository;
+  conversationsRepo: HttpConversationsRepository;
+  conversationResourcesRepo: HttpConversationResourcesRepository;
+  profileRepo: ProfileRepository;
+  sessionContextRepo: SessionContextRepository;
+  usageRepo: UsageRepository;
 }
 
 export class WaldeAdmin extends Future<never, never> {
@@ -102,6 +124,24 @@ export class WaldeAdmin extends Future<never, never> {
     return new BriefFuture({ parent: this, briefRepo: this.config.briefRepo, briefId: params.id });
   }
 
+  estimates(): EstimatesFuture {
+    return new EstimatesFuture({ parent: this, estimateRepo: this.config.estimateRepo });
+  }
+
+  estimate(params: { id: string }): EstimateFuture {
+    return new EstimateFuture({ parent: this, estimateRepo: this.config.estimateRepo, estimateId: params.id });
+  }
+
+  /**
+   * The shares collection future (the shareable-links spec): the whole
+   * share surface — `create`, `get`, `revoke` — one operation future
+   * per endpoint op. There is no bound per-slug future, and the futures
+   * are never mediated.
+   */
+  shares(): SharesFuture {
+    return new SharesFuture({ parent: this, shareRepo: this.config.shareRepo });
+  }
+
   knowledgeBase(params: { projectId: string }): KnowledgeBaseFuture {
     return new KnowledgeBaseFuture({
       parent: this,
@@ -120,6 +160,63 @@ export class WaldeAdmin extends Future<never, never> {
 
   chats(): ChatsFuture {
     return new ChatsFuture({ parent: this, chatSessionRepo: this.config.chatSessionRepo });
+  }
+
+  /**
+   * The agent-facing conversations read (spec
+   * issues/2026-10-25-channels-telegram): `conversations().list({ limit,
+   * query })` — the chain the container's `conversation_list` and
+   * `conversation_search` tools ride.
+   */
+  conversations(): ConversationsFuture {
+    return new ConversationsFuture({ parent: this, conversationsRepo: this.config.conversationsRepo });
+  }
+
+  /**
+   * The container-facing context surface (spec
+   * `issues/2026-11-01-chat-context-04-context-acquisition`):
+   * `conversationResources().list()` and
+   * `conversationResources().add({ type, id })` — the chain the
+   * container's `conversation_add_resource` tool rides.
+   */
+  conversationResources(): ConversationResourcesFuture {
+    return new ConversationResourcesFuture({
+      parent: this,
+      conversationResourcesRepo: this.config.conversationResourcesRepo,
+    });
+  }
+
+  /**
+   * The ambient tenant scope root (spec
+   * issues/2026-10-25-agent-session-context): `tenant().profile()` and
+   * `tenant().user().profile()` — the nested profile surfaces over the
+   * profile-operations endpoint. The scope future is pure navigation,
+   * credential-resolved with no identifier, and refuses direct resolution
+   * the way `WaldeAdmin` itself does.
+   */
+  tenant(): TenantFuture {
+    return new TenantFuture({ parent: this, profileRepo: this.config.profileRepo });
+  }
+
+  /**
+   * The flat session-context boot read (spec
+   * issues/2026-10-25-agent-session-context):
+   * `sessionContext().get().resolve()` — the conversation-scoped aggregate
+   * that spans tenant and user, nesting under neither.
+   */
+  sessionContext(): SessionContextFuture {
+    return new SessionContextFuture({ parent: this, sessionContextRepo: this.config.sessionContextRepo });
+  }
+
+  /**
+   * The usage subject (spec issues/2026-11-14-plan-included-usage):
+   * `usage().summary().resolve()` — the wallet state of the current
+   * billing period — and `usage().breakdown({ fromDt, toDt }).resolve()`
+   * — the statement of a day range. Never mediated: usage is live wallet
+   * state, so the reads always go to the network.
+   */
+  usage(): UsageFuture {
+    return new UsageFuture({ parent: this, usageRepo: this.config.usageRepo });
   }
 
   chat(params: { chatId: string }): ChatFuture {

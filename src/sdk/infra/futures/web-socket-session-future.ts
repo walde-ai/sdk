@@ -3,7 +3,7 @@ import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
 import { IWaldeWSSession } from '@/sdk/domain/ports/in/walde-ws-session';
 import { WebSocketConnect } from '@/sdk/domain/interactors/ws-connect';
-import { WSProtocolV20260411, IWSOperationListener, IWSSession, ProtocolV20260411Operations, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, UiNavData, ErrorData, PongData, WS_PROTOCOL_V20260411_NAME } from '@walde.ai/ws-protocol';
+import { WSProtocolV20260411, IWSOperationListener, IWSSession, ProtocolV20260411Operations, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatCostEstimateData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ErrorData, PongData, WS_PROTOCOL_V20260411_NAME } from '@walde.ai/ws-protocol';
 import { WSClientSession } from '../sessions/ws-client-session';
 import { WaldeWSSession } from '../sessions/walde-ws-session';
 import type { WaldeAdmin } from './walde-admin-future';
@@ -22,6 +22,7 @@ interface WebSocketSessionFutureConfig {
   chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
   chatAttachmentStatusCallback: ((data: ChatAttachmentStatusData) => void) | undefined;
+  chatCostEstimateCallback: ((data: ChatCostEstimateData) => void) | undefined;
   chatTerminatedCallback: ((data: ChatTerminatedData) => void) | undefined;
   chatAbortAckCallback: ((data: ChatAbortAckData) => void) | undefined;
   taskStartedCallback: ((data: TaskStartedData) => void) | undefined;
@@ -29,6 +30,8 @@ interface WebSocketSessionFutureConfig {
   taskCompletedCallback: ((data: TaskCompletedData) => void) | undefined;
   taskFailedCallback: ((data: TaskFailedData) => void) | undefined;
   briefUpdatedCallback: ((data: BriefUpdatedData) => void) | undefined;
+  briefTodosCallback: ((data: BriefTodosData) => void) | undefined;
+  estimateUpdatedCallback: ((data: EstimateUpdatedData) => void) | undefined;
   uiNavCallback: ((data: UiNavData) => void) | undefined;
   errorCallback: ((data: ErrorData) => void) | undefined;
   pongCallback: ((data: PongData) => void) | undefined;
@@ -60,6 +63,7 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
   private readonly chatReadyCallback: ((data: ChatReadyData) => void) | undefined;
   private readonly chatStatusCallback: ((data: ChatStatusData) => void) | undefined;
   private readonly chatAttachmentStatusCallback: ((data: ChatAttachmentStatusData) => void) | undefined;
+  private readonly chatCostEstimateCallback: ((data: ChatCostEstimateData) => void) | undefined;
   private readonly chatTerminatedCallback: ((data: ChatTerminatedData) => void) | undefined;
   private readonly chatAbortAckCallback: ((data: ChatAbortAckData) => void) | undefined;
   private readonly taskStartedCallback: ((data: TaskStartedData) => void) | undefined;
@@ -67,6 +71,8 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
   private readonly taskCompletedCallback: ((data: TaskCompletedData) => void) | undefined;
   private readonly taskFailedCallback: ((data: TaskFailedData) => void) | undefined;
   private readonly briefUpdatedCallback: ((data: BriefUpdatedData) => void) | undefined;
+  private readonly briefTodosCallback: ((data: BriefTodosData) => void) | undefined;
+  private readonly estimateUpdatedCallback: ((data: EstimateUpdatedData) => void) | undefined;
   private readonly uiNavCallback: ((data: UiNavData) => void) | undefined;
   private readonly errorCallback: ((data: ErrorData) => void) | undefined;
   private readonly pongCallback: ((data: PongData) => void) | undefined;
@@ -86,6 +92,7 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     this.chatReadyCallback = config.chatReadyCallback;
     this.chatStatusCallback = config.chatStatusCallback;
     this.chatAttachmentStatusCallback = config.chatAttachmentStatusCallback;
+    this.chatCostEstimateCallback = config.chatCostEstimateCallback;
     this.chatTerminatedCallback = config.chatTerminatedCallback;
     this.chatAbortAckCallback = config.chatAbortAckCallback;
     this.taskStartedCallback = config.taskStartedCallback;
@@ -93,6 +100,8 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     this.taskCompletedCallback = config.taskCompletedCallback;
     this.taskFailedCallback = config.taskFailedCallback;
     this.briefUpdatedCallback = config.briefUpdatedCallback;
+    this.briefTodosCallback = config.briefTodosCallback;
+    this.estimateUpdatedCallback = config.estimateUpdatedCallback;
     this.uiNavCallback = config.uiNavCallback;
     this.errorCallback = config.errorCallback;
     this.pongCallback = config.pongCallback;
@@ -110,6 +119,7 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
       'chat.ready': IWSOperationListener<ChatReadyData, ProtocolV20260411Operations>;
       'chat.status': IWSOperationListener<ChatStatusData, ProtocolV20260411Operations>;
       'chat.attachment_status': IWSOperationListener<ChatAttachmentStatusData, ProtocolV20260411Operations>;
+      'chat.cost_estimate': IWSOperationListener<ChatCostEstimateData, ProtocolV20260411Operations>;
       'chat.terminated': IWSOperationListener<ChatTerminatedData, ProtocolV20260411Operations>;
       'chat.abort_ack': IWSOperationListener<ChatAbortAckData, ProtocolV20260411Operations>;
       'task.started': IWSOperationListener<TaskStartedData, ProtocolV20260411Operations>;
@@ -117,6 +127,8 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
       'task.completed': IWSOperationListener<TaskCompletedData, ProtocolV20260411Operations>;
       'task.failed': IWSOperationListener<TaskFailedData, ProtocolV20260411Operations>;
       'brief.updated': IWSOperationListener<BriefUpdatedData, ProtocolV20260411Operations>;
+      'brief.todos': IWSOperationListener<BriefTodosData, ProtocolV20260411Operations>;
+      'estimate.updated': IWSOperationListener<EstimateUpdatedData, ProtocolV20260411Operations>;
       'ui.nav': IWSOperationListener<UiNavData, ProtocolV20260411Operations>;
       'pong': IWSOperationListener<PongData, ProtocolV20260411Operations>;
       'error': IWSOperationListener<ErrorData, ProtocolV20260411Operations>;
@@ -162,6 +174,9 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     if (this.chatAttachmentStatusCallback) {
       listeners['chat.attachment_status'] = new CallbackOperationListener(this.chatAttachmentStatusCallback);
     }
+    if (this.chatCostEstimateCallback) {
+      listeners['chat.cost_estimate'] = new CallbackOperationListener(this.chatCostEstimateCallback);
+    }
     if (this.chatTerminatedCallback) {
       listeners['chat.terminated'] = new CallbackOperationListener(this.chatTerminatedCallback);
     }
@@ -182,6 +197,12 @@ export class WebSocketSessionFuture extends Future<IWaldeWSSession, WaldeAdmin> 
     }
     if (this.briefUpdatedCallback) {
       listeners['brief.updated'] = new CallbackOperationListener(this.briefUpdatedCallback);
+    }
+    if (this.briefTodosCallback) {
+      listeners['brief.todos'] = new CallbackOperationListener(this.briefTodosCallback);
+    }
+    if (this.estimateUpdatedCallback) {
+      listeners['estimate.updated'] = new CallbackOperationListener(this.estimateUpdatedCallback);
     }
     if (this.uiNavCallback) {
       listeners['ui.nav'] = new CallbackOperationListener(this.uiNavCallback);

@@ -1,11 +1,22 @@
 import { Site } from '@/sdk/domain/entities';
+import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
+
+/**
+ * Reason the associate-certificates operation reported a given outcome.
+ * Closed union of the four values the API emits.
+ */
+export type CertificateAssociationReason =
+  | 'associated-now'
+  | 'certificate-not-ready'
+  | 'certificate-not-found'
+  | 'distribution-not-found';
 
 /**
  * Certificate association result
  */
 export interface CertificateAssociation {
   associated: boolean;
-  reason: string;
+  reason: CertificateAssociationReason;
 }
 
 /**
@@ -47,4 +58,11 @@ export interface SiteRepository {
    * for custom domains in VERIFICATION_PENDING status.
    */
   associateCertificates(siteId: string): Promise<CertificateAssociationsResult>;
+
+  /**
+   * Declares the site's primary language without running provisioning.
+   * The site must be in the UPDATED state; the field can only be changed,
+   * never cleared.
+   */
+  setDefaultLocale(siteId: string, locale: Locale): Promise<Site>;
 }

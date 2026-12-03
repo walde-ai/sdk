@@ -1,8 +1,15 @@
 import { Content, ContentVersion, ContentState, Format, ContentPart, FormatPart, KeyValuePart, MarkdownPart } from '@/sdk/domain/entities';
 import { WaldeValidationError } from '@/sdk/domain/errors';
-
 /** The single format ID the Walde CMS API accepts. */
 const SUPPORTED_FORMAT_ID = 'native:post:v01';
+
+/**
+ * The site and locale a parsed file version belongs to.
+ */
+export interface ParseContentFileParams {
+  siteId: string;
+  locale: string;
+}
 
 /**
  * Interactor for parsing markdown files into Content and ContentVersion entities
@@ -12,13 +19,13 @@ export class ParseContentFile {
    * Parses file content into domain entities
    * @param frontmatter - YAML frontmatter object
    * @param body - Markdown body content
-   * @param siteId - Site identifier
+   * @param params - The site the content belongs to and the locale of the version
    * @returns Object containing Content and ContentVersion entities
    */
   public execute(
     frontmatter: Record<string, any>,
     body: string,
-    siteId: string
+    params: ParseContentFileParams
   ): { content: Content; contentVersion: ContentVersion } {
     // Extract content properties from frontmatter
     const contentId = frontmatter.id;
@@ -46,7 +53,7 @@ export class ParseContentFile {
     const state = frontmatter.state === 'DELETED' ? ContentState.DELETED : ContentState.PUBLISHED;
 
     // Create Content entity
-    const content = new Content(contentId, siteId, name, key, state);
+    const content = new Content(contentId, params.siteId, name, key, state, formatId);
 
     // Create Format with metadata and body parts
     const formatParts = new Map<string, FormatPart>();
@@ -82,7 +89,8 @@ export class ParseContentFile {
       name,
       key,
       format,
-      parts
+      parts,
+      params.locale
     );
 
     return { content, contentVersion };

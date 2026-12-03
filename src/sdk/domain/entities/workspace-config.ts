@@ -19,21 +19,26 @@ export interface WorkspaceUiConfig {
 }
 
 /**
- * Content and assets path configuration for a project workspace
+ * The legacy content-paths block a `walde.json` written before the
+ * content-folder removal may still carry. No longer part of the workspace
+ * configuration: content is managed through the hub, the CLI publish
+ * commands, or the SDK — never through a repository folder.
  */
-export interface WorkspaceContentConfig {
+export interface LegacyWorkspaceContentConfig {
   contentPath: string;
   assetsPath: string;
 }
 
 /**
- * Represents project-based workspace configuration stored in walde.json (apiVersion 2026-04-14)
+ * Represents project-based workspace configuration stored in walde.json (apiVersion 2026-04-14).
+ * The configuration concerns the UI build and the project only: there is no
+ * content block (a legacy `walde.json` still carrying one loads normally,
+ * the block ignored).
  */
 export class ProjectWorkspaceConfig {
   constructor(
     public readonly projectId: string,
-    public readonly ui: WorkspaceUiConfig,
-    public readonly content: WorkspaceContentConfig
+    public readonly ui: WorkspaceUiConfig
   ) {}
 }
 
@@ -41,7 +46,7 @@ export class ProjectWorkspaceConfig {
  * Minimal project workspace configuration containing only the project identifier.
  *
  * Serialised as a two-field walde.json by `walde create project`. The full
- * `ProjectWorkspaceConfig` (with `ui` and `content` blocks) is added later by
+ * `ProjectWorkspaceConfig` (with the `ui` block) is added later by
  * `walde init`.
  */
 export class MinimalProjectWorkspaceConfig {

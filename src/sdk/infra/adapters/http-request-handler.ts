@@ -20,11 +20,19 @@ export interface HttpRequestConfig {
   headers?: Record<string, string>;
 }
 
+export type FetchImplementation = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
 /**
  * Core HTTP request handler implementation
  */
 export class CoreHttpRequestHandler implements HttpRequestHandler {
-  constructor(private readonly baseUrl: string) {}
+  private readonly baseUrl: string;
+  private readonly fetchImpl: FetchImplementation;
+
+  constructor(baseUrl: string, fetchImpl?: FetchImplementation) {
+    this.baseUrl = baseUrl;
+    this.fetchImpl = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  }
 
   async get<T>(endpoint: string, headers?: Record<string, string>): Promise<T> {
     return this.makeRequest<T>({
@@ -70,7 +78,7 @@ export class CoreHttpRequestHandler implements HttpRequestHandler {
     const url = `${this.baseUrl}${config.endpoint}`;
 
     try {
-      const response = await fetch(url, {
+      const response = await this.fetchImpl(url, {
         method: config.method,
         headers: config.headers,
         body: config.body ? JSON.stringify(config.body) : undefined,

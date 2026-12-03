@@ -28,7 +28,6 @@ export class WorkspaceFuture extends Future<ProjectWorkspaceConfig, WorkspaceFut
     targetPath?: string;
     projectId: string;
     ui: { buildCommand: string | null; workingDirectory: string; distFolder: string };
-    content: { contentPath: string; assetsPath: string };
   }): WorkspaceInitFuture {
     return new WorkspaceInitFuture({
       parent: this,
@@ -36,8 +35,7 @@ export class WorkspaceFuture extends Future<ProjectWorkspaceConfig, WorkspaceFut
       initParams: {
         targetPath: params.targetPath || process.cwd(),
         projectId: params.projectId,
-        ui: params.ui,
-        content: params.content
+        ui: params.ui
       }
     });
   }

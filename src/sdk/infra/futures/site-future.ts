@@ -1,30 +1,42 @@
 import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import { Site, SiteState } from '@/sdk/domain/entities';
+import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
 import { CreateSite } from '@/sdk/domain/interactors/create-site';
 import { DeleteSite } from '@/sdk/domain/interactors/delete-site';
 import { AddCustomDomainToSite } from '@/sdk/domain/interactors/add-custom-domain';
 import { AssociateSiteCertificates } from '@/sdk/domain/interactors/associate-site-certificates';
-import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
+import { SetSiteDefaultLocale } from '@/sdk/domain/interactors/set-site-default-locale';
+import { SiteRepository, CertificateAssociationsResult } from '@/sdk/domain/ports/out/site-repository';
 import { ContentsFuture } from './contents-future';
-import { ContentFuture } from './content-future';
+import { ContentFuture, CustomContentParams, DEFAULT_CONTENT_LOCALE, INLINE_CONTENT_FORMAT_ID } from './content-future';
 import { ContentIterator } from './content-iterator';
 import { UiFuture } from './ui-future';
 import { AssetFuture } from './asset-future';
+import { AssetManifestFuture } from './asset-manifest-future';
 import { AssetUploadFolderFuture } from './asset-upload-folder-future';
 import { CacheInvalidationFuture } from './cache-invalidation-future';
-import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { WaldeConfigurationError, WaldeValidationError } from '@/sdk/domain/errors';
 import { SiteCloudFuture } from './site-cloud-future';
 
 const INITIAL_POLL_INTERVAL_MS = 1000;
 const MAX_POLL_INTERVAL_MS = 180 * 1000;
 
-export class SiteFuture extends Future<Site, WaldeAdmin> {
-  private operation: 'create' | 'associateCertificates' | 'addCustomDomain' | 'ready' | 'delete' | 'get' | null = null;
+/**
+ * The value a resolving SiteFuture can settle with: every operation yields
+ * the `Site`, except associate-certificates, which yields the site plus the
+ * per-domain certificate associations.
+ */
+type SiteFutureValue = Site | CertificateAssociationsResult;
+
+export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, WaldeAdmin> {
+  private operation: 'create' | 'associateCertificates' | 'addCustomDomain' | 'setDefaultLocale' | 'ready' | 'delete' | 'get' | null = null;
   private name?: string;
   private region?: string;
+  private defaultLocale?: Locale;
   private siteId?: string;
   private domain?: string;
+  private locale?: Locale;
   private sitesRepo: SiteRepository;
   private readyTimeoutMs?: number;
   private readyTargetState: SiteState = SiteState.UPDATED;
@@ -35,17 +47,18 @@ export class SiteFuture extends Future<Site, WaldeAdmin> {
     this.siteId = siteId;
   }
 
-  setCreateOperation(name: string, region: string): void {
+  setCreateOperation(name: string, region: string, defaultLocale?: Locale): void {
     this.operation = 'create';
     this.name = name;
     this.region = region;
+    this.defaultLocale = defaultLocale;
   }
 
-  associateCertificates(): SiteFuture {
+  associateCertificates(): SiteFuture<CertificateAssociationsResult> {
     if (!this.siteId) {
       throw new WaldeConfigurationError('Site ID required for certificate association');
     }
-    const future = new SiteFuture({ parent: this.parent, sitesRepo: this.sitesRepo });
+    const future = new SiteFuture<CertificateAssociationsResult>({ parent: this.parent, sitesRepo: this.sitesRepo });
     future.operation = 'associateCertificates';
     future.siteId = this.siteId;
     return future;
@@ -59,6 +72,22 @@ export class SiteFuture extends Future<Site, WaldeAdmin> {
     future.operation = 'addCustomDomain';
     future.siteId = this.siteId;
     future.domain = domain;
+    return future;
+  }
+
+  /**
+   * Declares the site's primary language without running provisioning.
+   * Resolves to the updated site; the server refuses unless the site is
+   * `UPDATED`, and the language can only be changed, never cleared.
+   */
+  setDefaultLocale(locale: Locale): SiteFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for setting the default locale');
+    }
+    const future = new SiteFuture({ parent: this.parent, sitesRepo: this.sitesRepo });
+    future.operation = 'setDefaultLocale';
+    future.siteId = this.siteId;
+    future.locale = locale;
     return future;
   }
 
@@ -118,18 +147,63 @@ export class SiteFuture extends Future<Site, WaldeAdmin> {
     return new ContentFuture({ parent: this.parent, siteId: this.siteId, contentId: params.id });
   }
 
-  setContentFromFile(params: { path: string }): ContentFuture {
+  setContentFromFile(params: { path: string; locale?: Locale }): ContentFuture {
     if (!this.siteId) {
       throw new WaldeConfigurationError('Site ID required for content operations');
     }
-    return new ContentFuture({ parent: this.parent, siteId: this.siteId, filePath: params.path });
+    return new ContentFuture({ parent: this.parent, siteId: this.siteId, filePath: params.path, locale: params.locale });
   }
 
-  uploadContentsFromFolder(params: { path: string; onProgress?: (current: number, total: number, filePath: string, success: boolean, error?: Error) => void }): ContentIterator {
+  /**
+   * The inline content publish — the sibling of `setContentFromFile`: the
+   * format fixed to `native:post:v01`, the state fixed to published, the
+   * locale defaulting to `en-us` when omitted, and a repeated key
+   * superseding the previous content (the setter resolves the existing
+   * content id by key before publishing).
+   */
+  setContent(params: { key: string; name: string; metadata: Record<string, string | number | boolean>; body: string; locale?: Locale }): ContentFuture {
     if (!this.siteId) {
       throw new WaldeConfigurationError('Site ID required for content operations');
     }
-    return new ContentIterator({ parent: this.parent, siteId: this.siteId, folderPath: params.path, onProgress: params.onProgress || (() => {}) });
+    return new ContentFuture({
+      parent: this.parent,
+      siteId: this.siteId,
+      inline: { key: params.key, name: params.name, metadata: params.metadata, body: params.body, locale: params.locale },
+    });
+  }
+
+  /**
+   * The custom-format publish — the typed sibling of `setContent`: a custom
+   * format id, typed field values keyed by field name, and the locale of the
+   * published version, with a repeated key superseding the previous content
+   * by the same rule. The native format is refused locally and pointed at
+   * `setContent`, which owns that contract.
+   */
+  setCustomContent(params: CustomContentParams): ContentFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for content operations');
+    }
+    if (params.formatId === INLINE_CONTENT_FORMAT_ID) {
+      throw new WaldeValidationError(`'${INLINE_CONTENT_FORMAT_ID}' is the native post format: publish it with setContent, which authors its body and metadata`);
+    }
+    return new ContentFuture({
+      parent: this.parent,
+      siteId: this.siteId,
+      custom: { formatId: params.formatId, key: params.key, name: params.name, locale: params.locale, fields: params.fields },
+    });
+  }
+
+  uploadContentsFromFolder(params: { path: string; locale?: Locale; onProgress?: (current: number, total: number, filePath: string, success: boolean, error?: Error) => void }): ContentIterator {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for content operations');
+    }
+    return new ContentIterator({
+      parent: this.parent,
+      siteId: this.siteId,
+      folderPath: params.path,
+      locale: params.locale ?? DEFAULT_CONTENT_LOCALE,
+      onProgress: params.onProgress || (() => {}),
+    });
   }
 
   uploadUiFromFolder(params: { path: string; onProgress?: (current: number, total: number, filePath: string, success: boolean, error?: Error) => void }): UiFuture {
@@ -170,8 +244,22 @@ export class SiteFuture extends Future<Site, WaldeAdmin> {
       siteId: this.siteId,
       assetKey: params.key,
       assetUploadCredentialsRepo: this.parent.assetUploadCredentialsRepo,
-      s3AssetFilesRepoFactory: this.parent.s3AssetFilesRepoFactory
+      s3AssetFilesRepoFactory: this.parent.s3AssetFilesRepoFactory,
+      assetEventRepo: this.parent.assetEventRepo
     });
+  }
+
+  /**
+   * The site's public asset manifest — the asset twin of the frontend
+   * content manifest. An unauthenticated read of
+   * `/_walde/manifests/assets.json` on the site origin; a missing manifest
+   * object resolves to the empty list.
+   */
+  assets(): AssetManifestFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for asset operations');
+    }
+    return new AssetManifestFuture(this.sitesRepo, this.siteId);
   }
 
   invalidateCache(): CacheInvalidationFuture {
@@ -195,7 +283,11 @@ export class SiteFuture extends Future<Site, WaldeAdmin> {
     });
   }
 
-  async resolve(): Promise<Result<Site, string>> {
+  async resolve(): Promise<Result<T, string>> {
+    return (await this.resolveUntyped()) as Result<T, string>;
+  }
+
+  private async resolveUntyped(): Promise<Result<SiteFutureValue, string>> {
     if (!this.operation) {
       return err('No operation specified');
     }
@@ -209,7 +301,7 @@ export class SiteFuture extends Future<Site, WaldeAdmin> {
           return err('Region required for create operation');
         }
         const createSite = new CreateSite(this.sitesRepo);
-        return await createSite.execute(this.name, this.region);
+        return await createSite.execute(this.name, this.region, this.defaultLocale);
       }
       case 'associateCertificates': {
         if (!this.siteId) {
@@ -227,6 +319,16 @@ export class SiteFuture extends Future<Site, WaldeAdmin> {
         }
         const addCustomDomain = new AddCustomDomainToSite(this.sitesRepo);
         return await addCustomDomain.execute(this.siteId, this.domain);
+      }
+      case 'setDefaultLocale': {
+        if (!this.siteId) {
+          return err('Site ID required for setDefaultLocale operation');
+        }
+        if (!this.locale) {
+          return err('Locale required for setDefaultLocale operation');
+        }
+        const setDefaultLocale = new SetSiteDefaultLocale(this.sitesRepo);
+        return await setDefaultLocale.execute(this.siteId, this.locale);
       }
       case 'ready': {
         if (!this.siteId) {

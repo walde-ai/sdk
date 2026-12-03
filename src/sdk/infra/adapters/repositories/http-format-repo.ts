@@ -1,5 +1,5 @@
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
-import { FieldDefinition, FormatDefinition } from '@/sdk/domain/entities/format-definition';
+import { FieldDefinitionInput, FormatDefinition } from '@/sdk/domain/entities/format-definition';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 
 interface FormatApiData {
@@ -29,7 +29,7 @@ export class HttpFormatRepository implements FormatRepository {
     return data.formats;
   }
 
-  async create(projectId: string, params: { name: string; fields: FieldDefinition[] }): Promise<FormatDefinition> {
+  async create(projectId: string, params: { name: string; fields: FieldDefinitionInput[] }): Promise<FormatDefinition> {
     const path = `${HttpFormatRepository.BASE_PATH}/${encodeURIComponent(projectId)}/formats`;
     const data = await this.apiClient.post<FormatApiData>(path, {
       name: params.name,
@@ -44,7 +44,7 @@ export class HttpFormatRepository implements FormatRepository {
     return data.format;
   }
 
-  async edit(projectId: string, params: { formatId: string; name: string; fields: FieldDefinition[] }): Promise<FormatDefinition> {
+  async edit(projectId: string, params: { formatId: string; name: string; fields: FieldDefinitionInput[] }): Promise<FormatDefinition> {
     const path = `${HttpFormatRepository.BASE_PATH}/${encodeURIComponent(projectId)}/formats/${encodeURIComponent(params.formatId)}`;
     const data = await this.apiClient.post<FormatApiData>(path, {
       name: params.name,

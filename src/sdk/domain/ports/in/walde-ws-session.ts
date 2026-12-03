@@ -1,10 +1,36 @@
 import type { BackgroundTaskAgent, ChatAttachment, ContextItem } from '@walde.ai/ws-protocol';
 
 export interface IWaldeWSSession {
-  chatNew(params: { chatId?: string; message: string; agent: string; context: ContextItem[]; attachments?: ChatAttachment[]; siteId?: string }): Promise<void>;
+  chatNew(params: {
+    chatId?: string;
+    message: string;
+    agent: string;
+    context: ContextItem[];
+    attachments?: ChatAttachment[];
+    siteId?: string;
+    /**
+     * The plain deferred opening: the server bootstraps the agent host but
+     * runs no opening model turn. Presence-discriminated exactly as on the
+     * wire (the literal `true`).
+     */
+    deferOpening?: true;
+    /**
+     * The seed deferred opening: implies deferred, and the text is persisted
+     * to the transcript as the conversation's first, client-authored
+     * assistant message (the fixed greeting of the instant Start-brief flow).
+     */
+    seedAssistantMessage?: string;
+  }): Promise<void>;
   chatSend(params: { chatId: string; message: string; attachments?: ChatAttachment[]; siteId?: string }): Promise<void>;
   chatAbort(params: { chatId: string }): Promise<void>;
-  taskRun(params: { agent: BackgroundTaskAgent; context: ContextItem[]; initialPrompt: string; correlationId: string }): Promise<void>;
+  /**
+   * Launches a background task (`task.run`). `continueImplementation`
+   * (issue #1347) marks a continuation launch of an interrupted
+   * implementation: the launcher clones the brief's work branch
+   * `walde/brief-{briefId}` instead of `prod`. Absent means an ordinary
+   * launch.
+   */
+  taskRun(params: { agent: BackgroundTaskAgent; context: ContextItem[]; initialPrompt: string; correlationId: string; continueImplementation?: boolean }): Promise<void>;
   taskCancel(params: { taskId: string }): Promise<void>;
   /**
    * Sends an application-level `ping` frame and returns a promise that resolves

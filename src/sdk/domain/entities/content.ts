@@ -11,12 +11,14 @@ export class Content {
    * @param name - The name of the content
    * @param key - The key/slug for the content (path-like identifier)
    * @param state - The current state of the content
+   * @param formatId - The id of the format the content's versions are written against
    */
   constructor(
     public readonly id: string | undefined,
     public readonly siteId: string,
     public readonly name: string,
     public readonly key: string,
-    public readonly state: ContentState
+    public readonly state: ContentState,
+    public readonly formatId: string
   ) {}
 }

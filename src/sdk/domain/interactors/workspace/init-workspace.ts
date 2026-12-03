@@ -12,17 +12,14 @@ export interface InitWorkspaceParams {
     workingDirectory: string;
     distFolder: string;
   };
-  content: {
-    contentPath: string;
-    assetsPath: string;
-  };
 }
 
 /**
  * Use case for initializing a workspace.
  *
  * Persists walde.json and then scaffolds the full `dev/` directory tree via
- * ScaffoldProjectWorkspace.
+ * ScaffoldProjectWorkspace. The configuration concerns the UI build only:
+ * there is no content path to configure.
  */
 export class InitWorkspace {
   private readonly scaffoldProjectWorkspace: ScaffoldProjectWorkspace;
@@ -42,10 +39,6 @@ export class InitWorkspace {
           buildCommand: params.ui.buildCommand,
           workingDirectory: params.ui.workingDirectory,
           distFolder: params.ui.distFolder
-        },
-        {
-          contentPath: params.content.contentPath,
-          assetsPath: params.content.assetsPath
         }
       );
       await this.workspaceConfigRepo.save(params.targetPath, config);

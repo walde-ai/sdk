@@ -2,11 +2,12 @@ import { Format } from './format';
 import { ContentPart } from './content-part';
 
 /**
- * Represents a version of user-created content with a specific format and parts
+ * Represents a version of user-created content with a specific format and parts.
+ *
+ * `locale` is the language this version is written in; the caller always
+ * supplies it (the SDK applies its `en-us` default before building one).
  */
 export class ContentVersion {
-  public readonly locale: string = 'en-us';
-
   /**
    * Creates a new ContentVersion instance
    */
@@ -16,7 +17,8 @@ export class ContentVersion {
     public readonly name: string,
     public readonly key: string,
     public readonly format: Format,
-    private readonly parts: Map<string, ContentPart<any>>
+    private readonly parts: Map<string, ContentPart<any>>,
+    public readonly locale: string
   ) {
     this.parts = new Map(parts);
   }
@@ -38,7 +40,8 @@ export class ContentVersion {
       this.name,
       this.key,
       this.format,
-      this.parts
+      this.parts,
+      this.locale
     );
   }
 }

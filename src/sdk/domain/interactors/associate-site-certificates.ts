@@ -1,6 +1,5 @@
 import { Result, ok, err } from '@/std';
-import { Site } from '@/sdk/domain/entities';
-import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
+import { CertificateAssociationsResult, SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 
 /**
  * Interactor for associating validated ACM certificates with CloudFront distributions.
@@ -8,10 +7,10 @@ import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 export class AssociateSiteCertificates {
   constructor(private readonly siteRepository: SiteRepository) {}
 
-  async execute(siteId: string): Promise<Result<Site, string>> {
+  async execute(siteId: string): Promise<Result<CertificateAssociationsResult, string>> {
     try {
       const result = await this.siteRepository.associateCertificates(siteId);
-      return ok(result.site);
+      return ok(result);
     } catch (error) {
       return err(error instanceof Error ? error.message : 'Unknown error');
     }

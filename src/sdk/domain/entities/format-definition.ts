@@ -1,17 +1,55 @@
 /**
- * One typed field slot of a custom post format, mirroring the four wire
- * attributes the API stores: `name` (a camelCase identifier), `description`
- * (possibly the empty string), `type` (one of the seven user-selectable
- * tokens), and `defaultValue`.
+ * The field-type tokens a custom format's field may carry: the seven scalar
+ * types, `select` (a closed list of options), and the two reference types
+ * (`reference` holds one content id, `referenceList` many).
+ */
+export type FieldType = 'string' | 'text' | 'markdown' | 'date' | 'number' | 'image' | 'file' | 'select' | 'reference' | 'referenceList';
+
+/**
+ * The default value of a field: a string for most types, a JSON number for
+ * `number`, and an array of content ids for `referenceList`.
+ */
+export type FieldDefaultValue = string | number | string[];
+
+/**
+ * One typed field slot of a custom post format as returned by the formats
+ * API, mirroring the seven wire attributes the server stores: `name` (the
+ * camelCase identifier the server derives from the label), `friendlyName`
+ * (the user-authored label), `description` (possibly the empty string),
+ * `type` (one of the ten user-selectable tokens), `defaultValue`, and the two
+ * authored attributes of the reference and select types — `referenceFormatId`
+ * (the target format of a reference field, `''` on every other type) and
+ * `options` (the allowed values of a select field, `[]` on every other type).
  *
  * Data-only projection with no behavior: the SDK never validates or mutates
  * a field definition — the server owns all semantics.
  */
 export interface FieldDefinition {
   name: string;
+  friendlyName: string;
   description: string;
-  type: 'string' | 'text' | 'markdown' | 'date' | 'number' | 'image' | 'file';
-  defaultValue: string | number;
+  type: FieldType;
+  defaultValue: FieldDefaultValue;
+  referenceFormatId: string;
+  options: string[];
+}
+
+/**
+ * The authored shape of one field slot in a create or edit request: the
+ * `friendlyName` label (required), the optional `description` (omitting it
+ * is equivalent to the empty string), the `type` token, the `defaultValue`,
+ * and — on the types that use them — `referenceFormatId` and `options`, both
+ * optional everywhere else (an omitted attribute equals the empty value).
+ * The `name` identifier is never authored — the server derives it from the
+ * label.
+ */
+export interface FieldDefinitionInput {
+  friendlyName: string;
+  description?: string;
+  type: FieldType;
+  defaultValue: FieldDefaultValue;
+  referenceFormatId?: string;
+  options?: string[];
 }
 
 /**

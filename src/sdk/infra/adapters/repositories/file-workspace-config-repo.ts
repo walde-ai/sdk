@@ -5,6 +5,25 @@ import path from 'path';
 import { WaldeLocalError } from '@/sdk/domain/errors';
 
 /**
+ * The one-time legacy-content-block warning. A `walde.json` written before
+ * the content-folder removal may still carry a `content` block; the block is
+ * ignored and this single line tells the tenant the content folder is no
+ * longer part of the workspace. No file is rewritten and no repository is
+ * migrated.
+ */
+let legacyContentBlockWarningShown = false;
+
+function warnLegacyContentBlockOnce(): void {
+  if (legacyContentBlockWarningShown) {
+    return;
+  }
+  legacyContentBlockWarningShown = true;
+  console.log(
+    'Note: this walde.json still carries a "content" block. The content folder is no longer part of the workspace; content is managed through the hub, the CLI publish commands, or the SDK.'
+  );
+}
+
+/**
  * File system implementation of WorkspaceConfigRepo
  */
 export class FileWorkspaceConfigRepo implements WorkspaceConfigRepo {
@@ -26,10 +45,6 @@ export class FileWorkspaceConfigRepo implements WorkspaceConfigRepo {
           buildCommand: config.ui.buildCommand,
           workingDirectory: config.ui.workingDirectory,
           distFolder: config.ui.distFolder
-        },
-        content: {
-          contentPath: config.content.contentPath,
-          assetsPath: config.content.assetsPath
         }
       };
     } else {
@@ -127,17 +142,8 @@ export class FileWorkspaceConfigRepo implements WorkspaceConfigRepo {
             new Error('Missing ui.distFolder in walde.json')
           );
         }
-        if (!configData.content?.contentPath) {
-          throw new WaldeLocalError(
-            'Invalid walde.json: missing required field "content.contentPath". Re-run "walde init" to regenerate.',
-            new Error('Missing content.contentPath in walde.json')
-          );
-        }
-        if (!configData.content?.assetsPath) {
-          throw new WaldeLocalError(
-            'Invalid walde.json: missing required field "content.assetsPath". Re-run "walde init" to regenerate.',
-            new Error('Missing content.assetsPath in walde.json')
-          );
+        if (configData.content !== undefined) {
+          warnLegacyContentBlockOnce();
         }
 
         return new ProjectWorkspaceConfig(
@@ -146,10 +152,6 @@ export class FileWorkspaceConfigRepo implements WorkspaceConfigRepo {
             buildCommand: configData.ui.buildCommand ?? null,
             workingDirectory: configData.ui.workingDirectory,
             distFolder: configData.ui.distFolder
-          },
-          {
-            contentPath: configData.content.contentPath,
-            assetsPath: configData.content.assetsPath
           }
         );
       }

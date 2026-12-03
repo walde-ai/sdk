@@ -1,30 +1,88 @@
 import { Future, Result, ok, err } from '@/std';
 import { Site, SiteState } from '@/sdk/domain/entities';
-import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
+import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
+import { fromSiteDto, type SiteDto } from '@/sdk/domain/entities/site-dto';
+import { SiteRepository, CertificateAssociationsResult } from '@/sdk/domain/ports/out/site-repository';
+import { AddCustomDomainToSite } from '@/sdk/domain/interactors/add-custom-domain';
+import { AssociateSiteCertificates } from '@/sdk/domain/interactors/associate-site-certificates';
+import { SetSiteDefaultLocale } from '@/sdk/domain/interactors/set-site-default-locale';
+import { FutureMediator } from '@/sdk/domain/ports/out/future-mediator';
+import { MediableFuture } from '@/sdk/domain/ports/in/mediable-future';
+import { CommandDescriptor } from '@/sdk/domain/entities/command-descriptor';
+import { consultMediator } from './consult-mediator';
+import { deserializeResult } from '@/sdk/domain/entities/serialized-result';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
 const DEFAULT_READY_TIMEOUT_MS = 10 * 60 * 1000;
 const INITIAL_POLL_INTERVAL_MS = 500;
 const MAX_POLL_INTERVAL_MS = 5000;
 
-type SiteOperation = 'get' | 'ready';
+type SiteOperation = 'get' | 'ready' | 'addCustomDomain' | 'associateCertificates' | 'setDefaultLocale';
 
-export class BrowserSiteFuture extends Future<Site, never> {
+/**
+ * The value a resolving BrowserSiteFuture can settle with: every operation
+ * yields the `Site`, except associate-certificates, which yields the site
+ * plus the per-domain certificate associations.
+ */
+type BrowserSiteFutureValue = Site | CertificateAssociationsResult;
+
+export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends Future<T, never> implements MediableFuture {
   private operation: SiteOperation | null = null;
+  private readonly sitesRepo: SiteRepository;
   private readonly siteId: string;
+  private readonly mediator?: FutureMediator;
+  private domain?: string;
+  private locale?: Locale;
   private readyTimeoutMs: number = DEFAULT_READY_TIMEOUT_MS;
 
   constructor(
-    private readonly sitesRepo: SiteRepository,
+    sitesRepo: SiteRepository,
     siteId: string,
+    mediator?: FutureMediator,
   ) {
     super({ parent: undefined as never });
+    this.sitesRepo = sitesRepo;
     this.siteId = siteId;
+    this.mediator = mediator;
+  }
+
+  /**
+   * The mediable `sites.get` descriptor. Only the `get` operation consults
+   * the mediator: `ready` is a poll and the domain operations are
+   * mutations, and reads-only mediation continues to hold.
+   */
+  dehydrate(): CommandDescriptor {
+    return { op: 'sites.get', params: { siteId: this.siteId } };
   }
 
   get(): BrowserSiteFuture {
-    const future = new BrowserSiteFuture(this.sitesRepo, this.siteId);
+    const future = new BrowserSiteFuture(this.sitesRepo, this.siteId, this.mediator);
     future.operation = 'get';
+    return future;
+  }
+
+  addCustomDomain(domain: string): BrowserSiteFuture {
+    const future = new BrowserSiteFuture(this.sitesRepo, this.siteId);
+    future.operation = 'addCustomDomain';
+    future.domain = domain;
+    return future;
+  }
+
+  associateCertificates(): BrowserSiteFuture<CertificateAssociationsResult> {
+    const future = new BrowserSiteFuture<CertificateAssociationsResult>(this.sitesRepo, this.siteId);
+    future.operation = 'associateCertificates';
+    return future;
+  }
+
+  /**
+   * Declares the site's primary language without running provisioning —
+   * the browser twin of the node `SiteFuture` operation, for the hub's
+   * Settings › Language page. Resolves to the updated site.
+   */
+  setDefaultLocale(locale: Locale): BrowserSiteFuture {
+    const future = new BrowserSiteFuture(this.sitesRepo, this.siteId);
+    future.operation = 'setDefaultLocale';
+    future.locale = locale;
     return future;
   }
 
@@ -35,18 +93,51 @@ export class BrowserSiteFuture extends Future<Site, never> {
     return future;
   }
 
-  async resolve(): Promise<Result<Site, string>> {
+  async resolve(): Promise<Result<T, string>> {
+    return (await this.resolveUntyped()) as Result<T, string>;
+  }
+
+  private async resolveUntyped(): Promise<Result<BrowserSiteFutureValue, string>> {
     if (!this.operation) {
       return err('No operation specified');
     }
 
     if (this.operation === 'get') {
+      const mediated = await consultMediator(this.mediator, this.dehydrate());
+      if (mediated !== null) {
+        // The command's wire value is the SiteDto (the url option encoded
+        // as a plain union); decode it back into a real Site with real
+        // Option fields so callers keep working with entities.
+        const decoded = deserializeResult<SiteDto>(mediated);
+        if (decoded.isErr()) {
+          return err(decoded.error);
+        }
+        return ok(fromSiteDto(decoded.value));
+      }
       try {
         const result = await this.sitesRepo.get(this.siteId);
         return ok(result);
       } catch (e: unknown) {
         return err(e instanceof Error ? e.message : String(e));
       }
+    }
+
+    if (this.operation === 'addCustomDomain') {
+      if (!this.domain) {
+        return err('Domain required for addCustomDomain operation');
+      }
+      return await new AddCustomDomainToSite(this.sitesRepo).execute(this.siteId, this.domain);
+    }
+
+    if (this.operation === 'associateCertificates') {
+      return await new AssociateSiteCertificates(this.sitesRepo).execute(this.siteId);
+    }
+
+    if (this.operation === 'setDefaultLocale') {
+      if (!this.locale) {
+        return err('Locale required for setDefaultLocale operation');
+      }
+      return await new SetSiteDefaultLocale(this.sitesRepo).execute(this.siteId, this.locale);
     }
 
     if (this.operation === 'ready') {

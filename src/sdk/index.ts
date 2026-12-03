@@ -30,9 +30,17 @@ export {
   ManifestContent,
   MarkdownPart,
   NumberPart,
+  ReferenceListPart,
+  ReferencePart,
+  SelectPart,
   Site,
   SiteState,
   CustomDomainStatus,
+  LOCALE_CATALOGUE,
+  LOCALE_CODES,
+  isLocale,
+  localeLabel,
+  findLocaleEntry,
   StringPart,
   TextPart,
   UiUploadCredentials,
@@ -45,13 +53,17 @@ export type {
   FormatPart,
   FormatDefinition,
   FieldDefinition,
+  FieldDefinitionInput,
+
   CustomDomain,
   DnsEntryRequirement,
   DnsEntryRole,
+  LocaleEntry,
+  Locale,
   WaldeAdminConfigData,
   PartialWaldeAdminConfigData,
   WorkspaceUiConfig,
-  WorkspaceContentConfig,
+  LegacyWorkspaceContentConfig,
 } from './domain/entities';
 
 // Cloud API entities
@@ -67,15 +79,28 @@ export { SiteCloudApiDirectoryFuture } from './infra/futures/site-cloud-api-dire
 export { SiteCloudApiPushFuture } from './infra/futures/site-cloud-api-push-future';
 
 // Brief domain types
-export { Brief } from './domain/entities/brief';
-export type { BriefEnvelope, BriefState, SectionKey, BriefComment, Mockup, MockupState, BriefAsset, BriefEventType } from './domain/entities/brief';
+export { Brief, BriefEvent } from './domain/entities/brief';
+export type { BriefEnvelope, BriefState, SectionKey, BriefComment, Mockup, MockupState, BriefAsset, AssetSource, BriefEventType, CostEstimateAddPayload, ImplementationOutcome, ImplementationStartedPayload, ImplementationTimeoutPayload, ImplementationCompletedPayload } from './domain/entities/brief';
+export { Estimate, EstimateEvent } from './domain/entities/estimate';
+export type { EstimateEnvelope, EstimateState, EstimateCadence, EstimateRiskLevel, EstimateInclusion, EstimateComment, EstimateEditPayload, EstimateCommentAddPayload, EstimateEventType, EstimateRequirementEntry, EstimateScopeModule, EstimateModuleRisk, EstimateLifecyclePhase, EstimateFinancialLine } from './domain/entities/estimate';
+export type { Share, ShareCreationResult, ShareResourceType, ShareAuthor } from './domain/entities/share';
+export { SharesFuture, CreateShareFuture, GetShareFuture, RevokeShareFuture } from './infra/futures/shares-future';
+export type { TenantProfile, UserProfile, SessionContext, ProfileOperationAuthor } from './domain/entities/profile';
+export { TenantFuture, TenantUserFuture } from './infra/futures/tenant-future';
+export { TenantProfileFuture, GetTenantProfileFuture, SetTenantProfileFuture } from './infra/futures/tenant-profile-future';
+export { UserProfileFuture, GetUserProfileFuture, SetUserProfileFuture } from './infra/futures/user-profile-future';
+export { SessionContextFuture, GetSessionContextFuture } from './infra/futures/session-context-future';
+export type { UsageAllowances, UsageSummary, UsagePlatformCategory, UsageQuantities, UsageAgentLine, UsageProjectItem, UsageProjectLine, UsageBreakdown, UsageBreakdownInput } from './domain/entities/usage';
+export { UsageFuture, UsageSummaryFuture, UsageBreakdownFuture } from './infra/futures/usage-future';
 export { MockupHtmlFuture } from './infra/futures/mockup-html-future';
 export { AssetBytesFuture } from './infra/futures/asset-bytes-future';
 export { BriefAssetDownloadFuture } from './infra/futures/brief-asset-download-future';
 export type { BriefAssetDownloadResult } from './infra/futures/brief-asset-download-future';
+export { BriefAssetUploadFuture } from './infra/futures/brief-asset-upload-future';
+export type { BriefAssetUploadResult } from './infra/futures/brief-asset-upload-future';
 
 // Knowledge Base read-path types
-export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture, KnowledgeBaseIngestFuture, KnowledgeBaseGetDeliveryFuture, KnowledgeBaseAttachmentDownloadFuture, KnowledgeBaseAttachmentSplitFuture } from './infra/futures/knowledge-base-future';
+export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture,   KnowledgeBaseAttachmentDownloadFuture, KnowledgeBaseAttachmentSplitFuture } from './infra/futures/knowledge-base-future';
 export type {
   KnowledgeBaseMatch,
   KnowledgeBaseObjectReference,
@@ -87,6 +112,7 @@ export type {
   KnowledgeBaseCatalogRecord,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
+  KnowledgeBaseWriteResult,
   KnowledgeBaseWriteInlineItem,
   KnowledgeBaseAsset,
   KnowledgeBaseAssetBytes,
@@ -99,11 +125,6 @@ export type {
   KnowledgeBaseAttachmentSplitImageManifest,
   KnowledgeBaseAttachmentSplitPdfPage,
   KnowledgeBaseAttachmentSplitPdfManifest,
-  IngestItem,
-  IngestContext,
-  IngestResume,
-  IngestOutcome,
-  IngestionDelivery,
 } from './domain/entities/knowledge-base';
 export type { KnowledgeBaseRepository } from './domain/ports/out/knowledge-base-repository';
 
@@ -119,13 +140,13 @@ export {
 export type { FormatRepository } from './domain/ports/out/format-repository';
 
 // Background task types
-export type { BackgroundTaskAgent, ChatAttachment, ContextItem, OpeningDisplay } from '@walde.ai/ws-protocol';
+export type { BackgroundTaskAgent, ChatAttachment, ContextItem, OpeningDisplay, ChatAttachmentStatusData, ChatCostEstimateData, BriefTodosData } from '@walde.ai/ws-protocol';
 
 // Interfaces
 export type { CredentialsProvider } from './domain/ports/out/credentials-provider';
 export type { TokenProvider } from './domain/ports/in/token-provider';
 export type { WorkspaceConfigRepo } from './domain/ports/out/workspace-config-repo';
-export type { CertificateAssociationsResult } from './domain/ports/out/site-repository';
+export type { CertificateAssociationsResult, CertificateAssociation, CertificateAssociationReason } from './domain/ports/out/site-repository';
 export type { S3ClientFactory } from './domain/ports/out/s3-client-factory';
 
 // Infrastructure
@@ -163,3 +184,16 @@ export type {
 } from './domain/entities/walde-cloud-event';
 export { EVENT_ENVELOPE_VERSION, NOTIFICATION_ADMIN_OP } from './domain/entities/walde-cloud-event';
 export type { IEventPublisher } from './domain/ports/out/event-publisher';
+export type { TokenRefreshProvider } from './domain/ports/out/token-refresh-provider';
+
+// Browser-safe Cognito token refresh (the AWS-SDK-backed node twin lives in
+// src/node.ts's graph via CognitoTokenRefreshProvider consumers). Exported
+// from the shared barrel so every entry condition of this package — node,
+// browser, browser-admin — reaches the class through its own barrel.
+export { BrowserCognitoTokenRefreshProvider } from './infra/adapters/browser-cognito-token-refresh-provider';
+
+// The run-token refresh contract (agent chat session recovery): the platform
+// refresh route's client half, and the credentials-kind dispatch
+// MakeWaldeAdmin backfills its refresh provider with.
+export { RunTokenRefreshProvider } from './infra/adapters/run-token-refresh-provider';
+export { AutoTokenRefreshProvider } from './infra/adapters/auto-token-refresh-provider';

@@ -14,9 +14,16 @@ import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provi
 import { HttpSiteRepository } from '@/sdk/infra/adapters/repositories/http-site-repo';
 import { HttpProjectRepository } from '@/sdk/infra/adapters/repositories/http-project-repo';
 import { HttpBriefRepository } from '@/sdk/infra/adapters/repositories/http-brief-repo';
+import { HttpEstimateRepository } from '@/sdk/infra/adapters/repositories/http-estimate-repo';
+import { HttpShareRepository } from '@/sdk/infra/adapters/repositories/http-share-repo';
+import { HttpProfileRepository } from '@/sdk/infra/adapters/repositories/http-profile-repo';
+import { HttpSessionContextRepository } from '@/sdk/infra/adapters/repositories/http-session-context-repo';
+import { HttpUsageRepository } from '@/sdk/infra/adapters/repositories/http-usage-repo';
 import { HttpKnowledgeBaseRepository } from '@/sdk/infra/adapters/repositories/http-knowledge-base-repo';
 import { HttpFormatRepository } from '@/sdk/infra/adapters/repositories/http-format-repo';
 import { HttpChatSessionRepository } from '@/sdk/infra/adapters/repositories/http-chat-session-repo';
+import { HttpConversationsRepository } from '@/sdk/infra/adapters/repositories/http-conversations-repo';
+import { HttpConversationResourcesRepository } from '@/sdk/infra/adapters/repositories/http-conversation-resources-repo';
 import { HttpContentRepo } from '@/sdk/infra/adapters/http/http-content-repo';
 import { HttpAssetEventRepo } from '@/sdk/infra/adapters/repositories/http-asset-event-repo';
 import { WriterApiAwsUiUploadCredentialsRepo } from '@/sdk/infra/adapters/repositories/writer-api-aws-ui-upload-credentials-repo';
@@ -56,9 +63,16 @@ export class WaldeAdminFactory {
     const sitesRepo: SiteRepository = new HttpSiteRepository(apiClient);
     const projectsRepo = new HttpProjectRepository(apiClient);
     const briefRepo = new HttpBriefRepository(apiClient);
+    const estimateRepo = new HttpEstimateRepository(apiClient);
+    const shareRepo = new HttpShareRepository(apiClient);
+    const profileRepo = new HttpProfileRepository(apiClient);
+    const sessionContextRepo = new HttpSessionContextRepository(apiClient);
+    const usageRepo = new HttpUsageRepository(apiClient);
     const knowledgeBaseRepo = new HttpKnowledgeBaseRepository(apiClient);
     const formatsRepo = new HttpFormatRepository(apiClient);
     const chatSessionRepo = new HttpChatSessionRepository(apiClient);
+    const conversationsRepo = new HttpConversationsRepository(apiClient);
+    const conversationResourcesRepo = new HttpConversationResourcesRepository(apiClient);
     const contentRepo: ContentRepo = new HttpContentRepo(apiClient, formatsRepo);
     const assetEventRepo = new HttpAssetEventRepo(apiClient);
     const uiUploadCredentialsRepo: UiUploadCredentialsRepo = new WriterApiAwsUiUploadCredentialsRepo(apiClient);
@@ -82,6 +96,8 @@ export class WaldeAdminFactory {
       sitesRepo,
       projectsRepo,
       briefRepo,
+      estimateRepo,
+      shareRepo,
       knowledgeBaseRepo,
       formatsRepo,
       contentRepo,
@@ -99,6 +115,11 @@ export class WaldeAdminFactory {
       wsEndpoint: config.wsEndpoint,
       assetEventRepo,
       chatSessionRepo,
+      conversationsRepo,
+      conversationResourcesRepo,
+      profileRepo,
+      sessionContextRepo,
+      usageRepo,
     });
   }
 }

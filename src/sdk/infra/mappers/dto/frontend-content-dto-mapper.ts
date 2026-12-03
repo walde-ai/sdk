@@ -1,4 +1,4 @@
-import { FrontendContent, ContentFormat, ContentPart, FormatPart, MarkdownPart, KeyValuePart, StringPart } from '@/sdk/domain/entities';
+import { FrontendContent, ContentFormat, ContentPart, FormatPart, MarkdownPart, KeyValuePart, StringPart, TextPart, DatePart, NumberPart, ImagePart, FilePart, SelectPart, ReferencePart, ReferenceListPart } from '@/sdk/domain/entities';
 import { FrontendContentV1 } from '@/sdk/contracts/frontend-content/v1/frontend-content-v1';
 import { ContentFormatV1 } from '@/sdk/contracts/frontend-content/v1/content-format-v1';
 import { ContentPartV1 } from '@/sdk/contracts/frontend-content/v1/content-part-v1';
@@ -77,6 +77,22 @@ export class FrontendContentDtoMapper {
         return new KeyValuePart();
       case 'string':
         return new StringPart();
+      case 'text':
+        return new TextPart();
+      case 'date':
+        return new DatePart();
+      case 'number':
+        return new NumberPart();
+      case 'image':
+        return new ImagePart();
+      case 'file':
+        return new FilePart();
+      case 'select':
+        return new SelectPart();
+      case 'reference':
+        return new ReferencePart();
+      case 'referenceList':
+        return new ReferenceListPart();
       default:
         throw new WaldeUnexpectedError(
           `Unsupported content part format: ${format}`,

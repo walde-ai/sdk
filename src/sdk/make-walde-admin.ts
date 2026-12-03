@@ -1,10 +1,11 @@
 import { WaldeAdminFactory, WaldeAdminFactoryConfig } from './infra/factories/walde-admin-factory';
 import { WaldeAdmin } from './infra/futures/walde-admin-future';
 import { CredentialsProvider } from './domain/ports/out/credentials-provider';
+import { TokenRefreshProvider } from './domain/ports/out/token-refresh-provider';
 import { S3ClientFactory } from './domain/ports/out/s3-client-factory';
 import { IWebSocketClientFactory } from './domain/ports/in/web-socket-client-factory';
 import { NodeWebSocketClientFactory } from './infra/adapters/node-web-socket-client-factory';
-import { CognitoTokenRefreshProvider } from './infra/adapters/cognito-token-refresh-provider';
+import { AutoTokenRefreshProvider } from './infra/adapters/auto-token-refresh-provider';
 import { AwsS3ClientFactory } from './infra/adapters/aws-s3-client-factory';
 import { FileWorkspaceConfigRepo } from './infra/adapters/repositories/file-workspace-config-repo';
 import { WaldeAdminConfigFactory } from './infra/factories/walde-admin-config-factory';
@@ -20,6 +21,17 @@ export interface WaldeAdminConfig {
   s3ClientFactory?: S3ClientFactory;
   webSocketClientFactory?: IWebSocketClientFactory;
   wsEndpoint?: string;
+  /**
+   * The token refresh provider the admin's HTTP client auto-refreshes
+   * through (the run-token refresh contract). Backfilled, when absent, to
+   * the credentials-kind dispatch: run tokens (the launcher-written,
+   * self-refreshing platform credential) refresh through the platform route
+   * at the resolved endpoint, Cognito credentials through Cognito exactly
+   * as before — so hosts that hold either credential kind need no wiring of
+   * their own. A host with its own refresh composition (the agent
+   * runtime's) passes its provider explicitly.
+   */
+  tokenRefreshProvider?: TokenRefreshProvider;
 }
 
 /**
@@ -39,7 +51,11 @@ export function MakeWaldeAdmin(config: WaldeAdminConfig): WaldeAdmin {
 
   const s3ClientFactory = config.s3ClientFactory ?? new AwsS3ClientFactory();
   const webSocketClientFactory = config.webSocketClientFactory ?? new NodeWebSocketClientFactory();
-  const tokenRefreshProvider = new CognitoTokenRefreshProvider(completeConfig.clientId, completeConfig.region);
+  const tokenRefreshProvider = config.tokenRefreshProvider ?? new AutoTokenRefreshProvider({
+    endpoint: completeConfig.endpoint,
+    clientId: completeConfig.clientId,
+    region: completeConfig.region,
+  });
   const workspaceConfigRepo = new FileWorkspaceConfigRepo();
 
   const factoryConfig: WaldeAdminFactoryConfig = {

@@ -3,6 +3,8 @@ import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
+import { EstimateRepository } from '@/sdk/domain/ports/out/estimate-repository';
+import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
@@ -17,16 +19,26 @@ import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provi
 import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client-factory';
 import { IAssetEventRepo } from '@/sdk/domain/ports/out/asset-event-repo';
 import { ChatSessionRepository } from '@/sdk/domain/ports/out/chat-session-repository';
+import { FutureMediator } from '@/sdk/domain/ports/out/future-mediator';
 import { WaldeUsageError } from '@/sdk/domain/errors';
 
 import { BrowserSiteFuture } from './browser-site-future';
+import { BrowserSitesFuture } from './browser-sites-future';
 import { ProjectsFuture } from './projects-future';
 import { ProjectFuture } from './project-future';
 import { BriefsFuture } from './briefs-future';
 import { BriefFuture } from './brief-future';
+import { EstimatesFuture } from './estimates-future';
+import { EstimateFuture } from './estimate-future';
 import { KnowledgeBaseFuture } from './knowledge-base-future';
 import { FormatsFuture } from './formats-future';
+import { SiteContentsFuture } from './site-contents-future';
 import { ChatsFuture } from './chats-future';
+import { ConversationsFuture } from './conversations-future';
+import { HttpConversationsRepository } from '../adapters/repositories/http-conversations-repo';
+import { HttpConversationResourcesRepository } from '../adapters/repositories/http-conversation-resources-repo';
+import { ConversationResourcesFuture } from './conversation-resources-future';
+import { UsageFuture } from './usage-future';
 import { ChatFuture } from './chat-future';
 import { WebSocketFuture } from './web-socket-future';
 
@@ -35,6 +47,8 @@ export interface WaldeAdminBrowserConfig {
   sitesRepo: SiteRepository;
   projectsRepo: ProjectRepository;
   briefRepo: BriefRepository;
+  estimateRepo: EstimateRepository;
+  usageRepo: UsageRepository;
   knowledgeBaseRepo: KnowledgeBaseRepository;
   formatsRepo: FormatRepository;
   contentRepo: ContentRepo;
@@ -50,6 +64,9 @@ export interface WaldeAdminBrowserConfig {
   webSocketClientFactory: IWebSocketClientFactory;
   assetEventRepo: IAssetEventRepo;
   chatSessionRepo: ChatSessionRepository;
+  conversationsRepo: HttpConversationsRepository;
+  conversationResourcesRepo: HttpConversationResourcesRepository;
+  mediator?: FutureMediator;
 }
 
 export class WaldeAdminBrowser extends Future<never, never> {
@@ -58,11 +75,15 @@ export class WaldeAdminBrowser extends Future<never, never> {
   }
 
   site(params: { id: string }): BrowserSiteFuture {
-    return new BrowserSiteFuture(this.config.sitesRepo, params.id);
+    return new BrowserSiteFuture(this.config.sitesRepo, params.id, this.config.mediator);
+  }
+
+  sites(): BrowserSitesFuture {
+    return new BrowserSitesFuture(this.config.sitesRepo);
   }
 
   projects(): ProjectsFuture {
-    return new ProjectsFuture({ parent: this as never, projectsRepo: this.config.projectsRepo });
+    return new ProjectsFuture({ parent: this as never, projectsRepo: this.config.projectsRepo, mediator: this.config.mediator });
   }
 
   project(params: { id: string }): ProjectFuture {
@@ -70,11 +91,19 @@ export class WaldeAdminBrowser extends Future<never, never> {
   }
 
   briefs(): BriefsFuture {
-    return new BriefsFuture({ parent: this as never, briefRepo: this.config.briefRepo });
+    return new BriefsFuture({ parent: this as never, briefRepo: this.config.briefRepo, mediator: this.config.mediator });
   }
 
   brief(params: { id: string }): BriefFuture {
-    return new BriefFuture({ parent: this as never, briefRepo: this.config.briefRepo, briefId: params.id });
+    return new BriefFuture({ parent: this as never, briefRepo: this.config.briefRepo, briefId: params.id, mediator: this.config.mediator });
+  }
+
+  estimates(): EstimatesFuture {
+    return new EstimatesFuture({ parent: this as never, estimateRepo: this.config.estimateRepo, mediator: this.config.mediator });
+  }
+
+  estimate(params: { id: string }): EstimateFuture {
+    return new EstimateFuture({ parent: this as never, estimateRepo: this.config.estimateRepo, estimateId: params.id, mediator: this.config.mediator });
   }
 
   knowledgeBase(params: { projectId: string }): KnowledgeBaseFuture {
@@ -90,15 +119,53 @@ export class WaldeAdminBrowser extends Future<never, never> {
       parent: this as never,
       formatsRepo: this.config.formatsRepo,
       projectId: params.projectId,
+      mediator: this.config.mediator,
+    });
+  }
+
+  contents(params: { siteId: string }): SiteContentsFuture {
+    return new SiteContentsFuture({
+      parent: this as never,
+      contentRepo: this.config.contentRepo,
+      siteId: params.siteId,
+      mediator: this.config.mediator,
     });
   }
 
   chats(): ChatsFuture {
-    return new ChatsFuture({ parent: this as never, chatSessionRepo: this.config.chatSessionRepo });
+    return new ChatsFuture({ parent: this as never, chatSessionRepo: this.config.chatSessionRepo, mediator: this.config.mediator });
+  }
+
+  /**
+   * The agent-facing conversations read (spec
+   * issues/2026-10-25-channels-telegram) — the browser entry composes the
+   * same future the node entry does.
+   */
+  conversations(): ConversationsFuture {
+    return new ConversationsFuture({ parent: this as never, conversationsRepo: this.config.conversationsRepo });
+  }
+
+  /**
+   * The container-facing context surface (spec
+   * issues/2026-11-01-chat-context-04-context-acquisition) — the browser
+   * entry composes the same future the node entry does.
+   */
+  conversationResources(): ConversationResourcesFuture {
+    return new ConversationResourcesFuture({ parent: this as never, conversationResourcesRepo: this.config.conversationResourcesRepo });
+  }
+
+  /**
+   * The usage subject (spec issues/2026-11-14-plan-included-usage) — the
+   * browser entry composes the same future the node entry does: the
+   * wallet and statement reads, never mediated (usage is live wallet
+   * state).
+   */
+  usage(): UsageFuture {
+    return new UsageFuture({ parent: this as never, usageRepo: this.config.usageRepo });
   }
 
   chat(params: { chatId: string }): ChatFuture {
-    return new ChatFuture({ parent: this as never, chatSessionRepo: this.config.chatSessionRepo, chatId: params.chatId });
+    return new ChatFuture({ parent: this as never, chatSessionRepo: this.config.chatSessionRepo, chatId: params.chatId, mediator: this.config.mediator });
   }
 
   ws(): WebSocketFuture {

@@ -100,7 +100,7 @@ export interface KnowledgeBaseWriteInlineItem {
 /**
  * A durable chat attachment as a write item's byte source: names the object
  * under `chat-attachments/{tenantId}/{chatId}/{refKey}` the caller uploaded at
- * attach time. Mirrors the agent-harness `IngestItem` `chatAttachment` member.
+ * attach time.
  */
 export interface KnowledgeBaseWriteChatAttachmentItem {
   type: 'chatAttachment';
@@ -261,51 +261,14 @@ export type KnowledgeBaseAttachmentSplit =
     };
 
 /**
- * The handle to an item's bytes given to `ingest`. For a chat attachment it is
- * the durable reference `{type: 'chatAttachment', chatId, refKey}` naming the
- * object the caller uploaded under `chat-attachments/`; for an item that is
- * not a stored file it is the `content` itself. Mirrors the agent-harness
- * `IngestItem` shape so the two packages stay structurally identical without
- * the SDK depending on `@walde.ai/agent-harness`.
+ * The widened `add` result on the Knowledge Base write surface: the catalog
+ * record the write produced (or the already-held record the server-side
+ * exact-duplicate short-circuit matched), and the required boolean
+ * `duplicate` — `true` only on the short-circuit, `false` on every written
+ * record. The content hash is computed server-side and never travels on the
+ * request.
  */
-export type IngestItem =
-  | { type: 'chatAttachment'; chatId: string; refKey: string }
-  | { type: 'content'; content: string };
-
-/**
- * What the caller knows about the item being ingested: the `caller` (a free
- * string identifying the ingestion origin, e.g. `agentAttachment`), an explicit
- * `null` `kind` when unknown, free-form `circumstances`, and the working
- * `siteId` (the empty string when the caller has none).
- */
-export interface IngestContext {
-  caller: string;
-  kind: string | null;
-  circumstances: Record<string, unknown>;
-  siteId: string;
+export interface KnowledgeBaseWriteResult {
+  record: KnowledgeBaseCatalogRecord;
+  duplicate: boolean;
 }
-
-/**
- * A caller that received a clarification answers by invoking `ingest` again with
- * the answer and the `workSoFar` token the clarification returned.
- */
-export interface IngestResume {
-  workSoFar: string;
-  answer: string;
-}
-
-/**
- * A terminal `ingest` outcome: `ingested`, whose payload is the catalog record,
- * or `clarification`, whose payload is a single question and a `workSoFar`
- * token naming a persisted run the caller resumes with the answer.
- */
-export type IngestOutcome =
-  | { type: 'ingested'; record: KnowledgeBaseCatalogRecord }
-  | { type: 'clarification'; question: string; workSoFar: string };
-
-/**
- * A polled delivery starts `pending`, then resolves to a terminal outcome. This
- * is the value `getDelivery` returns and the `delivery` field `ingest` returns
- * alongside the `deliveryToken`.
- */
-export type IngestionDelivery = { type: 'pending' } | IngestOutcome;

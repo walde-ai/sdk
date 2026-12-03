@@ -1,12 +1,15 @@
 import { Future, ok, err, some, none } from '@/std';
 import type { Result, Option } from '@/std';
 import { Content } from '@/sdk/domain/entities';
+import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
 import { PushContent } from '@/sdk/domain/interactors/content/push-content';
 
 export interface ContentIteratorParams {
   parent: any;
   siteId: string;
   folderPath: string;
+  /** The locale every pushed file's version takes (the caller applies any default). */
+  locale: Locale;
   onProgress: (current: number, total: number, filePath: string, success: boolean, error?: Error) => void;
 }
 
@@ -118,7 +121,7 @@ export class ContentIterator extends Future<ContentResult[], ContentIteratorPara
             contentFileWriter
           );
           
-          const content = await pushContent.execute(this.iterator.params.siteId, filePath);
+          const content = await pushContent.execute(this.iterator.params.siteId, filePath, this.iterator.params.locale);
           return ok(some({ filePath, content }));
         } catch (error) {
           return err(error as Error);
@@ -174,7 +177,7 @@ export class ContentIterator extends Future<ContentResult[], ContentIteratorPara
         current++;
 
         try {
-          const content = await pushContent.execute(this.params.siteId, filePath);
+          const content = await pushContent.execute(this.params.siteId, filePath, this.params.locale);
           results.push({ filePath, content });
           this.params.onProgress(current, this.files.length, filePath, true);
         } catch (error) {
