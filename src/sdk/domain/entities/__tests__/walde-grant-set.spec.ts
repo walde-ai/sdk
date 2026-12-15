@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+
+import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { WaldeGrant } from '../grant/walde-grant';
+import { WaldeGrantSet } from '../grant/walde-grant-set';
+import { WaldeStore } from '../store';
+
+class LeadsStore extends WaldeStore {}
+class NotesStore extends WaldeStore {}
+
+describe('WaldeGrantSet.fromPermissions', () => {
+  it('refuses a value that is not an array, naming the handler and what was received', () => {
+    for (const value of [undefined, null, 'read', 42, { store: LeadsStore }]) {
+      if (value === undefined) {
+        continue;
+      }
+      const attempt = (): unknown => WaldeGrantSet.fromPermissions(value, 'LeadForm');
+      expect(attempt, String(value)).toThrow(WaldeConfigurationError);
+      expect(attempt, String(value)).toThrow('The Cloud API handler LeadForm has an invalid "permissions" member');
+    }
+  });
+
+  it('refuses an entry that is not a grant, naming what was received', () => {
+    const attempt = (): unknown => WaldeGrantSet.fromPermissions([LeadsStore], 'LeadForm');
+    expect(attempt).toThrow(WaldeConfigurationError);
+    expect(attempt).toThrow('The Cloud API handler LeadForm has an invalid entry in "permissions"');
+    expect(attempt).toThrow('the class or function "LeadsStore"');
+    expect(attempt).toThrow('Call LeadsStore.grant()');
+  });
+
+  it('refuses a plain object and a primitive entry', () => {
+    for (const entry of [{ kind: 'store', resource: LeadsStore, capabilities: ['read'] }, 'read', 42, null]) {
+      const attempt = (): unknown => WaldeGrantSet.fromPermissions([entry], 'LeadForm');
+      expect(attempt, String(entry)).toThrow(WaldeConfigurationError);
+      expect(attempt, String(entry)).toThrow('expected a grant built with .grant()');
+    }
+  });
+
+  it('refuses a grant whose kind is not in the registry', () => {
+    class UnknownGrant extends WaldeGrant<'queue', unknown, 'consume'> {
+      constructor() {
+        super('queue', {}, ['consume']);
+      }
+    }
+    const attempt = (): unknown => WaldeGrantSet.fromPermissions([new UnknownGrant()], 'LeadForm');
+    expect(attempt).toThrow(WaldeConfigurationError);
+    expect(attempt).toThrow('unknown kind "queue"');
+  });
+
+  it('refuses a grant whose resource is not a resource of its kind', () => {
+    class NotAStore {}
+    class BogusGrant extends WaldeGrant<'store', unknown, 'read'> {
+      constructor() {
+        super('store', NotAStore, ['read']);
+      }
+    }
+    const attempt = (): unknown => WaldeGrantSet.fromPermissions([new BogusGrant()], 'LeadForm');
+    expect(attempt).toThrow(WaldeConfigurationError);
+    expect(attempt).toThrow('declares a store grant for the class or function "NotAStore", which is not a valid store class');
+  });
+
+  it('refuses a grant that lists no capability, naming the class and the available calls', () => {
+    const attempt = (): unknown => WaldeGrantSet.fromPermissions([LeadsStore.grant()], 'LeadForm');
+    expect(attempt).toThrow(WaldeConfigurationError);
+    expect(attempt).toThrow('LeadsStore.grant() lists no capability; add .read(), .write() or both');
+  });
+
+  it('refuses a capability the kind does not offer', () => {
+    class AdminGrant extends WaldeGrant<'store', typeof LeadsStore, 'read'> {
+      constructor() {
+        super('store', LeadsStore, ['admin']);
+      }
+    }
+    const attempt = (): unknown => WaldeGrantSet.fromPermissions([new AdminGrant()], 'LeadForm');
+    expect(attempt).toThrow(WaldeConfigurationError);
+    expect(attempt).toThrow('grants unknown capability "admin" on store "LeadsStore"');
+    expect(attempt).toThrow('available capabilities are read, write');
+  });
+
+  it('an empty permissions array yields an empty set', () => {
+    const set = WaldeGrantSet.fromPermissions([], 'LeadForm');
+    expect(set.handlerName).toBe('LeadForm');
+    expect(set.entries()).toEqual([]);
+    expect(set.covers(LeadsStore, 'read')).toBe(false);
+    expect(set.capabilitiesOf(LeadsStore)).toEqual([]);
+  });
+
+  it('merges two grants of one store into the union of their capabilities, in canonical order', () => {
+    const set = WaldeGrantSet.fromPermissions(
+      [LeadsStore.grant().write(), NotesStore.grant().read(), LeadsStore.grant().read()],
+      'LeadForm',
+    );
+    expect(set.covers(LeadsStore, 'read')).toBe(true);
+    expect(set.covers(LeadsStore, 'write')).toBe(true);
+    expect(set.capabilitiesOf(LeadsStore)).toEqual(['read', 'write']);
+    expect(set.capabilitiesOf(NotesStore)).toEqual(['read']);
+    expect(set.entries()).toEqual([
+      { kind: 'store', name: 'leads', capabilities: ['read', 'write'] },
+      { kind: 'store', name: 'notes', capabilities: ['read'] },
+    ]);
+  });
+
+  it('sorts entries by kind, then name', () => {
+    const set = WaldeGrantSet.fromPermissions(
+      [NotesStore.grant().read(), LeadsStore.grant().write()],
+      'LeadForm',
+    );
+    expect(set.entries().map((entry) => entry.name)).toEqual(['leads', 'notes']);
+  });
+
+  it('the set and its outputs are frozen', () => {
+    const set = WaldeGrantSet.fromPermissions([LeadsStore.grant().read()], 'LeadForm');
+    expect(Object.isFrozen(set)).toBe(true);
+    expect(Object.isFrozen(set.entries())).toBe(true);
+    expect(Object.isFrozen(set.entries()[0])).toBe(true);
+    expect(Object.isFrozen(set.entries()[0].capabilities)).toBe(true);
+    expect(Object.isFrozen(set.capabilitiesOf(LeadsStore))).toBe(true);
+  });
+
+  it('covers an exact class object only', () => {
+    const first = class FirstStore extends WaldeStore {};
+    const second = class SecondStore extends WaldeStore {};
+    const set = WaldeGrantSet.fromPermissions([first.grant().read()], 'LeadForm');
+    expect(set.covers(first, 'read')).toBe(true);
+    expect(set.covers(second, 'read')).toBe(false);
+  });
+});

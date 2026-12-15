@@ -5,7 +5,7 @@ import {
 } from '@/sdk/domain/entities/notification-target';
 import { PushNotification } from '@/sdk/domain/interactors/cloud/push-notification';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
-import type { WaldeCloud } from './walde-cloud-future';
+import type { WaldeCloudRelay } from './walde-cloud-future';
 import { NotificationParams } from './notification-future';
 
 /**
@@ -14,9 +14,9 @@ import { NotificationParams } from './notification-future';
  * terminal {@link NotificationPushFuture}. Resolving this future directly is a
  * usage error: callers must `.push()` first.
  */
-export class NotificationTargetFuture extends Future<void, WaldeCloud> {
+export class NotificationTargetFuture extends Future<void, WaldeCloudRelay> {
   constructor(
-    parent: WaldeCloud,
+    parent: WaldeCloudRelay,
     private readonly params: NotificationParams,
     private readonly targets: NotificationTarget[],
   ) {
@@ -45,9 +45,9 @@ export class NotificationTargetFuture extends Future<void, WaldeCloud> {
  * Maps each {@link NotificationTarget} to its wire target string and emits one
  * `notification.admin` event per target.
  */
-export class NotificationPushFuture extends Future<void, WaldeCloud> {
+export class NotificationPushFuture extends Future<void, WaldeCloudRelay> {
   constructor(
-    parent: WaldeCloud,
+    parent: WaldeCloudRelay,
     private readonly params: NotificationParams,
     private readonly targets: NotificationTarget[],
   ) {

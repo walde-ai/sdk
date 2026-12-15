@@ -1,0 +1,356 @@
+import { describe, expect, it } from 'vitest';
+
+import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
+import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { CloudDescriptorRunInput, CloudDescriptorRunOutput, CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import { ReadCloudDescriptor } from '../cloud/read-cloud-descriptor';
+
+class CapturingRunner {
+  public readonly inputs: CloudDescriptorRunInput[] = [];
+
+  constructor(private readonly output: CloudDescriptorRunOutput) {}
+
+  async run(input: CloudDescriptorRunInput): Promise<CloudDescriptorRunOutput> {
+    this.inputs.push(input);
+    return this.output;
+  }
+}
+
+const TASKS_DIR = '/project/src/tasks';
+const APIS_DIR = '/project/src/apis';
+
+const INPUT: CloudDescriptorRunInput = {
+  taskFilePaths: [
+    { filePath: `${APIS_DIR}/zeta-api.ts`, sourceKind: 'apis' },
+    { filePath: `${TASKS_DIR}/alpha-api.ts`, sourceKind: 'tasks' },
+  ],
+  storeFilePaths: ['/project/src/stores/leads.ts'],
+  userPoolFilePaths: [],
+  storesDirectoryPath: '/project/src/stores',
+};
+
+const ANY_SCHEMA = { currentVersion: '', versionCount: 0, jsonSchema: {} };
+const LEADS = {
+  name: 'leads',
+  partitionKey: 'id',
+  terminationProtection: true,
+  schema: ANY_SCHEMA,
+  exportComplete: true,
+};
+const CONTACTS = {
+  name: 'contacts',
+  partitionKey: 'email',
+  terminationProtection: false,
+  schema: ANY_SCHEMA,
+  exportComplete: true,
+};
+
+const TASK_FILES = {
+  'alpha-api': `${TASKS_DIR}/alpha-api.ts`,
+  'zeta-api': `${APIS_DIR}/zeta-api.ts`,
+  'contact-form': `${TASKS_DIR}/contact-form.ts`,
+  'daily-digest': `${TASKS_DIR}/daily-digest.ts`,
+  'on-order': `${TASKS_DIR}/on-order.ts`,
+};
+
+/** An API task as `readTaskDescriptor` answers it for a `WaldeApi` subclass. */
+function apiTask(name: string, overrides: Partial<CloudTaskDescriptor> = {}): CloudTaskDescriptor {
+  return { name, kind: 'api', triggers: [{ kind: 'http-api', routeName: name }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, ...overrides };
+}
+
+/** A legacy handler as `readTaskDescriptor` answers it for a duck-typed class of the `apis` directory. */
+function legacyApi(name: string): CloudTaskDescriptor {
+  return { name, kind: 'api', triggers: [{ kind: 'http-api', routeName: name }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE };
+}
+
+/** A plain task as `readTaskDescriptor` answers it for a `WaldeTask` subclass with no trigger. */
+function plainTask(name: string, triggers: CloudTaskDescriptor['triggers'] = []): CloudTaskDescriptor {
+  return { name, kind: 'task', triggers, permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE };
+}
+
+function outputWith(
+  tasks: CloudTaskDescriptor[],
+  stores: CloudDescriptorRunOutput['stores'] = [CONTACTS, LEADS],
+  userPools: CloudDescriptorRunOutput['userPools'] = [],
+  userPoolFiles: Record<string, string> = {},
+): CloudDescriptorRunOutput {
+  return { stores, userPools, tasks, taskFiles: TASK_FILES, userPoolFiles, failures: [] };
+}
+
+describe('ReadCloudDescriptor', () => {
+  it('hands the input to the runner unchanged', async () => {
+    const runner = new CapturingRunner(outputWith([]));
+    await new ReadCloudDescriptor(runner).execute(INPUT);
+    expect(runner.inputs).toEqual([INPUT]);
+  });
+
+  it('returns both lists sorted by name', async () => {
+    const runner = new CapturingRunner(outputWith([
+      legacyApi('zeta-api'),
+      { ...apiTask('alpha-api'), permissions: [{ kind: 'store', name: 'leads', capabilities: ['read'] }], auth: { mode: 'required', branches: [{ pool: 'users', rule: 'signed-in', values: [] }] } },
+    ]));
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+
+    expect(descriptor.stores.map((store) => store.name)).toEqual(['contacts', 'leads']);
+    expect(descriptor.tasks.map((task) => task.name)).toEqual(['alpha-api', 'zeta-api']);
+    expect(descriptor.tasks[0].permissions).toEqual([{ kind: 'store', name: 'leads', capabilities: ['read'] }]);
+    expect(descriptor.tasks[0].auth).toEqual({ mode: 'required', branches: [{ pool: 'users', rule: 'signed-in', values: [] }] });
+    expect(descriptor.tasks[1].permissions).toEqual([]);
+    expect(descriptor.tasks[1].auth).toEqual(PUBLIC_CLOUD_API_AUTH_RULE);
+  });
+
+  it('keeps the kind and the triggers each task was read with', async () => {
+    const runner = new CapturingRunner(outputWith([legacyApi('zeta-api'), apiTask('alpha-api')]));
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+
+    expect(descriptor.tasks.map((task) => [task.kind, task.triggers])).toEqual([
+      ['api', [{ kind: 'http-api', routeName: 'alpha-api' }]],
+      ['api', [{ kind: 'http-api', routeName: 'zeta-api' }]],
+    ]);
+  });
+
+  it('returns a frozen descriptor nobody can reshape on the way to the manifest', async () => {
+    const runner = new CapturingRunner(outputWith([apiTask('alpha-api')], [LEADS]));
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+    expect(Object.isFrozen(descriptor)).toBe(true);
+    expect(Object.isFrozen(descriptor.stores)).toBe(true);
+    expect(Object.isFrozen(descriptor.tasks)).toBe(true);
+    expect(Object.isFrozen(descriptor.stores[0])).toBe(true);
+    expect(Object.isFrozen(descriptor.tasks[0])).toBe(true);
+    expect(Object.isFrozen(descriptor.tasks[0].triggers)).toBe(true);
+    expect(Object.isFrozen(descriptor.tasks[0].triggers[0])).toBe(true);
+    expect(Object.isFrozen(descriptor.tasks[0].auth)).toBe(true);
+  });
+
+  it('sorts each handler permissions by kind then name', async () => {
+    const runner = new CapturingRunner(outputWith([
+      {
+        ...apiTask('alpha-api'),
+        permissions: [
+          { kind: 'store', name: 'leads', capabilities: ['write'] },
+          { kind: 'store', name: 'contacts', capabilities: ['read'] },
+        ],
+      },
+    ]));
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+    expect(descriptor.tasks[0].permissions).toEqual([
+      { kind: 'store', name: 'contacts', capabilities: ['read'] },
+      { kind: 'store', name: 'leads', capabilities: ['write'] },
+    ]);
+  });
+
+  it('refuses the descriptor when a module failed, naming the file and carrying every failure', async () => {
+    const runner = new CapturingRunner({
+      stores: [],
+      userPools: [],
+      tasks: [],
+      taskFiles: {},
+      userPoolFiles: {},
+      failures: [
+        { file: '/project/src/stores/leads.ts', message: 'Store file "/project/src/stores/leads.ts" breaks rule 1: ...' },
+        { file: `${TASKS_DIR}/alpha-api.ts`, message: 'The file does not export a class named "AlphaApi"' },
+      ],
+    });
+    const attempt = (): Promise<unknown> => new ReadCloudDescriptor(runner).execute(INPUT);
+
+    await expect(attempt()).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(attempt()).rejects.toThrow(/leads\.ts/);
+    const error = await attempt().catch((caught: unknown) => caught) as WaldeConfigurationError;
+    expect(error.details).toEqual({
+      failures: [
+        { file: '/project/src/stores/leads.ts', message: 'Store file "/project/src/stores/leads.ts" breaks rule 1: ...' },
+        { file: `${TASKS_DIR}/alpha-api.ts`, message: 'The file does not export a class named "AlphaApi"' },
+      ],
+    });
+  });
+
+  it('refuses two files that name one task, across the tasks and the APIs directories, naming both files', async () => {
+    // Two files of one push that carry the same stem: the runner records
+    // both files, and the descriptor refuses before any bundle is built.
+    const runner = new CapturingRunner(outputWith([
+      apiTask('alpha-api'),
+      legacyApi('alpha-api'),
+    ]));
+    const attempt = (): Promise<unknown> => new ReadCloudDescriptor(runner).execute({
+      taskFilePaths: [
+        { filePath: `${TASKS_DIR}/alpha-api.ts`, sourceKind: 'tasks' },
+        { filePath: `${APIS_DIR}/alpha-api.ts`, sourceKind: 'apis' },
+      ],
+      storeFilePaths: [],
+      storesDirectoryPath: '/project/src/stores',
+    });
+
+    await expect(attempt()).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(attempt()).rejects.toThrow(/"alpha-api"/);
+    await expect(attempt()).rejects.toThrow(/tasks\/alpha-api\.ts/);
+    await expect(attempt()).rejects.toThrow(/apis\/alpha-api\.ts/);
+  });
+
+  it('refuses a plain WaldeTask file of the tasks directory, triggerless, and says where a reusable class belongs', async () => {
+    const runner = new CapturingRunner(outputWith([apiTask('alpha-api'), plainTask('daily-digest')]));
+    const attempt = (): Promise<unknown> => new ReadCloudDescriptor(runner).execute(INPUT);
+
+    await expect(attempt()).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(attempt()).rejects.toThrow(/tasks\/daily-digest\.ts/);
+    await expect(attempt()).rejects.toThrow(/only an API task is/);
+    await expect(attempt()).rejects.toThrow(/dev\/cloud\/src\/domain/);
+  });
+
+  it('refuses a plain WaldeTask that carries a trigger the platform does not serve, such as a schedule', async () => {
+    const runner = new CapturingRunner(outputWith([
+      { name: 'on-order', kind: 'task', triggers: [{ kind: 'platform-event' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE },
+    ]));
+
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/tasks\/on-order\.ts/);
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/only an API task is/);
+  });
+
+  it('refuses an API task that declares no trigger, or more than one', async () => {
+    const none = new CapturingRunner(outputWith([{ ...apiTask('contact-form'), triggers: [] }]));
+    const several = new CapturingRunner(outputWith([{
+      ...apiTask('contact-form'),
+      triggers: [{ kind: 'http-api', routeName: 'contact-form' }, { kind: 'http-api', routeName: 'contact-form-2' }],
+    }]));
+
+    await expect(new ReadCloudDescriptor(none).execute(INPUT)).rejects.toThrow(/exactly one HTTP trigger/);
+    await expect(new ReadCloudDescriptor(none).execute(INPUT)).rejects.toThrow(/received none/);
+    await expect(new ReadCloudDescriptor(several).execute(INPUT)).rejects.toThrow(/exactly one HTTP trigger/);
+    await expect(new ReadCloudDescriptor(several).execute(INPUT)).rejects.toThrow(/"http-api", "http-api"/);
+  });
+
+  it('refuses an API task whose single trigger is not the HTTP one', async () => {
+    const runner = new CapturingRunner(outputWith([{ ...apiTask('contact-form'), triggers: [{ kind: 'schedule' }] }]));
+
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/exactly one HTTP trigger/);
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/"schedule"/);
+  });
+
+  it('refuses a task that grants a store the stores directory does not define, naming the task file', async () => {
+    const runner = new CapturingRunner(outputWith([
+      { ...apiTask('alpha-api'), permissions: [{ kind: 'store', name: 'leads', capabilities: ['read'] }] },
+    ], [CONTACTS]));
+    const attempt = (): Promise<unknown> => new ReadCloudDescriptor(runner).execute(INPUT);
+
+    await expect(attempt()).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(attempt()).rejects.toThrow(/tasks\/alpha-api\.ts/);
+    await expect(attempt()).rejects.toThrow(/grants the store "leads", which the stores directory does not define/);
+  });
+
+  it('refuses an unknown store capability', async () => {
+    const runner = new CapturingRunner(outputWith([
+      { ...apiTask('alpha-api'), permissions: [{ kind: 'store', name: 'leads', capabilities: ['admin'] }] },
+    ]));
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/admin/);
+  });
+
+  it('returns no warnings when every store export is complete', async () => {
+    const runner = new CapturingRunner(outputWith([]));
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+    expect(descriptor.warnings).toEqual([]);
+  });
+
+  it('collects one warning per store whose schema export is incomplete, sorted by store name', async () => {
+    const incompleteLeads = {
+      ...LEADS,
+      schema: { currentVersion: '2026-12-05', versionCount: 2, jsonSchema: {} },
+      exportComplete: false,
+    };
+    const incompleteContacts = {
+      ...CONTACTS,
+      schema: { currentVersion: '2026-11-01', versionCount: 1, jsonSchema: {} },
+      exportComplete: false,
+    };
+    const runner = new CapturingRunner(outputWith([], [incompleteLeads, incompleteContacts]));
+
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+
+    expect(descriptor.warnings).toEqual([
+      "Store 'contacts': part of schema 2026-11-01 cannot be checked by the platform. Edits from the hub, the CLI and the admin SDK skip those rules; your handlers still enforce them.",
+      "Store 'leads': part of schema 2026-12-05 cannot be checked by the platform. Edits from the hub, the CLI and the admin SDK skip those rules; your handlers still enforce them.",
+    ]);
+  });
+
+  it('resolves the default user pool, sorts pools/groups/attributes, and refuses ambiguous defaults or >10 pools', async () => {
+    const policy = {
+      minimumLength: 8,
+      requireUppercase: true,
+      requireLowercase: true,
+      requireNumbers: true,
+      requireSymbols: false,
+    };
+    const singleRunner = new CapturingRunner(
+      outputWith([], [], [
+        {
+          name: 'users',
+          declaredDefault: false,
+          selfSignUp: false,
+          groups: [
+            { name: 'editor', terminationProtection: true },
+            { name: 'admin', terminationProtection: true },
+          ],
+          attributes: [
+            { name: 'plan', type: 'string', required: false },
+            { name: 'company', type: 'string', required: true },
+          ],
+          passwordPolicy: policy,
+          mfa: 'off',
+          terminationProtection: true,
+        },
+      ], { users: '/project/src/user-pools/users.ts' }),
+    );
+
+    const single = await new ReadCloudDescriptor(singleRunner).execute(INPUT);
+    expect(single.userPools).toEqual([
+      {
+        name: 'users',
+        default: true,
+        selfSignUp: false,
+        groups: [
+          { name: 'admin', terminationProtection: true },
+          { name: 'editor', terminationProtection: true },
+        ],
+        attributes: [
+          { name: 'company', type: 'string', required: true },
+          { name: 'plan', type: 'string', required: false },
+        ],
+        passwordPolicy: policy,
+        mfa: 'off',
+        terminationProtection: true,
+      },
+    ]);
+
+    const ambiguousRunner = new CapturingRunner(
+      outputWith([], [], [
+        { name: 'users', declaredDefault: false, selfSignUp: false, groups: [], attributes: [], passwordPolicy: policy, mfa: 'off', terminationProtection: true },
+        { name: 'staff', declaredDefault: false, selfSignUp: false, groups: [], attributes: [], passwordPolicy: policy, mfa: 'off', terminationProtection: true },
+      ], {
+        users: '/project/src/user-pools/users.ts',
+        staff: '/project/src/user-pools/staff.ts',
+      }),
+    );
+    await expect(new ReadCloudDescriptor(ambiguousRunner).execute(INPUT)).rejects.toThrow(/staff\.ts.*users\.ts/);
+
+    const eleven = Array.from({ length: 11 }, (_, i) => ({
+      name: `pool-${i}`,
+      declaredDefault: i === 0,
+      selfSignUp: false,
+      groups: [],
+      attributes: [],
+      passwordPolicy: policy,
+      mfa: 'off' as const,
+      terminationProtection: true,
+    }));
+    const tooManyRunner = new CapturingRunner(outputWith([], [], eleven));
+    await expect(new ReadCloudDescriptor(tooManyRunner).execute(INPUT)).rejects.toThrow(/11.*10/);
+  });
+
+  it('refuses two tasks that declare one environment name with different kinds, naming both files', async () => {
+    const runner = new CapturingRunner(outputWith([
+      { ...apiTask('alpha-api'), environment: [{ name: 'CRM_TOKEN', kind: 'secret', required: true }] },
+      { ...legacyApi('zeta-api'), environment: [{ name: 'CRM_TOKEN', kind: 'variable', required: true }] },
+    ]));
+
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/different kinds \(secret and variable\)/);
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/apis\/zeta-api\.ts/);
+  });
+});

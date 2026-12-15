@@ -18,6 +18,8 @@ import { HttpChatSessionRepository } from './infra/adapters/repositories/http-ch
 import { HttpConversationsRepository } from './infra/adapters/repositories/http-conversations-repo';
 import { HttpConversationResourcesRepository } from './infra/adapters/repositories/http-conversation-resources-repo';
 import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
+import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
+import { HttpSiteEnvironmentRepository } from './infra/adapters/repositories/http-site-environment-repo';
 import { HttpContentRepo } from './infra/adapters/http/http-content-repo';
 import { HttpAssetEventRepo } from './infra/adapters/repositories/http-asset-event-repo';
 import { WriterApiAwsUiUploadCredentialsRepo } from './infra/adapters/repositories/writer-api-aws-ui-upload-credentials-repo';
@@ -88,6 +90,8 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     conversationsRepo: new HttpConversationsRepository(apiClient),
     conversationResourcesRepo: new HttpConversationResourcesRepository(apiClient),
     usageRepo: new HttpUsageRepository(apiClient),
+    storeAdminRepo: new HttpStoreAdminRepository(apiClient),
+    siteEnvironmentRepo: new HttpSiteEnvironmentRepository(apiClient),
     mediator: config.mediator,
   };
 }

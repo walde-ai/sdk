@@ -11,6 +11,7 @@ const CLOUD_TSCONFIG_CONTENT = JSON.stringify(
       module: 'CommonJS',
       lib: ['ES2020'],
       strict: true,
+      skipLibCheck: true,
       noEmitOnError: true,
       outDir: 'dist',
     },
@@ -67,6 +68,22 @@ function buildUiTsConfigContent(): string {
   );
 }
 
+function buildUiTsConfigNodeContent(): string {
+  return JSON.stringify(
+    {
+      compilerOptions: {
+        composite: true,
+        module: 'ESNext',
+        moduleResolution: 'bundler',
+        allowSyntheticDefaultImports: true,
+      },
+      include: ['vite.config.ts'],
+    },
+    null,
+    2
+  );
+}
+
 function buildUiPackageJsonContent(): string {
   return JSON.stringify(
     {
@@ -79,7 +96,9 @@ function buildUiPackageJsonContent(): string {
       },
       dependencies: {
         vue: '3.5.34',
-        '@walde.ai/sdk': '0.0.5',
+        'vue-router': '5.7.1',
+        '@walde.ai/sdk': '0.4.0',
+        '@walde.ai/vue': '0.4.0',
       },
       devDependencies: {
         vite: '8.0.12',
@@ -120,7 +139,7 @@ function buildUiViteConfigContent(): string {
     '  plugins: [vue()],',
     '  server: {',
     '    proxy: {',
-    "      '^/_walde/api': {",
+    "      '^/_walde': {",
     "        target: 'http://localhost:3001',",
     '        changeOrigin: true,',
     '      },',
@@ -134,9 +153,20 @@ function buildUiViteConfigContent(): string {
 function buildUiMainTsContent(): string {
   return [
     "import { createApp } from 'vue';",
+    "import { createRouter, createWebHistory } from 'vue-router';",
+    "import { createWalde } from '@walde.ai/vue';",
+    '',
     "import App from './App.vue';",
+    "import HomeView from './views/HomeView.vue';",
+    '',
+    'const router = createRouter({',
+    '  history: createWebHistory(),',
+    "  routes: [{ path: '/', name: 'home', component: HomeView }],",
+    '});',
     '',
     'const app = createApp(App);',
+    'app.use(router);',
+    'app.use(createWalde({ url: window.location.origin, serviceWorker: false }));',
     "app.mount('#app');",
     '',
   ].join('\n');
@@ -144,8 +174,21 @@ function buildUiMainTsContent(): string {
 
 function buildUiAppVueContent(): string {
   return [
+    '<script setup lang="ts">',
+    "import { RouterView } from 'vue-router';",
+    '</script>',
+    '',
     '<template>',
-    '  <div id="app"></div>',
+    '  <RouterView />',
+    '</template>',
+    '',
+  ].join('\n');
+}
+
+function buildUiHomeViewContent(): string {
+  return [
+    '<template>',
+    '  <main></main>',
     '</template>',
     '',
   ].join('\n');
@@ -158,10 +201,18 @@ function buildUiEnvDtsContent(): string {
   ].join('\n');
 }
 
+/**
+ * The workspace's root `.gitignore`. `.walde/` keeps the data `walde dev`
+ * writes under `dev/cloud/.walde/` out of the repository: local documents
+ * are never committed, and a workspace `walde init` wrote never sees the
+ * warning `walde dev` prints when the line is missing.
+ */
 function buildGitignoreContent(): string {
   return [
     'node_modules/',
     'dist/',
+    '.walde/',
+    'dev/cloud/.env.local',
     '',
   ].join('\n');
 }
@@ -172,7 +223,7 @@ export interface ScaffoldProjectWorkspaceParams {
 
 /**
  * Creates the full `dev/` directory tree under the project root and calls
- * EnsureApiRegistry to initialise both registry files.
+ * EnsureApiRegistry to initialise the tasks barrel and the registry file.
  *
  * Invoked by InitWorkspace after writing walde.json so that `walde init`
  * produces a ready-to-use project scaffold in one step.
@@ -186,12 +237,15 @@ export class ScaffoldProjectWorkspace {
 
   async execute(params: ScaffoldProjectWorkspaceParams): Promise<Result<void, string>> {
     try {
+      // The tasks directory is where every task of the project lives; a
+      // task is an API unless another trigger starts it.
       const dirs = [
-        'dev/cloud/src/apis',
+        'dev/cloud/src/tasks',
         'dev/cloud/src/contracts',
         'dev/cloud/src/domain',
         'dev/cloud/src/infra',
         'dev/ui/src',
+        'dev/ui/src/views',
         'dev/ui/types',
         'content/content',
         'content/assets',
@@ -209,6 +263,11 @@ export class ScaffoldProjectWorkspace {
       await this.scaffoldingRepo.writeFile(
         path.join(params.targetPath, 'dev/ui/tsconfig.json'),
         buildUiTsConfigContent()
+      );
+
+      await this.scaffoldingRepo.writeFile(
+        path.join(params.targetPath, 'dev/ui/tsconfig.node.json'),
+        buildUiTsConfigNodeContent()
       );
 
       await this.scaffoldingRepo.writeFile(
@@ -234,6 +293,11 @@ export class ScaffoldProjectWorkspace {
       await this.scaffoldingRepo.writeFile(
         path.join(params.targetPath, 'dev/ui/src/App.vue'),
         buildUiAppVueContent()
+      );
+
+      await this.scaffoldingRepo.writeFile(
+        path.join(params.targetPath, 'dev/ui/src/views/HomeView.vue'),
+        buildUiHomeViewContent()
       );
 
       await this.scaffoldingRepo.writeFile(

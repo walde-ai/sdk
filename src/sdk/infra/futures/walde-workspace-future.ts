@@ -1,7 +1,34 @@
-import { Future, Result, ok, err } from '@/std';
+import { Future, Result, err, ok } from '@/std';
+import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import { ScaffoldProjectWorkspace } from '@/sdk/domain/interactors/workspace/scaffold-project-workspace';
 import { ScaffoldApi } from '@/sdk/domain/interactors/workspace/scaffold-api';
-import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+import type { ScaffoldTaskDirectory } from '@/sdk/domain/interactors/workspace/task-directories';
+import type { ScaffoldTaskResult } from '@/sdk/domain/interactors/workspace/scaffold-task';
+import { ScaffoldTask } from '@/sdk/domain/interactors/workspace/scaffold-task';
+import { ScaffoldStore } from '@/sdk/domain/interactors/workspace/scaffold-store';
+import { ScaffoldUserPool } from '@/sdk/domain/interactors/workspace/scaffold-user-pool';
+import { SyncUserPoolRegistries } from '@/sdk/domain/interactors/workspace/sync-user-pool-registries';
+import { FindLegacyStoreAccess } from '@/sdk/domain/interactors/workspace/find-legacy-store-access';
+import type { ICloudDescriptorRunner } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+import {
+  CLOUD_DESCRIPTOR_TIMEOUT_MS,
+  EsbuildCloudDescriptorRunner,
+} from '@/sdk/infra/adapters/esbuild-cloud-descriptor-runner';
+import { CloudWorkspaceFuture, type CloudWorkspaceParams } from './cloud-workspace-future';
+import { StoreWorkspaceFuture, type StoreWorkspaceParams } from './store-workspace-future';
+import {
+  UserPoolWorkspaceFuture,
+  type UserPoolWorkspaceParams,
+} from './user-pool-workspace-future';
+import {
+  LocalUserPoolFuture,
+  type LocalUserPoolWorkspaceParams,
+} from './local-user-pool-future';
+import {
+  UserPoolsWorkspaceFuture,
+  type UserPoolsWorkspaceParams,
+} from './user-pools-workspace-future';
 
 export interface ScaffoldProjectParams {
   targetPath: string;
@@ -14,26 +41,105 @@ export interface ScaffoldApiParams {
   targetPath: string;
 }
 
+export interface ScaffoldTaskFutureParams {
+  /** The task's PascalCase class name, e.g. "ContactForm" */
+  name: string;
+  /** The kind of task; `api` is the only kind supported today. */
+  kind: TaskKind;
+  /** Absolute path to the project root (contains walde.json) */
+  targetPath: string;
+  /** The directory the task file is written to; the canonical tasks directory when omitted. */
+  directory?: ScaffoldTaskDirectory;
+}
+
 /**
- * Future for workspace scaffolding operations.
+ * Future for workspace scaffolding and local workspace inspection operations.
  * Returned by MakeWaldeWorkspace().
  */
 export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   private readonly scaffoldProjectWorkspace: ScaffoldProjectWorkspace;
   private readonly scaffoldApiInteractor: ScaffoldApi;
+  private readonly scaffoldTaskInteractor: ScaffoldTask;
+  private readonly scaffoldStoreInteractor: ScaffoldStore;
+  private readonly scaffoldUserPoolInteractor: ScaffoldUserPool;
+  private readonly syncUserPoolRegistriesInteractor: SyncUserPoolRegistries;
+  private readonly findLegacyStoreAccessInteractor: FindLegacyStoreAccess;
+  private readonly descriptorRunner: ICloudDescriptorRunner;
 
-  constructor(scaffoldingRepo: IScaffoldingRepo) {
+  constructor(scaffoldingRepo: IScaffoldingRepo, descriptorRunner?: ICloudDescriptorRunner) {
     super({ parent: undefined as never });
     this.scaffoldProjectWorkspace = new ScaffoldProjectWorkspace(scaffoldingRepo);
     this.scaffoldApiInteractor = new ScaffoldApi(scaffoldingRepo);
+    this.scaffoldTaskInteractor = new ScaffoldTask(scaffoldingRepo);
+    this.scaffoldStoreInteractor = new ScaffoldStore(scaffoldingRepo);
+    this.scaffoldUserPoolInteractor = new ScaffoldUserPool(scaffoldingRepo);
+    this.descriptorRunner = descriptorRunner ?? new EsbuildCloudDescriptorRunner({
+      timeoutMs: CLOUD_DESCRIPTOR_TIMEOUT_MS,
+      nodeExecutablePath: process.execPath,
+    });
+    this.syncUserPoolRegistriesInteractor = new SyncUserPoolRegistries(scaffoldingRepo, this.descriptorRunner);
+    this.findLegacyStoreAccessInteractor = new FindLegacyStoreAccess(scaffoldingRepo);
   }
 
   scaffoldProject(params: ScaffoldProjectParams): ScaffoldProjectFuture {
     return new ScaffoldProjectFuture(this.scaffoldProjectWorkspace, params);
   }
 
+  /**
+   * The legacy chain of `walde api create`: an API task in the directory the
+   * workspace already holds.
+   */
   scaffoldApi(params: ScaffoldApiParams): ScaffoldApiFuture {
     return new ScaffoldApiFuture(this.scaffoldApiInteractor, params);
+  }
+
+  /**
+   * A task to scaffold: `task({ name, kind, targetPath }).scaffold().resolve()`
+   * writes the contracts file and the task file under `dev/cloud/src`.
+   */
+  task(params: ScaffoldTaskFutureParams): TaskWorkspaceFuture {
+    return new TaskWorkspaceFuture(this.scaffoldTaskInteractor, params);
+  }
+
+  /**
+   * A store to scaffold: `store({ name, path }).scaffold().resolve()` writes
+   * the default store file under `dev/cloud/src/stores`.
+   */
+  store(params: StoreWorkspaceParams): StoreWorkspaceFuture {
+    return new StoreWorkspaceFuture(this.scaffoldStoreInteractor, params);
+  }
+
+  /**
+   * A user pool to scaffold: `userPool({ name, path, default }).scaffold().resolve()`
+   * writes the pool file and updates both type registries.
+   */
+  userPool(params: UserPoolWorkspaceParams): UserPoolWorkspaceFuture {
+    return new UserPoolWorkspaceFuture(this.scaffoldUserPoolInteractor, params);
+  }
+
+  /**
+   * Workspace user pools evaluation and registry sync:
+   * - `userPools({ path }).sync().resolve()` validates and regenerates both registries
+   * - `userPools({ path }).list().resolve()` validates and returns local pools without writing
+   */
+  userPools(params: UserPoolsWorkspaceParams): UserPoolsWorkspaceFuture {
+    return new UserPoolsWorkspaceFuture(this.syncUserPoolRegistriesInteractor, params);
+  }
+
+  /**
+   * Direct administration over a local user pool under
+   * `dev/cloud/.walde/user-pools/<name>/`, used by `walde user ... --local`.
+   */
+  localUserPool(params: LocalUserPoolWorkspaceParams): LocalUserPoolFuture {
+    return new LocalUserPoolFuture(params, this.descriptorRunner);
+  }
+
+  /**
+   * Cloud workspace checks: `cloud({ path }).legacyAccess().resolve()` scans
+   * `dev/cloud/src` for removed store-access syntax without evaluating user code.
+   */
+  cloud(params: CloudWorkspaceParams): CloudWorkspaceFuture {
+    return new CloudWorkspaceFuture(this.findLegacyStoreAccessInteractor, params);
   }
 
   async resolve(): Promise<Result<WaldeWorkspaceFuture, string>> {
@@ -47,7 +153,7 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
 export class ScaffoldProjectFuture extends Future<void, never> {
   constructor(
     private readonly interactor: ScaffoldProjectWorkspace,
-    private readonly params: ScaffoldProjectParams
+    private readonly params: ScaffoldProjectParams,
   ) {
     super({ parent: undefined as never });
   }
@@ -60,15 +166,55 @@ export class ScaffoldProjectFuture extends Future<void, never> {
 /**
  * Future for scaffolding a new API endpoint.
  */
-export class ScaffoldApiFuture extends Future<void, string> {
+export class ScaffoldApiFuture extends Future<ScaffoldTaskResult, string> {
   constructor(
     private readonly interactor: ScaffoldApi,
-    private readonly params: ScaffoldApiParams
+    private readonly params: ScaffoldApiParams,
   ) {
     super({ parent: undefined as never });
   }
 
-  async resolve(): Promise<Result<void, string>> {
+  async resolve(): Promise<Result<ScaffoldTaskResult, string>> {
     return this.interactor.execute(this.params);
+  }
+}
+
+/**
+ * Navigation future returned by `WaldeWorkspaceFuture.task({ name, kind, targetPath })`.
+ * It holds the interactor and the parameters and exposes `scaffold()`, which
+ * yields the terminal {@link ScaffoldTaskFuture}. Resolving it directly is a
+ * usage error.
+ */
+export class TaskWorkspaceFuture extends Future<ScaffoldTaskResult, string> {
+  constructor(
+    private readonly interactor: ScaffoldTask,
+    private readonly params: ScaffoldTaskFutureParams,
+  ) {
+    super({ parent: undefined as never });
+  }
+
+  scaffold(): ScaffoldTaskTerminalFuture {
+    return new ScaffoldTaskTerminalFuture(this.interactor, this.params);
+  }
+
+  async resolve(): Promise<Result<ScaffoldTaskResult, string>> {
+    return err('Call .task({ name, kind, targetPath }).scaffold().resolve() to scaffold a task.');
+  }
+}
+
+/**
+ * Terminal future for scaffolding a task: resolves to the names of the task
+ * and the directory it was written to, or the error side naming the refusal.
+ */
+export class ScaffoldTaskTerminalFuture extends Future<ScaffoldTaskResult, string> {
+  constructor(
+    private readonly interactor: ScaffoldTask,
+    private readonly params: ScaffoldTaskFutureParams,
+  ) {
+    super({ parent: undefined as never });
+  }
+
+  async resolve(): Promise<Result<ScaffoldTaskResult, string>> {
+    return await this.interactor.execute(this.params);
   }
 }

@@ -30,6 +30,20 @@ const SUMMARY: UsageSummary = {
   purchasedExpiresAt: 0,
   usedMicroCredits: 142340000,
   allowances: { storageGb: 20, egressGb: 100, projects: 5, apiRequests: 10000, apiComputeGbHours: 2 },
+  allowanceItems: [
+    {
+      category: 'compute',
+      selector: '*',
+      unit: 'minutes',
+      label: 'Agent minutes',
+      allowance: 300,
+      consumed: 124,
+      overageMicroCredits: 0,
+      displayUnit: 'min',
+      displayFactor: 1,
+      basis: 'total',
+    },
+  ],
   activeProjects: 2,
 };
 
@@ -37,8 +51,8 @@ const BREAKDOWN: UsageBreakdown = {
   fromDt: '2026-11-01',
   toDt: '2026-11-21',
   agents: [
-    { agentSlug: 'coder', microCredits: 100000000 },
-    { agentSlug: 'product-manager', microCredits: 37480000 },
+    { agentSlug: 'coder', microCredits: 100000000, overageMicroCredits: 30400000 },
+    { agentSlug: 'product-manager', microCredits: 37480000, overageMicroCredits: 37480000 },
   ],
   projects: [
     {
@@ -211,7 +225,7 @@ describe('admin roots register the usage subject', () => {
 describe('the browser entry', () => {
   it('MakeWaldeAdmin wires usage().summary() to GET /v1/usage/summary behind the bearer token', async () => {
     const fetchImpl = vi.fn<FetchImplementation>().mockResolvedValue(
-      envelopeResponse(200, { payload: { apiVersion: '2026-11-21', ...SUMMARY }, metadata: {} }),
+      envelopeResponse(200, { payload: { apiVersion: '2026-12-14', ...SUMMARY }, metadata: {} }),
     );
 
     const summary = await makeBrowserAdmin(fetchImpl).usage().summary().resolve();

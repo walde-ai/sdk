@@ -1,0 +1,371 @@
+import { spawn } from 'child_process';
+import { existsSync, promises as fs, readFileSync } from 'fs';
+import { createRequire } from 'module';
+import os from 'os';
+import path from 'path';
+
+import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
+import { kebabToPascal } from '@/sdk/domain/entities/store-definition-reader';
+import type {
+  CloudDescriptorRunInput,
+  CloudDescriptorRunOutput,
+  CloudTaskSourceFile,
+  ICloudDescriptorRunner,
+} from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+
+/**
+ * How long the push waits for the project's modules to answer. The push
+ * gives the child process sixty seconds: a module that hangs or waits at
+ * import must fail the push instead of blocking it.
+ */
+export const CLOUD_DESCRIPTOR_TIMEOUT_MS = 60_000;
+
+/**
+ * The lines of the child's standard error a non-zero exit reports.
+ */
+const STDERR_TAIL_LINES = 20;
+
+/**
+ * How much of the child's standard error is kept while it runs. Only the
+ * tail is ever reported; the cap keeps a chatty module from growing the
+ * parent's memory for the whole run.
+ */
+const STDERR_KEPT_BYTES = 256 * 1024;
+
+const TEMP_DIRECTORY_PREFIX = 'walde-cloud-descriptor-';
+
+export interface EsbuildCloudDescriptorRunnerParams {
+  /** How long the child process may run before the push kills it. */
+  timeoutMs: number;
+  /** The Node binary the child runs with: the one executing the push. */
+  nodeExecutablePath: string;
+}
+
+interface ChildOutcome {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  stderrTail: string;
+  timedOut: boolean;
+}
+
+function quote(value: string): string {
+  return JSON.stringify(value);
+}
+
+/**
+ * The generated entry. Every store file is imported as a module namespace
+ * and every task file by the name of its class, and each is loaded on its
+ * own so a module that fails to load is reported against its file instead
+ * of taking the whole descriptor down. The two SDK calls are the validators
+ * the push and the run time share. The descriptor is written to the output
+ * file the child receives, and nothing else is printed.
+ */
+function buildEntrySource(input: {
+  sdkEntryPath: string;
+  outputPath: string;
+  storeFilePaths: readonly string[];
+  userPoolFilePaths: readonly string[];
+  taskFilePaths: readonly CloudTaskSourceFile[];
+}): string {
+  const loaders: string[] = [];
+  const lines: string[] = [
+    `const sdk = require(${quote(input.sdkEntryPath)});`,
+    "const fs = require('node:fs');",
+    'const output = { stores: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, failures: [] };',
+    'const loadedUserPoolDefs = [];',
+    'let resolvedAuthPools = null;',
+    'function report(file, error) {',
+    "  output.failures.push({ file, message: error instanceof Error ? error.message : String(error) });",
+    '}',
+  ];
+
+  input.storeFilePaths.forEach((filePath, index): void => {
+    const loader = `loadStore${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    output.stores.push(sdk.readStoreModule(namespace, ${quote(filePath)}));`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  input.userPoolFilePaths.forEach((filePath, index): void => {
+    const loader = `loadUserPool${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    const definition = new sdk.UserPoolDefinitionReader().fromModule(namespace, ${quote(filePath)});`,
+      `    const descriptor = sdk.readUserPoolModule(namespace, ${quote(filePath)});`,
+      '    loadedUserPoolDefs.push(definition);',
+      '    output.userPools.push(descriptor);',
+      `    output.userPoolFiles[descriptor.name] = ${quote(filePath)};`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  // The default pool rule resolves once every pool is loaded; an API's
+  // `auth` is read against the resolved pools.
+  loaders.push('resolveAuthPools');
+  lines.push(
+    'function resolveAuthPools() {',
+    '  if (output.failures.length > 0) {',
+    '    return;',
+    '  }',
+    '  try {',
+    '    const defaultPoolName = sdk.resolveDefaultUserPool(loadedUserPoolDefs.map((def) => ({',
+    '      name: def.name,',
+    '      declaredDefault: def.default,',
+    '      filePath: output.userPoolFiles[def.name],',
+    '    })));',
+    '    resolvedAuthPools = loadedUserPoolDefs.map((def) => ({',
+    '      name: def.name,',
+    '      poolClass: def.poolClass,',
+    '      groups: def.groups,',
+    '      default: defaultPoolName !== null && def.name === defaultPoolName,',
+    '    }));',
+    '  } catch {',
+    '    resolvedAuthPools = null;',
+    '  }',
+    '}',
+  );
+
+  input.taskFilePaths.forEach((taskFile, index): void => {
+    const loader = `loadTask${index}`;
+    const filePath = taskFile.filePath;
+    const name = path.parse(filePath).name;
+    const className = kebabToPascal(name);
+    const missing = `The file does not export a class named "${className}", the PascalCase form of its name.`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    const TaskClass = namespace[${quote(className)}];`,
+      "    if (typeof TaskClass !== 'function') {",
+      `      throw new Error(${quote(missing)});`,
+      '    }',
+      `    const instance = new TaskClass();`,
+      `    output.tasks.push(sdk.readTaskDescriptor(instance, { filePath: ${quote(filePath)}, sourceKind: ${quote(taskFile.sourceKind)}, authPools: resolvedAuthPools }));`,
+      `    output.taskFiles[${quote(name)}] = ${quote(filePath)};`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  for (const loader of loaders) {
+    lines.push(`${loader}();`);
+  }
+  lines.push(`fs.writeFileSync(${quote(input.outputPath)}, JSON.stringify(output), 'utf8');`);
+  // A module may leave a timer or a connection open; the descriptor is
+  // complete, so the child leaves instead of waiting for it.
+  lines.push('process.exit(0);');
+  return `${lines.join('\n')}\n`;
+}
+
+function tailLines(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return lines.slice(-STDERR_TAIL_LINES);
+}
+
+/**
+ * The cloud package: the nearest ancestor of the stores directory that
+ * holds a `package.json`. It is the working directory the descriptor bundle
+ * is built in, so the project's modules resolve their dependencies the way
+ * their own build does.
+ */
+function findCloudPackageDirectory(storesDirectoryPath: string): string {
+  let current = path.resolve(storesDirectoryPath);
+  while (true) {
+    if (existsSync(path.join(current, 'package.json'))) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) {
+      throw new WaldeConfigurationError(
+        `No package.json was found in ${storesDirectoryPath} or in any of its ancestors. The stores directory must live inside the cloud package.`,
+        { storesDirectoryPath },
+      );
+    }
+    current = parent;
+  }
+}
+
+function resolveSdkEntryPath(cloudPackageDirectory: string): string {
+  try {
+    return createRequire(path.join(cloudPackageDirectory, 'package.json')).resolve('@walde.ai/sdk/node');
+  } catch {
+    throw new WaldeConfigurationError(
+      `Cannot resolve @walde.ai/sdk/node from ${cloudPackageDirectory}. ` +
+      'Run the cloud package dependency install (for example `npm install` in dev/cloud) before pushing cloud code.',
+      { cloudPackageDirectory },
+    );
+  }
+}
+
+function runChild(params: {
+  nodeExecutablePath: string;
+  bundlePath: string;
+  outputPath: string;
+  cwd: string;
+  timeoutMs: number;
+}): Promise<ChildOutcome> {
+  return new Promise((resolve, reject): void => {
+    const child = spawn(
+      params.nodeExecutablePath,
+      [params.bundlePath, params.outputPath],
+      { cwd: params.cwd, stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    let stderr = '';
+    let timedOut = false;
+    // The handle is always cleared when the child closes, so it never keeps
+    // the push process alive.
+    const timer = setTimeout((): void => {
+      timedOut = true;
+      child.kill('SIGKILL');
+    }, params.timeoutMs);
+
+    child.stderr?.on('data', (chunk: Buffer): void => {
+      stderr = `${stderr}${chunk.toString('utf8')}`.slice(-STDERR_KEPT_BYTES);
+    });
+    child.on('error', (error: Error): void => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on('close', (exitCode, signal): void => {
+      clearTimeout(timer);
+      resolve({ exitCode, signal, stderrTail: tailLines(stderr).join('\n'), timedOut });
+    });
+  });
+}
+
+function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDescriptorRunOutput {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(outputPath, 'utf8'));
+  } catch {
+    throw new WaldeSystemError(
+      'The cloud code exited without writing the descriptor, so its store, user pool and task declarations could not be read.',
+      undefined,
+      { storesDirectoryPath },
+    );
+  }
+
+  const candidate = parsed as Partial<CloudDescriptorRunOutput>;
+  if (!Array.isArray(candidate.stores) || !Array.isArray(candidate.userPools) || !Array.isArray(candidate.tasks)
+    || candidate.taskFiles === null || typeof candidate.taskFiles !== 'object'
+    || candidate.userPoolFiles === null || typeof candidate.userPoolFiles !== 'object'
+    || !Array.isArray(candidate.failures)) {
+    throw new WaldeSystemError('The descriptor the cloud code wrote is not shaped as a descriptor', undefined, {
+      storesDirectoryPath,
+    });
+  }
+  return {
+    stores: candidate.stores,
+    userPools: candidate.userPools,
+    tasks: candidate.tasks,
+    taskFiles: candidate.taskFiles as Record<string, string>,
+    userPoolFiles: candidate.userPoolFiles as Record<string, string>,
+    failures: candidate.failures,
+  };
+}
+
+/**
+ * `EsbuildCloudDescriptorRunner` evaluates the project's store and task
+ * modules once and reports what they declare. It owns the generated
+ * entry, the esbuild call, the child process and its timeout.
+ *
+ * The evaluation runs where user code already runs — the CLI on a
+ * developer's machine, the tenant's deploy task, the Coder's container — so
+ * it adds no principal and no credential. What changes is when top-level
+ * code runs, so it is isolated: the bundle runs in a child process started
+ * with the executing Node binary, the child receives the path of an output
+ * file, and the parent waits a bounded time. A timeout kills the child and
+ * fails the push; a non-zero exit fails it with the tail of the child's
+ * standard error; what the child prints is ignored.
+ */
+export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
+  constructor(private readonly params: EsbuildCloudDescriptorRunnerParams) {}
+
+  async run(input: CloudDescriptorRunInput): Promise<CloudDescriptorRunOutput> {
+    const cloudPackageDirectory = findCloudPackageDirectory(input.storesDirectoryPath);
+    const sdkEntryPath = resolveSdkEntryPath(cloudPackageDirectory);
+    const tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_DIRECTORY_PREFIX));
+    try {
+      const entryPath = path.join(tempDirectory, 'walde-cloud-descriptor.entry.js');
+      const bundlePath = path.join(tempDirectory, 'walde-cloud-descriptor.bundle.js');
+      const outputPath = path.join(tempDirectory, 'walde-cloud-descriptor.output.json');
+      await fs.writeFile(entryPath, buildEntrySource({
+        sdkEntryPath,
+        outputPath,
+        storeFilePaths: input.storeFilePaths,
+        userPoolFilePaths: input.userPoolFilePaths,
+        taskFilePaths: input.taskFilePaths,
+      }), 'utf8');
+
+      const { build } = await import('esbuild');
+      try {
+        await build({
+          entryPoints: [entryPath],
+          absWorkingDir: cloudPackageDirectory,
+          bundle: true,
+          platform: 'node',
+          format: 'cjs',
+          target: 'node22',
+          outfile: bundlePath,
+          external: ['esbuild'],
+        });
+      } catch (error) {
+        throw new WaldeConfigurationError(
+          `The cloud code could not be compiled to read its store, user pool and task declarations. ${error instanceof Error ? error.message : String(error)}`,
+          { cause: error },
+        );
+      }
+
+      const outcome = await runChild({
+        nodeExecutablePath: this.params.nodeExecutablePath,
+        bundlePath,
+        outputPath,
+        cwd: cloudPackageDirectory,
+        timeoutMs: this.params.timeoutMs,
+      });
+
+      if (outcome.timedOut) {
+        throw new WaldeConfigurationError(
+          `The cloud code did not finish within ${this.params.timeoutMs / 1000} seconds while Walde read its store, user pool and task declarations, so the push stopped it. ` +
+          'A module that hangs or waits when it loads blocks every push; move that work inside the handler.',
+          { timeoutMs: this.params.timeoutMs },
+        );
+      }
+      if (outcome.exitCode !== 0) {
+        const reason = outcome.exitCode === null ? `was terminated by ${String(outcome.signal)}` : `exited with status ${outcome.exitCode}`;
+        const tail = tailLines(outcome.stderrTail);
+        const report = tail.length === 0
+          ? ''
+          : ` Last ${tail.length} line${tail.length === 1 ? '' : 's'} of its error output:\n${tail.join('\n')}`;
+        throw new WaldeConfigurationError(
+          `The cloud code ${reason} before Walde finished reading its store, user pool and task declarations.${report}`,
+          { exitCode: outcome.exitCode, signal: outcome.signal },
+        );
+      }
+
+      return parseOutput(outputPath, input.storesDirectoryPath);
+    } finally {
+      await fs.rm(tempDirectory, { recursive: true, force: true });
+    }
+  }
+}

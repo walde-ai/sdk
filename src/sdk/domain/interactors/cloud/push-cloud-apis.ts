@@ -1,42 +1,63 @@
-import { CloudApiDeployResult } from '@/sdk/domain/entities/cloud-api-deploy-result';
-import { WaldeError, WaldeUnexpectedError } from '@/sdk/domain/errors';
-import { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
-import { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
-import { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
-import { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
-import { Result, err, ok } from '@/std';
+import type { CloudApiDeployResult } from '@/sdk/domain/entities/cloud-api-deploy-result';
+import { WaldeError } from '@/sdk/domain/errors';
+import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
+import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
+import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
+import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
+import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import type { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
+import type { Result } from '@/std';
+import { PushCloudTasks } from './push-cloud-tasks';
 
 export interface PushCloudApisInput {
   siteId: string;
+  /** The handler files to push, each read from the legacy APIs directory. */
   filePaths: string[];
+  /** The store files of the stores directory; empty when the directory is missing. */
+  storeFilePaths: string[];
+  /** The user pool files of the user-pools directory; empty when the directory is missing. */
+  userPoolFilePaths: string[];
+  /**
+   * The stores directory, existing or not. Its cloud package is where the
+   * project's modules are evaluated from.
+   */
+  storesDirectoryPath: string;
 }
 
+/**
+ * `PushCloudApis` is the name the push of cloud code carried while every
+ * task was a Cloud API. It delegates to `PushCloudTasks`, reading every
+ * file it is given as a handler of the legacy APIs directory, so a caller
+ * that names it pushes exactly what it always did.
+ */
 export class PushCloudApis {
+  private readonly push: PushCloudTasks;
+
   constructor(
-    private readonly bundleBuilder: IBundleBuilder,
-    private readonly credentialsProvider: IDeployBucketCredentialsProvider,
-    private readonly uploader: IDeployBucketUploader,
-    private readonly deployTrigger: ICloudApiDeployTrigger
-  ) {}
+    bundleBuilder: IBundleBuilder,
+    credentialsProvider: IDeployBucketCredentialsProvider,
+    uploader: IDeployBucketUploader,
+    deployTrigger: ICloudApiDeployTrigger,
+    descriptorReader: ReadCloudDescriptor,
+    siteEnvironmentRepo?: SiteEnvironmentRepository,
+  ) {
+    this.push = new PushCloudTasks(
+      bundleBuilder,
+      credentialsProvider,
+      uploader,
+      deployTrigger,
+      descriptorReader,
+      siteEnvironmentRepo,
+    );
+  }
 
   async execute(input: PushCloudApisInput): Promise<Result<CloudApiDeployResult, WaldeError>> {
-    try {
-      const bundles = await this.bundleBuilder.build({
-        siteId: input.siteId,
-        filePaths: input.filePaths,
-      });
-      const credentials = await this.credentialsProvider.request(input.siteId);
-      const uploaded = await this.uploader.upload({ bundles, credentials });
-      const result = await this.deployTrigger.trigger({
-        siteId: input.siteId,
-        manifestEtag: uploaded.manifestEtag,
-      });
-      return ok(result);
-    } catch (error) {
-      if (error instanceof WaldeError) {
-        return err(error);
-      }
-      return err(new WaldeUnexpectedError('Cloud API push failed', error as Error));
-    }
+    return await this.push.execute({
+      siteId: input.siteId,
+      taskFiles: input.filePaths.map((filePath) => ({ filePath, sourceKind: 'apis' as const })),
+      storeFilePaths: input.storeFilePaths,
+      userPoolFilePaths: input.userPoolFilePaths,
+      storesDirectoryPath: input.storesDirectoryPath,
+    });
   }
 }

@@ -32,6 +32,9 @@ import { ShareRepository } from '@/sdk/domain/ports/out/share-repository';
 import { ProfileRepository } from '@/sdk/domain/ports/out/profile-repository';
 import { SessionContextRepository } from '@/sdk/domain/ports/out/session-context-repository';
 import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
+import { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
+import { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import { SiteUserPoolRepository } from '@/sdk/domain/ports/out/site-user-pool-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
@@ -82,6 +85,9 @@ interface WaldeAdminConfig {
   profileRepo: ProfileRepository;
   sessionContextRepo: SessionContextRepository;
   usageRepo: UsageRepository;
+  storeAdminRepo: StoreAdminRepository;
+  siteEnvironmentRepo: SiteEnvironmentRepository;
+  siteUserPoolRepo: SiteUserPoolRepository;
 }
 
 export class WaldeAdmin extends Future<never, never> {
@@ -283,5 +289,17 @@ export class WaldeAdmin extends Future<never, never> {
 
   get assetEventRepo(): IAssetEventRepo {
     return this.config.assetEventRepo;
+  }
+
+  get storeAdminRepo(): StoreAdminRepository {
+    return this.config.storeAdminRepo;
+  }
+
+  get siteEnvironmentRepo(): SiteEnvironmentRepository {
+    return this.config.siteEnvironmentRepo;
+  }
+
+  get siteUserPoolRepo(): SiteUserPoolRepository {
+    return this.config.siteUserPoolRepo;
   }
 }

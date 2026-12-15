@@ -1,0 +1,72 @@
+/**
+ * A single issue reported by an input schema validation failure. Structurally
+ * mirrors zod's issue shape (v3 and v4): a `path` of property keys locating the
+ * offending value and a human-readable `message`.
+ */
+export interface WaldeInputIssue {
+  path: ReadonlyArray<PropertyKey>;
+  message: string;
+}
+
+/**
+ * Structural description of a safe-parse result: either a success carrying the
+ * parsed data, or a failure carrying the list of issues.
+ */
+export interface WaldeInputSchemaResult<TInput> {
+  success: boolean;
+  data?: TInput;
+  error?: { issues: ReadonlyArray<WaldeInputIssue> };
+}
+
+/**
+ * Structural type describing any schema object that can validate an `unknown`
+ * input into a `TInput`. Zod v3 and v4 schemas both satisfy this shape
+ * structurally, so the SDK never depends on zod: the safe-parse call always
+ * executes against the zod copy installed in the user's cloud package.
+ */
+export type WaldeInputSchema<TInput> = {
+  safeParse(input: unknown): WaldeInputSchemaResult<TInput>;
+};
+
+export interface WaldeInputBuilder {
+  /** A schema for a Task that takes no input: accepts `undefined` and refuses everything else. */
+  none(): WaldeInputSchema<undefined>;
+  /** A schema that performs no structural validation and types the input as `unknown`. */
+  unknown(): WaldeInputSchema<unknown>;
+}
+
+const NO_INPUT_MESSAGE = 'Expected no input (undefined)';
+
+function refused(message: string): WaldeInputSchemaResult<never> {
+  return {
+    success: false,
+    error: { issues: [Object.freeze({ path: Object.freeze([]) as ReadonlyArray<PropertyKey>, message })] },
+  };
+}
+
+/**
+ * Authoring helpers for the `inputSchema` of a Task, so a Task that takes no
+ * payload declares one without importing a schema library. They follow the
+ * shape of `WaldeEnv` and `WaldeStore.grant()`: a zero-dependency descriptor the
+ * platform validates at run time.
+ */
+export const WaldeInput: WaldeInputBuilder = Object.freeze({
+  none(): WaldeInputSchema<undefined> {
+    return Object.freeze({
+      safeParse(rawInput: unknown): WaldeInputSchemaResult<undefined> {
+        if (rawInput === undefined) {
+          return { success: true, data: undefined };
+        }
+        return refused(NO_INPUT_MESSAGE);
+      },
+    });
+  },
+
+  unknown(): WaldeInputSchema<unknown> {
+    return Object.freeze({
+      safeParse(rawInput: unknown): WaldeInputSchemaResult<unknown> {
+        return { success: true, data: rawInput };
+      },
+    });
+  },
+});

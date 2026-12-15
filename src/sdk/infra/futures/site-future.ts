@@ -14,10 +14,18 @@ import { ContentIterator } from './content-iterator';
 import { UiFuture } from './ui-future';
 import { AssetFuture } from './asset-future';
 import { AssetManifestFuture } from './asset-manifest-future';
+import { SiteAssetManifestReader } from '@/sdk/infra/adapters/site-asset-manifest-reader';
+import { SiteRecordOriginSource } from '@/sdk/infra/adapters/site-record-origin-source';
+import { globalFetch } from '@/sdk/infra/adapters/http-request-handler';
+import { AssetManifestDtoMapper } from '@/sdk/infra/mappers/dto/asset-manifest-dto-mapper';
 import { AssetUploadFolderFuture } from './asset-upload-folder-future';
 import { CacheInvalidationFuture } from './cache-invalidation-future';
 import { WaldeConfigurationError, WaldeValidationError } from '@/sdk/domain/errors';
 import { SiteCloudFuture } from './site-cloud-future';
+import { SiteStoresFuture } from './site-stores-future';
+import { SiteUserPoolsFuture } from './site-user-pools-future';
+import { SiteUserPoolFuture } from './site-user-pool-future';
+import { SiteEnvironmentFuture } from './site-environment-future';
 
 const INITIAL_POLL_INTERVAL_MS = 1000;
 const MAX_POLL_INTERVAL_MS = 180 * 1000;
@@ -243,6 +251,7 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
       parent: this.parent,
       siteId: this.siteId,
       assetKey: params.key,
+      sitesRepo: this.sitesRepo,
       assetUploadCredentialsRepo: this.parent.assetUploadCredentialsRepo,
       s3AssetFilesRepoFactory: this.parent.s3AssetFilesRepoFactory,
       assetEventRepo: this.parent.assetEventRepo
@@ -259,7 +268,10 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
     if (!this.siteId) {
       throw new WaldeConfigurationError('Site ID required for asset operations');
     }
-    return new AssetManifestFuture(this.sitesRepo, this.siteId);
+    return new AssetManifestFuture(
+      new SiteAssetManifestReader(new SiteRecordOriginSource(this.sitesRepo, this.siteId), globalFetch),
+      new AssetManifestDtoMapper()
+    );
   }
 
   invalidateCache(): CacheInvalidationFuture {
@@ -279,6 +291,47 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
     }
     return new SiteCloudFuture({
       parent: this.parent,
+      siteId: this.siteId,
+    });
+  }
+
+  stores(): SiteStoresFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for store operations');
+    }
+    return new SiteStoresFuture({
+      storeAdminRepo: this.parent.storeAdminRepo,
+      siteId: this.siteId,
+    });
+  }
+
+  userPools(): SiteUserPoolsFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for user pool operations');
+    }
+    return new SiteUserPoolsFuture({
+      sitesRepo: this.sitesRepo,
+      siteId: this.siteId,
+    });
+  }
+
+  userPool(params: { name: string }): SiteUserPoolFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for user pool operations');
+    }
+    return new SiteUserPoolFuture({
+      repo: this.parent.siteUserPoolRepo,
+      siteId: this.siteId,
+      poolName: params.name,
+    });
+  }
+
+  environment(): SiteEnvironmentFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for environment operations');
+    }
+    return new SiteEnvironmentFuture({
+      siteEnvironmentRepo: this.parent.siteEnvironmentRepo,
       siteId: this.siteId,
     });
   }

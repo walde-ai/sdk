@@ -1,16 +1,38 @@
 import { SNSClient } from '@aws-sdk/client-sns';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { bindApiCallerReader } from '@/sdk/domain/entities/api-caller-slot';
+import { bindWaldeHandlerCloudFactory } from '@/sdk/domain/entities/grant/handler-cloud-binding';
+import type { WaldeGrantSet } from '@/sdk/domain/entities/grant/walde-grant-set';
+import type { IApiCallerContext } from '@/sdk/domain/ports/out/api-caller-context';
+import {
+  getActiveConfigurationSource,
+  setActiveConfigurationSource,
+  type IConfigurationSource,
+} from '@/sdk/domain/ports/out/configuration-source';
 import { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
+import type { IWaldeHandlerCloud } from '@/sdk/domain/ports/out/handler-cloud-factory';
+import type { IUserPoolConfigSource } from '@/sdk/domain/ports/out/user-pool-config-source';
+import type { IUserPoolKeySource } from '@/sdk/domain/ports/out/user-pool-key-source';
 import {
   IWaldeCloudConfigSource,
   WaldeCloudLoadedConfig,
 } from '@/sdk/domain/ports/out/walde-cloud-config-source';
+import type { IStoreEngineFactory } from '@/sdk/domain/ports/out/store-engine';
+import type { IUserPoolAdminEngineFactory } from '@/sdk/domain/ports/out/user-pool-admin-engine';
+import { CognitoJwksKeySource } from '@/sdk/infra/adapters/auth/cognito-jwks-key-source';
+import { EnvUserPoolConfigSource } from '@/sdk/infra/adapters/auth/env-user-pool-config-source';
+import { NodeApiCallerContext } from '@/sdk/infra/adapters/auth/node-api-caller-context';
 import { ConsoleEventPublisher } from '@/sdk/infra/adapters/console-event-publisher';
 import { EnvWaldeCloudConfigSource } from '@/sdk/infra/adapters/env-walde-cloud-config-source';
+import { LambdaConfigurationSource } from '@/sdk/infra/adapters/lambda-configuration-source';
 import { SnsEventPublisher } from '@/sdk/infra/adapters/sns-event-publisher';
+import { DynamoDBStoreEngineFactory } from '@/sdk/infra/adapters/store/dynamodb-store-engine-factory';
+import { CognitoUserPoolAdminEngineFactory } from '@/sdk/infra/adapters/user-pool/cognito-user-pool-admin-engine-factory';
+import { EnvUserPoolDirectory } from '@/sdk/infra/adapters/user-pool/env-user-pool-directory';
 import { LOCAL_NOTIFICATION_TOPIC_ARN } from '@/sdk/infra/dev/local-notification-relay';
-import { WaldeCloud } from '@/sdk/infra/futures/walde-cloud-future';
+import { WaldeCloudRelay } from '@/sdk/infra/futures/walde-cloud-future';
 import type { WaldeCloudResolved } from '@/sdk/infra/futures/walde-cloud-future';
+import { WaldeHandlerCloud } from '@/sdk/infra/futures/walde-handler-cloud';
 
 export interface WaldeCloudConfig {
   topicArn?: string;
@@ -18,50 +40,106 @@ export interface WaldeCloudConfig {
   publisher?: IEventPublisher;
 }
 
-/**
- * The default source the no-argument `MakeWaldeCloud()` loads its
- * notification configuration from: the environment adapter, which reads
- * the deploy-path-injected `WALDE_NOTIFICATION_TOPIC_ARN` /
- * `WALDE_TENANT_ID` and reports a missing or empty value as `undefined`
- * (surfaced as a {@link WaldeConfigurationError} below).
- */
-let defaultConfigSource: IWaldeCloudConfigSource = new EnvWaldeCloudConfigSource();
+export interface WaldeAuthSources {
+  readonly configSource: IUserPoolConfigSource;
+  readonly keySource: IUserPoolKeySource;
+}
+
+// Install the Lambda runtime configuration source as the default in Node.
+setActiveConfigurationSource(new LambdaConfigurationSource());
+
+// Bind the Node AsyncLocalStorage caller context so `this.user()` reads the
+// running request's verified caller in Lambdas and under `walde dev`.
+const defaultApiCallerContext = new NodeApiCallerContext();
+bindApiCallerReader(() => defaultApiCallerContext.current());
+
+export function getDefaultApiCallerContext(): IApiCallerContext {
+  return defaultApiCallerContext;
+}
+
+function createDeployedAuthSources(): WaldeAuthSources {
+  return {
+    configSource: new EnvUserPoolConfigSource(() => process.env.WALDE_USER_POOLS),
+    keySource: new CognitoJwksKeySource({
+      fetchFn: (input, init) => globalThis.fetch(input, init),
+      nowMs: () => Date.now(),
+    }),
+  };
+}
+
+let defaultAuthSources: WaldeAuthSources = createDeployedAuthSources();
 
 /**
- * Composition seam for the notification configuration source. The local
- * dev server (`WaldeDevServer`, booted by `walde dev`) calls this with
- * the local sentinel source ({@link LocalWaldeCloudConfigSource}) before
- * any user handler module loads, so a handler's no-argument
- * `MakeWaldeCloud()` resolves the local relay without any of the
- * environment-loading code running. Package-internal: the SDK's public
- * entry points do not expose it.
+ * Composition seam for Cloud API runtime auth verification (`WALDE_USER_POOLS`
+ * and Cognito JWKS in AWS Lambda; local pool identity and in-process signing
+ * keys under `walde dev`). Package-internal.
  */
+export function setDefaultWaldeAuthSources(sources: WaldeAuthSources): void {
+  defaultAuthSources = sources;
+}
+
+export function getDefaultWaldeAuthSources(): WaldeAuthSources {
+  return defaultAuthSources;
+}
+
+export function resetDefaultWaldeAuthSources(): void {
+  defaultAuthSources = createDeployedAuthSources();
+}
+
+let defaultConfigSource: IWaldeCloudConfigSource = new EnvWaldeCloudConfigSource();
+
 export function setDefaultWaldeCloudConfigSource(source: IWaldeCloudConfigSource): void {
   defaultConfigSource = source;
 }
 
+let defaultStoreEngineFactory: IStoreEngineFactory = new DynamoDBStoreEngineFactory();
+
+export function setDefaultWaldeStoreEngineFactory(factory: IStoreEngineFactory): void {
+  defaultStoreEngineFactory = factory;
+}
+
+function createDeployedUserPoolAdminEngineFactory(): IUserPoolAdminEngineFactory {
+  return new CognitoUserPoolAdminEngineFactory({
+    directory: new EnvUserPoolDirectory(() => process.env.WALDE_USER_POOLS),
+  });
+}
+
+let defaultUserPoolAdminEngineFactory: IUserPoolAdminEngineFactory =
+  createDeployedUserPoolAdminEngineFactory();
+
+export function setDefaultWaldeUserPoolAdminEngineFactory(
+  factory: IUserPoolAdminEngineFactory,
+): void {
+  defaultUserPoolAdminEngineFactory = factory;
+}
+
+export function resetDefaultWaldeUserPoolAdminEngineFactory(): void {
+  defaultUserPoolAdminEngineFactory = createDeployedUserPoolAdminEngineFactory();
+}
+
+// Bind the handler-cloud factory at module load so `this.cloud()` resolves
+// through the active store and user-pool admin engine factories in Lambdas
+// and under `walde dev`.
+bindWaldeHandlerCloudFactory({
+  create: (grants: WaldeGrantSet): IWaldeHandlerCloud =>
+    new WaldeHandlerCloud(
+      grants,
+      (): IStoreEngineFactory => defaultStoreEngineFactory,
+      (): IUserPoolAdminEngineFactory => defaultUserPoolAdminEngineFactory,
+    ),
+});
+
 /**
- * Build a backend-only {@link WaldeCloud} SDK entity.
- *
- * With no config, it loads `WALDE_NOTIFICATION_TOPIC_ARN` and
- * `WALDE_TENANT_ID` from the default configuration source (the
- * environment adapter — the deploy path injects both into every user
- * Cloud Lambda; an empty string is treated as missing →
- * {@link WaldeConfigurationError}). With config it accepts an optional
- * `topicArn`, `tenantId`, and a custom {@link IEventPublisher}, all of
- * which win over whatever the source carries.
- *
- * Local development: when the resolved topic ARN is the sentinel carried
- * by the locally injected source ({@link LOCAL_NOTIFICATION_TOPIC_ARN}),
- * the publish is routed to the log-based {@link ConsoleEventPublisher}
- * instead of SNS, so the documented no-argument form works unchanged
- * under `walde dev`.
- *
- * Both resolve to `Result<void, WaldeError>` at the terminal future. The
- * producer is the user-authored backend Cloud Lambda, which calls
- * `MakeWaldeCloud()` to publish directly to its site topic.
+ * Composition seam for the runtime configuration source (`this.env`,
+ * `MakeWaldeCloud().variable`, `secret`, and `load`). The dev server calls
+ * this with `LocalConfigurationSource` before any user handler module loads.
+ * Package-internal: the SDK's public entry points do not expose it.
  */
-export function MakeWaldeCloud(config?: WaldeCloudConfig): WaldeCloud {
+export function setDefaultWaldeConfigurationSource(source: IConfigurationSource): void {
+  setActiveConfigurationSource(source);
+}
+
+export function MakeWaldeCloud(config?: WaldeCloudConfig): WaldeCloudRelay {
   const publisherResolver = (): WaldeCloudResolved => {
     const loaded: WaldeCloudLoadedConfig = defaultConfigSource.load();
     const topicArn = config?.publisher ? '__injected-publisher__' : config?.topicArn ?? loaded.topicArn ?? '';
@@ -87,5 +165,8 @@ export function MakeWaldeCloud(config?: WaldeCloudConfig): WaldeCloud {
     return { publisher, tenantId };
   };
 
-  return new WaldeCloud(publisherResolver);
+  return new WaldeCloudRelay(
+    publisherResolver,
+    (): IConfigurationSource => getActiveConfigurationSource(),
+  );
 }

@@ -1,0 +1,75 @@
+import type { TaskKind } from '@/sdk/domain/entities/task-context';
+import type { BaseTriggerSource } from '@/sdk/domain/entities/task-invocation';
+import type { ITaskContextProvider } from '@/sdk/domain/ports/out/task-context-provider';
+import type { ITaskCallerGate } from '@/sdk/domain/ports/out/task-caller-gate';
+import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
+import { WaldeTask } from '@/sdk/domain/entities/task';
+import { DefaultInvocationAdapterRegistryFactory } from '@/sdk/infra/runtime/default-invocation-adapter-registry';
+import { JsonTaskLogger } from '@/sdk/infra/runtime/json-task-logger';
+import { nodeTaskContextProvider } from '@/sdk/infra/runtime/node-task-context-provider';
+import { TaskRuntime } from '@/sdk/infra/runtime/task-runtime';
+import type { RuntimeTaskInstance, TaskCloudFactory, TaskLoggerFactory } from '@/sdk/infra/runtime/task-runtime';
+import type { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
+import { ApiCallerGate } from '@/sdk/infra/runtime/api-caller-gate';
+import { MakeWaldeCloud } from '@/sdk/make-walde-cloud';
+
+/** The pieces of the runtime a composition root may replace; each defaults to the Node production one. */
+export interface TaskHandlerDependencies<TSource extends BaseTriggerSource<string>> {
+  readonly adapters?: InvocationAdapterRegistry<TSource>;
+  readonly contextProvider?: ITaskContextProvider;
+  readonly callerGate?: ITaskCallerGate;
+  readonly loggerFactory?: TaskLoggerFactory;
+  readonly cloudFactory?: TaskCloudFactory;
+}
+
+export interface TaskHandlerOptions<TSource extends BaseTriggerSource<string>> extends TaskHandlerDependencies<TSource> {
+  /** The name the Task is deployed and logged under: its file's name. */
+  readonly taskName: string;
+  /** The kind read for an instance that declares none, as a duck-typed class does not. */
+  readonly defaultTaskKind: TaskKind;
+  /** The project's user pool classes, which the production caller gate verifies callers against; empty when it declares none. */
+  readonly userPools: readonly WaldeUserPoolClass[];
+}
+
+/**
+ * The entry point of a deployed Task's Lambda: the bundle exports its
+ * `handle` as the function handler. Every event goes through the task
+ * runtime and comes back through the adapter that decoded it, so a Lambda
+ * serves every trigger its Task declares without the bundle knowing any of
+ * them.
+ */
+export class WaldeTaskHandler<TSource extends BaseTriggerSource<string> = BaseTriggerSource<string>> {
+  constructor(private readonly runtime: TaskRuntime<unknown, unknown, TSource>) {}
+
+  handle(rawEvent: unknown): Promise<unknown> {
+    return this.runtime.handle(rawEvent);
+  }
+}
+
+/**
+ * Wraps a Task instance in its Lambda handler. The bundle builder generates
+ * the call with the Task's name and the kind the push read; the defaults are
+ * the production ones — the HTTP adapter, the Node context provider, the
+ * caller gate over the project's user pools, the JSON logger, and `MakeWaldeCloud()` as the
+ * outbound surface.
+ */
+export function createTaskHandler<TSource extends BaseTriggerSource<string> = BaseTriggerSource<string>>(
+  task: WaldeTask<unknown, unknown, TSource> | RuntimeTaskInstance,
+  options: TaskHandlerOptions<TSource>,
+): WaldeTaskHandler<TSource> {
+  const runtime = new TaskRuntime<unknown, unknown, TSource>(
+    task,
+    {
+      adapters: options.adapters
+        // The default registry serves the production trigger kinds; a caller
+        // that names another source supplies its own adapters.
+        ?? (new DefaultInvocationAdapterRegistryFactory().create() as unknown as InvocationAdapterRegistry<TSource>),
+      contextProvider: options.contextProvider ?? nodeTaskContextProvider,
+      callerGate: options.callerGate ?? new ApiCallerGate(options.userPools),
+      loggerFactory: options.loggerFactory ?? ((binding) => new JsonTaskLogger(binding)),
+      cloudFactory: options.cloudFactory ?? (() => MakeWaldeCloud()),
+    },
+    { taskName: options.taskName, defaultTaskKind: options.defaultTaskKind },
+  );
+  return new WaldeTaskHandler(runtime);
+}

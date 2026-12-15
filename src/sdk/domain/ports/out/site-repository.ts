@@ -1,5 +1,6 @@
 import { Site } from '@/sdk/domain/entities';
 import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
+import type { SiteUserPool } from '@/sdk/domain/entities/site-user-pool';
 
 /**
  * Reason the associate-certificates operation reported a given outcome.
@@ -65,4 +66,9 @@ export interface SiteRepository {
    * never cleared.
    */
   setDefaultLocale(siteId: string, locale: Locale): Promise<Site>;
+
+  /**
+   * Lists the deployed user pools recorded for a site (`GET /v1/sites/{id}/user-pools`).
+   */
+  listUserPools(siteId: string): Promise<SiteUserPool[]>;
 }

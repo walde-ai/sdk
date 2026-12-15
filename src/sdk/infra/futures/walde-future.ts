@@ -1,10 +1,20 @@
 import { Future } from '@/std/domain/entities/future';
-import { Result, ok, err } from '@/std/domain/entities/result';
+import { Result, ok } from '@/std/domain/entities/result';
 import { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
+import { FrontendAssetManifestReader } from '@/sdk/infra/adapters/frontend-asset-manifest-reader';
+import { AssetManifestDtoMapper } from '@/sdk/infra/mappers/dto/asset-manifest-dto-mapper';
 import { ManifestDtoMapper } from '@/sdk/infra/mappers/dto/manifest-dto-mapper';
 import { FrontendContentDtoMapper } from '@/sdk/infra/mappers/dto/frontend-content-dto-mapper';
+import { AssetKeySource, assetKeyOf } from '@/sdk/domain/entities/asset-preview';
+import type { DefaultUserPoolName, UserPoolName } from '@/sdk/domain/entities/user-pool-auth-types';
+import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
+import { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
+import { AssetManifestFuture } from './asset-manifest-future';
+import type { AuthDependencies } from './auth-dependencies';
+import { AuthFuture } from './auth-future';
 import { ManifestFuture } from './manifest-future';
 import { FrontendContentsFuture } from './frontend-contents-future';
+import { FrontendAssetFuture } from './frontend-asset-future';
 import { CloudFuture } from './cloud-api-future';
 
 /**
@@ -15,7 +25,10 @@ export class WaldeFuture extends Future<WaldeFuture, never> {
     private readonly httpClient: FrontendHttpClient,
     private readonly cloudHttpClient: FrontendHttpClient,
     private readonly manifestMapper: ManifestDtoMapper,
-    private readonly contentMapper: FrontendContentDtoMapper
+    private readonly contentMapper: FrontendContentDtoMapper,
+    private readonly siteOrigin: SiteOriginSource,
+    private readonly authDependencies: AuthDependencies,
+    private readonly cloudApiTokenSource: ICloudApiTokenSource
   ) {
     super({ parent: undefined as never });
   }
@@ -47,11 +60,45 @@ export class WaldeFuture extends Future<WaldeFuture, never> {
   }
 
   /**
+   * An asset of the site, by key or as the content part of a `file` or
+   * `image` field: the chain whose `previews()` and `preview({ box })` answer
+   * where the platform's derived renditions of a PDF live. The addresses are
+   * built from the configured site origin, so neither performs any I/O.
+   */
+  asset(source: AssetKeySource): FrontendAssetFuture {
+    return new FrontendAssetFuture({ siteOrigin: this.siteOrigin, assetKey: assetKeyOf(source) });
+  }
+
+  /**
+   * The site's public asset manifest — the asset twin of `manifest()`: every
+   * asset with the state and pixel size of its preview renditions, read
+   * through the site-origin HTTP client from the configured origin.
+   */
+  assets(): AssetManifestFuture {
+    return new AssetManifestFuture(
+      new FrontendAssetManifestReader(this.siteOrigin, this.cloudHttpClient),
+      new AssetManifestDtoMapper()
+    );
+  }
+
+  /**
    * Access user-defined cloud API endpoints.
    * Returns a CloudFuture whose api() method exposes all APIs registered
    * via WaldeApiRegistry.
    */
   cloud(): CloudFuture {
-    return new CloudFuture(this.cloudHttpClient);
+    return new CloudFuture(this.cloudHttpClient, this.cloudApiTokenSource);
+  }
+
+  /**
+   * Access frontend user-pool authentication flows (sign-up, confirmation,
+   * SRP sign-in, password recovery, and session management). Call without
+   * arguments for the site's default pool, or pass a declared kebab-case pool
+   * name.
+   */
+  auth(): AuthFuture<DefaultUserPoolName>;
+  auth<P extends UserPoolName>(pool: P): AuthFuture<P>;
+  auth(pool?: string): AuthFuture<any> {
+    return new AuthFuture(this.authDependencies, pool);
   }
 }

@@ -4,7 +4,7 @@ import {
   NotificationTarget,
 } from '@/sdk/domain/entities/notification-target';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
-import type { WaldeCloud } from './walde-cloud-future';
+import type { WaldeCloudRelay } from './walde-cloud-future';
 import { NotificationTargetFuture } from './notification-push-future';
 
 export interface NotificationParams {
@@ -18,8 +18,8 @@ export interface NotificationParams {
  * returns a {@link NotificationTargetFuture}, whose `.push()` yields the
  * terminal publish future. It is an intermediate builder.
  */
-export class NotificationFuture extends Future<void, WaldeCloud> {
-  constructor(parent: WaldeCloud, private readonly params: NotificationParams) {
+export class NotificationFuture extends Future<void, WaldeCloudRelay> {
+  constructor(parent: WaldeCloudRelay, private readonly params: NotificationParams) {
     super({ parent });
   }
 

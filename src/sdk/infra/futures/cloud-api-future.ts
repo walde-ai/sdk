@@ -1,7 +1,11 @@
 import { WaldeNetworkError } from '@/sdk/domain/errors';
+import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
 import { Future, Result, err, ok } from '@/std';
 import { WaldeApiRegistry } from '@/sdk/domain/entities/api';
+
+const UNAUTHORIZED_CALL_MESSAGE =
+  'Unauthorized: a valid session is required to call this API.';
 
 /**
  * Mapped type over WaldeApiRegistry. For each registered key K, exposes a
@@ -50,18 +54,24 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
     private readonly httpClient: FrontendHttpClient,
     private readonly apiName: string,
     private readonly input: unknown,
-    private readonly useGet: boolean
+    private readonly useGet: boolean,
+    private readonly tokenSource: ICloudApiTokenSource
   ) {
     super({ parent: undefined as never });
   }
 
   async resolve(): Promise<Result<TOutput, string>> {
     try {
-      const endpoint = `/_walde/api/${toKebabCase(this.apiName)}`;
+      const kebabName = toKebabCase(this.apiName);
+      const endpoint = `/_walde/api/${kebabName}`;
+      const tokenOption = await this.tokenSource.getToken(kebabName);
+      const headers = tokenOption.isSome()
+        ? { Authorization: `Bearer ${tokenOption.value}` }
+        : undefined;
       const response =
         this.useGet
-          ? await this.httpClient.get<CloudApiResponse<TOutput>>(endpoint)
-          : await this.httpClient.post<CloudApiResponse<TOutput>>(endpoint, this.input);
+          ? await this.httpClient.get<CloudApiResponse<TOutput>>(endpoint, headers)
+          : await this.httpClient.post<CloudApiResponse<TOutput>>(endpoint, this.input, headers);
       const metadataError = readMetadataError(response);
       if (metadataError) {
         return err(metadataError);
@@ -78,6 +88,9 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
         if (metadataError) {
           return err(metadataError);
         }
+        if (details?.statusCode === 401) {
+          return err(UNAUTHORIZED_CALL_MESSAGE);
+        }
         return err(error.message);
       }
       return err(error instanceof Error ? error.message : String(error));
@@ -92,7 +105,10 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
  * Any property access returns a function that, when called, returns a
  * CloudApiCallFuture instance.
  */
-export function createCloudApiFuture(httpClient: FrontendHttpClient): CloudApiFuture {
+export function createCloudApiFuture(
+  httpClient: FrontendHttpClient,
+  tokenSource: ICloudApiTokenSource
+): CloudApiFuture {
   return new Proxy({} as CloudApiFuture, {
     get(_target, prop) {
       if (typeof prop !== 'string') {
@@ -101,7 +117,7 @@ export function createCloudApiFuture(httpClient: FrontendHttpClient): CloudApiFu
       return (...args: unknown[]): CloudApiCallFuture<unknown> => {
         const useGet = args.length === 0;
         const input = useGet ? undefined : args[0];
-        return new CloudApiCallFuture<unknown>(httpClient, prop, input, useGet);
+        return new CloudApiCallFuture<unknown>(httpClient, prop, input, useGet, tokenSource);
       };
     },
   });
@@ -112,12 +128,15 @@ export function createCloudApiFuture(httpClient: FrontendHttpClient): CloudApiFu
  * namespace on WaldeFuture. Exposes api() which returns a CloudApiFuture.
  */
 export class CloudFuture extends Future<CloudFuture, never> {
-  constructor(private readonly httpClient: FrontendHttpClient) {
+  constructor(
+    private readonly httpClient: FrontendHttpClient,
+    private readonly tokenSource: ICloudApiTokenSource
+  ) {
     super({ parent: undefined as never });
   }
 
   api(): CloudApiFuture {
-    return createCloudApiFuture(this.httpClient);
+    return createCloudApiFuture(this.httpClient, this.tokenSource);
   }
 
   async resolve(): Promise<Result<CloudFuture, never>> {

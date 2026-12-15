@@ -3,13 +3,112 @@ export { MakeWalde } from './sdk/make-walde';
 export { MakeWaldeAdmin } from './sdk/make-walde-admin';
 export { MakeWaldeCloud } from './sdk/make-walde-cloud';
 export type { WaldeCloudConfig } from './sdk/make-walde-cloud';
+export type { WaldeCloudRelay } from './sdk/infra/futures/walde-cloud-future';
 export { MakeWaldeWorkspace } from './sdk/make-walde-workspace';
+export { CloudWorkspaceFuture, LegacyAccessFuture } from './sdk/infra/futures/cloud-workspace-future';
+export type { CloudWorkspaceParams } from './sdk/infra/futures/cloud-workspace-future';
+export {
+  UserPoolWorkspaceFuture,
+  ScaffoldUserPoolFuture,
+} from './sdk/infra/futures/user-pool-workspace-future';
+export type { UserPoolWorkspaceParams } from './sdk/infra/futures/user-pool-workspace-future';
+export {
+  UserPoolsWorkspaceFuture,
+  SyncUserPoolRegistriesFuture,
+  ListLocalUserPoolsFuture,
+} from './sdk/infra/futures/user-pools-workspace-future';
+export type { UserPoolsWorkspaceParams } from './sdk/infra/futures/user-pools-workspace-future';
+export {
+  LocalUserPoolFuture,
+  LocalUserPoolUsersFuture,
+  LocalUserPoolUserFuture,
+  LocalUserPoolUserDraftFuture,
+  LocalUserPoolUserGroupFuture,
+  LocalUserPoolCreateFuture,
+  LocalUserPoolGroupAddFuture,
+  LocalUserPoolGroupRemoveFuture,
+  LocalUserPoolDisableFuture,
+  LocalUserPoolEnableFuture,
+  LocalUserPoolResetPasswordFuture,
+  LocalUserPoolDeleteFuture,
+} from './sdk/infra/futures/local-user-pool-future';
+export type { LocalUserPoolWorkspaceParams } from './sdk/infra/futures/local-user-pool-future';
+export type { IUserPoolAdminLog } from './sdk/infra/dev/local-file-user-pool-admin-engine';
+export type { LegacyStoreAccessFinding } from './sdk/domain/interactors/workspace/find-legacy-store-access';
 export { WaldeDevServer } from './sdk/infra/dev/walde-dev-server';
+export type { WaldeDevServerParams } from './sdk/infra/dev/walde-dev-server';
+export {
+  LOCAL_USER_POOL_API_VERSION,
+  LocalUserPoolStore,
+} from './sdk/infra/dev/local-user-pool-store';
+export { SrpVerifierFactory } from './sdk/domain/entities/auth/srp-verifier-factory';
+export type {
+  SrpVerifier,
+  CreateSrpVerifierInput,
+  CreateSrpVerifierWithSaltInput,
+} from './sdk/domain/entities/auth/srp-verifier-factory';
+export { WebCryptoSrpCrypto } from './sdk/infra/adapters/auth/web-crypto-srp-crypto';
+export type { ISrpCrypto } from './sdk/domain/ports/out/srp-crypto';
+export { LocalUserPoolIdentity } from './sdk/infra/dev/auth/local-user-pool-identity';
+export type { LocalUserPoolIdentityParams } from './sdk/infra/dev/auth/local-user-pool-identity';
+export {
+  LOCAL_SIGNING_KEYS_API_VERSION,
+  LocalSigningKeys,
+} from './sdk/infra/dev/auth/local-signing-keys';
+export type {
+  LocalSigningKeysParams,
+  LocalPublicJwk,
+  LocalJwksDocument,
+  LocalSigningKeyMaterial,
+} from './sdk/infra/dev/auth/local-signing-keys';
+export type {
+  LocalUserPoolMetadata,
+  LocalUserPoolGroupEntry,
+  LocalUserPoolAttributeEntry,
+  LocalUserPoolUserRecord,
+  LocalUserPoolUserStatus,
+  LocalUserPoolPendingCode,
+  LocalUserPoolTotp,
+  LocalUserPoolSession,
+  CreateLocalUserInput,
+} from './sdk/infra/dev/local-user-pool-store';
 export type { WaldeConfig } from './sdk/make-walde';
 export type { WaldeAdminConfig } from './sdk/make-walde-admin';
 
 // Backend notification publisher (node-only: AWS SDK)
 export { SnsEventPublisher } from './sdk/infra/adapters/sns-event-publisher';
+
+// The store data plane (spec issues/2026-12-05-walde-store, part 2),
+// node-only: the four terminal futures `this.cloud().store(...)` exposes and
+// the error an engine failure resolves to. The authoring surface of a store
+// (`WaldeStore`, `WaldeStoreVersion`, the grants) rides the shared barrel
+// instead.
+export { WaldeStoreEngineError } from './sdk/domain/errors/walde-store-engine-error';
+export { WaldeUserPoolEngineError } from './sdk/domain/errors/walde-user-pool-engine-error';
+export { StoreFuture } from './sdk/infra/futures/store-future';
+export { StorePutFuture } from './sdk/infra/futures/store-put-future';
+export { StoreGetFuture } from './sdk/infra/futures/store-get-future';
+export { StoreDeleteFuture } from './sdk/infra/futures/store-delete-future';
+export { StoreScanFuture } from './sdk/infra/futures/store-scan-future';
+export { UserPoolFuture } from './sdk/infra/futures/user-pool-future';
+export { UserPoolUserFuture } from './sdk/infra/futures/user-pool-user-future';
+export { UserPoolUserDraftFuture } from './sdk/infra/futures/user-pool-user-draft-future';
+export { UserPoolUserGroupFuture } from './sdk/infra/futures/user-pool-user-group-future';
+export { UserPoolGroupFuture } from './sdk/infra/futures/user-pool-group-future';
+export { UserPoolUsersFuture } from './sdk/infra/futures/user-pool-users-future';
+export { UserPoolGetFuture } from './sdk/infra/futures/user-pool-get-future';
+export { UserPoolListFuture } from './sdk/infra/futures/user-pool-list-future';
+export { UserPoolCreateFuture } from './sdk/infra/futures/user-pool-create-future';
+export { UserPoolUpdateFuture } from './sdk/infra/futures/user-pool-update-future';
+export { UserPoolGroupAddFuture } from './sdk/infra/futures/user-pool-group-add-future';
+export { UserPoolGroupRemoveFuture } from './sdk/infra/futures/user-pool-group-remove-future';
+export { UserPoolDisableFuture } from './sdk/infra/futures/user-pool-disable-future';
+export { UserPoolEnableFuture } from './sdk/infra/futures/user-pool-enable-future';
+export { UserPoolSignOutFuture } from './sdk/infra/futures/user-pool-sign-out-future';
+export { UserPoolResetPasswordFuture } from './sdk/infra/futures/user-pool-reset-password-future';
+export { UserPoolDeleteFuture } from './sdk/infra/futures/user-pool-delete-future';
+export type { StoreKeyOf, StorePutKeyOf, StoreDocumentOf } from './sdk/infra/futures/store-future';
+export type { StorePage } from './sdk/domain/ports/in/store-operations';
 
 // Local-dev notification relay stand-in (node-only: console) and the local
 // relay's sentinel values, exposed so tests and tooling can reference the
@@ -28,6 +127,16 @@ export type { IWebSocketClient } from './sdk/domain/ports/in/web-socket-client';
 // Re-export everything from SDK for Node.js
 export * from './sdk';
 
+// Asset previews — the derived renditions of a PDF asset and the public
+// asset manifest that describes them (spec
+// issues/2026-12-03-pdf-preview-auto-generation). The barrel carries them;
+// they are named here too so the node surface states its own. Types only.
+export type { AssetPreview, AssetPreviews, AssetPreviewBox, AssetKeySource } from './sdk/domain/entities/asset-preview';
+export type { AssetManifest, AssetManifestEntry, AssetPreviewState, AssetPreviewReason, AssetPreviewRendition } from './sdk/domain/entities/asset-manifest';
+export type { AssetManifestFuture } from './sdk/infra/futures/asset-manifest-future';
+export type { AssetPreviewFuture, AssetPreviewsFuture } from './sdk/infra/futures/asset-preview-future';
+export type { FrontendAssetFuture } from './sdk/infra/futures/frontend-asset-future';
+
 // Mediation vocabulary (browser entry owns it; re-exported here so
 // node-resolved consumers — tests, tooling — reach the same types)
 export type { CommandDescriptor, CommandOperation } from './sdk/domain/entities/command-descriptor';
@@ -38,9 +147,49 @@ export type { MediableFuture } from './sdk/domain/ports/in/mediable-future';
 export type { ChatSessionSummary } from './sdk/domain/entities/chat-session-summary';
 export type { ChatSessionDetail } from './sdk/domain/entities/chat-session-detail';
 
-// Node-only Cloud API Handlers
+// The task runtime (node-only: asynchronous local storage, the standard
+// output, and `MakeWaldeCloud` as the outbound surface). `createTaskHandler`
+// wraps a Task instance in its Lambda handler; `WaldeTaskHandler` is what it
+// returns. `TaskRuntime` is the engine itself and the adapters are the
+// transports it routes to; `createTaskContext`, `RecordingTaskLogger` and
+// `invokeTask` run a Task through the real runtime in a test.
+export { WaldeTaskHandler, createTaskHandler } from './sdk/infra/lambda/walde-task-handler';
+export type { TaskHandlerDependencies, TaskHandlerOptions } from './sdk/infra/lambda/walde-task-handler';
+export { TaskRuntime } from './sdk/infra/runtime/task-runtime';
+export type {
+  RuntimeTaskInstance,
+  TaskRuntimeDependencies,
+  TaskRuntimeOptions,
+  TaskLoggerFactory,
+  TaskCloudFactory,
+} from './sdk/infra/runtime/task-runtime';
+export { HttpApiInvocationAdapter } from './sdk/infra/runtime/http-api-invocation-adapter';
+export type { HttpApiCompletionMeta, LambdaProxyResult } from './sdk/infra/runtime/http-api-invocation-adapter';
+export { JsonTaskLogger } from './sdk/infra/runtime/json-task-logger';
+export type { TaskLoggerBinding, TaskLoggerSeverity, TaskLogWriter } from './sdk/infra/runtime/json-task-logger';
+export { NodeTaskContextProvider, nodeTaskContextProvider } from './sdk/infra/runtime/node-task-context-provider';
+export { DefaultInvocationAdapterRegistryFactory } from './sdk/infra/runtime/default-invocation-adapter-registry';
+export { createTaskContext, invokeTask, RecordingTaskLogger } from './sdk/infra/runtime/task-testing';
+export type {
+  CreateTaskContextParams,
+  RecordingTaskContext,
+  RecordedTaskLogEntry,
+  InvokeTaskParams,
+} from './sdk/infra/runtime/task-testing';
+export { ApiCallerGate } from './sdk/infra/runtime/api-caller-gate';
+export { OPEN_TASK_CALLER_GATE } from './sdk/domain/ports/out/task-caller-gate';
+export type {
+  DeployManifest,
+  DeployManifestTask,
+  DeployManifestStore,
+  DeployManifestUserPool,
+  DeployManifestPermission,
+} from './sdk/domain/ports/out/deploy-bucket-uploader';
+
+// The wrapper bundles were compiled around before tasks existed: a Cloud
+// API instance served over HTTP. It delegates to the task runtime.
 export { WaldeApiHandler } from './sdk/infra/lambda/walde-api-handler';
-export type { LambdaProxyResult } from './sdk/infra/lambda/walde-api-handler';
+export type { WaldeApiHandlerOptions } from './sdk/infra/lambda/walde-api-handler';
 
 // Re-export STD utilities
 export * from './std';
@@ -52,6 +201,8 @@ export type {
 } from './sdk/domain/entities/conversation-resource';
 export type {
   UsageAllowances,
+  UsageAllowanceBasis,
+  UsageAllowanceItem,
   UsageSummary,
   UsagePlatformCategory,
   UsageQuantities,
@@ -61,3 +212,30 @@ export type {
   UsageBreakdown,
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';
+
+// Store browser (admin SDK, spec issues/2026-12-12-store-browser)
+export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
+
+// Environment variables and secrets (spec issues/2026-12-11-env-vars-secrets)
+export {
+  WaldeEnv,
+  readApiEnvironmentDeclarations,
+} from './sdk/domain/entities/environment';
+export type {
+  EnvironmentEntryKind,
+  CloudApiEnvironmentDeclaration,
+  VariableDeclaration,
+  SecretDeclaration,
+  EnvironmentDeclaration,
+  WaldeEnvironment,
+} from './sdk/domain/entities/environment';
+export type {
+  SiteEnvironment,
+  SiteEnvironmentEntry,
+  SiteEnvironmentVariable,
+  SiteEnvironmentSecret,
+  SiteEnvironmentPropagation,
+  SiteEnvironmentPropagationState,
+  SiteEnvironmentSize,
+} from './sdk/domain/entities/site-environment';
+export { DotEnvFileParser } from './sdk/infra/dev/dot-env-file-parser';

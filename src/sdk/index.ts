@@ -66,17 +66,329 @@ export type {
   LegacyWorkspaceContentConfig,
 } from './domain/entities';
 
-// Cloud API entities
-export { WaldeApi } from './domain/entities/api';
-export type { WaldeApiRegistry, WaldeInputSchema, WaldeInputIssue } from './domain/entities/api';
-export type { CloudApiDeployResult } from './domain/entities/cloud-api-deploy-result';
+// Tasks — the executable unit of backend work. `WaldeTask` is the base
+// class; a Task declares an `inputSchema` (`WaldeInput.none()` for one that
+// takes no payload), its `triggers` (`WaldeTrigger`), and its `handler`.
+// Inside the handler, `this.context` carries the execution, the event that
+// caused it, a logger, and the outbound cloud surface.
+export { WaldeTask } from './domain/entities/task';
+export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './domain/entities/task-input';
+export { WaldeInput } from './domain/entities/task-input';
+export { WaldeTrigger } from './domain/entities/task-trigger';
+export type { TriggerKind } from './domain/entities/task-trigger';
+export type {
+  BaseTriggerSource,
+  TaskTriggerSource,
+  HttpApiTriggerSource,
+  TaskInvocationEvent,
+  TaskInvocation,
+} from './domain/entities/task-invocation';
+export type { TaskExecutionOutcome } from './domain/entities/task-outcome';
+export type {
+  TaskKind,
+  TaskExecution,
+  ITaskLogger,
+  ITaskCloud,
+  TaskContext,
+  ApiTaskContext,
+} from './domain/entities/task-context';
+export { InvocationAdapterRegistry } from './domain/entities/invocation-adapter-registry';
+export type {
+  IInvocationAdapter,
+  InvocationDecodeResult,
+  InvocationCompletionParams,
+  InvocationRejection,
+} from './domain/ports/in/invocation-adapter';
+export type { ITaskContextProvider } from './domain/ports/out/task-context-provider';
+export type {
+  ITaskCallerGate,
+  TaskCallerAdmission,
+  TaskCallerGateInput,
+  TaskCallerRefusal,
+} from './domain/ports/out/task-caller-gate';
 
-// Cloud API futures
+// Cloud API entities — the HTTP specialization of a Task
+export { WaldeApi } from './domain/entities/api';
+export type { WaldeApiRegistry } from './domain/entities/api';
+export type { CloudDeployResult, CloudApiDeployResult } from './domain/entities/cloud-api-deploy-result';
+
+// Environment variables and secrets — authoring surface and management types
+// (spec issues/2026-12-11-env-vars-secrets)
+export {
+  WaldeEnv,
+  ENVIRONMENT_NAME_PATTERN,
+  RESERVED_ENVIRONMENT_PREFIXES,
+  validateEnvironmentName,
+  readApiEnvironmentDeclarations,
+} from './domain/entities/environment';
+export type {
+  EnvironmentEntryKind,
+  CloudApiEnvironmentDeclaration,
+  VariableDeclaration,
+  SecretDeclaration,
+  EnvironmentDeclarationEntry,
+  EnvironmentDeclaration,
+  WaldeEnvironmentValues,
+  WaldeEnvironment,
+  VariableDeclarationOptions,
+} from './domain/entities/environment';
+export type {
+  SiteEnvironment,
+  SiteEnvironmentEntry,
+  SiteEnvironmentVariable,
+  SiteEnvironmentSecret,
+  SiteEnvironmentPropagation,
+  SiteEnvironmentPropagationState,
+  SiteEnvironmentSize,
+} from './domain/entities/site-environment';
+export type { SiteEnvironmentRepository } from './domain/ports/out/site-environment-repository';
+export {
+  SiteEnvironmentFuture,
+  SiteEnvironmentVariableFuture,
+  SiteEnvironmentSecretFuture,
+  GetSiteEnvironmentFuture,
+  GetSiteEnvironmentVariableFuture,
+  GetSiteEnvironmentSecretFuture,
+  SetSiteEnvironmentValueFuture,
+  DeleteSiteEnvironmentValueFuture,
+  PropagateSiteEnvironmentFuture,
+  ReadySiteEnvironmentFuture,
+  RotateSiteSecretKeyFuture,
+} from './infra/futures/site-environment-future';
+
+// Stores — the authoring surface (spec issues/2026-12-05-walde-store, part
+// 2, extended by issues/2026-12-12-walde-user-pools part 1): a store is a
+// class extending `WaldeStore`, a schema version a class extending
+// `WaldeStoreVersion`, and a handler declares the resources it uses as grants
+// in `readonly permissions`, reached through `this.cloud()`. The descriptor
+// validator below is what the push's generated entry calls inside its child
+// process; it rides the node surface only.
+export { WaldeStore } from './domain/entities/store';
+export type { WaldeStoreClass, StoreDocument } from './domain/entities/store';
+export { WaldeStoreVersion } from './domain/entities/store-version';
+export { WaldeGrant } from './domain/entities/grant/walde-grant';
+export type { WaldeAnyGrant } from './domain/entities/grant/walde-grant';
+export type { WaldeStoreGrant, WaldeStoreCapability } from './domain/entities/store-grant';
+export {
+  USER_POOL_GRANT_KIND_NAME,
+  USER_POOL_CAPABILITIES,
+  USER_POOL_CAPABILITY_METHODS,
+  USER_POOL_CAPABILITY_IAM_ACTIONS,
+  USER_POOL_OPERATIONS_TABLE,
+  WaldeUserPoolGrant,
+} from './domain/entities/user-pool-grant';
+export type {
+  UserPoolCapability,
+  UserPoolOperationName,
+  UserPoolOperationSpec,
+} from './domain/entities/user-pool-grant';
+export type {
+  PoolUser,
+  PoolUserSummary,
+  PoolUserStatus,
+  UserPoolPage,
+  UserPoolIdentity,
+  UserPoolEmailIdentity,
+  UserPoolIdIdentity,
+  UserPoolProfile,
+  UserPoolProfileAttributes,
+  RequiredUserPoolAttributeKeys,
+} from './domain/entities/pool-user';
+export type { WaldeCloud, WaldeGrantedCloud, WaldeGrantedStore, WaldeMissingPermission } from './domain/entities/grant/walde-cloud-types';
+export type { WaldeStoreOperations, WaldeStoreScanOperation } from './domain/ports/in/store-operations';
+export type {
+  WaldeUserPoolOperations,
+  WaldeGrantedUserPool,
+  WaldeGrantedUserPoolUser,
+  WaldeGrantedUserPoolUserDraft,
+  WaldeGrantedUserPoolUserGroup,
+  WaldeGrantedUserPoolGroup,
+  WaldeUserPoolListOperation,
+  WaldeUserPoolResolvable,
+} from './domain/ports/in/user-pool-operations';
+export type { LegacyStoreAccessFinding } from './domain/interactors/workspace/find-legacy-store-access';
+// The user errors of the data plane ride the same surface: a store or user-pool
+// operation the handler did not grant, a user-pool domain error, and a document
+// the store's schema versions refuse. The engine errors and terminal futures are
+// node-only and ride `@walde.ai/sdk/node`.
+export { WaldeStoreAccessError } from './domain/errors/walde-store-access-error';
+export { WaldeStoreSchemaError } from './domain/errors/walde-store-schema-error';
+export { WaldeUserPoolAccessError } from './domain/errors/walde-user-pool-access-error';
+export type { WaldeUserPoolAccessErrorDetails } from './domain/errors/walde-user-pool-access-error';
+export { WaldeUserPoolUserError } from './domain/errors/walde-user-pool-user-error';
+export type { WaldeUserPoolUserErrorReason } from './domain/errors/walde-user-pool-user-error';
+export { readStoreModule } from './domain/interactors/cloud/read-store-module';
+export { readApiPermissions } from './domain/interactors/cloud/read-api-permissions';
+
+// User pools — the authoring surface (spec issues/2026-12-12-walde-user-pools, part 2)
+export { WaldeUserPool, userPoolUsername } from './domain/entities/user-pool';
+export type {
+  WaldeUserPoolClass,
+  WaldeUserPoolMfa,
+  WaldeUserPoolPasswordPolicy,
+  WaldeUserPoolGroupName,
+  WaldeUserPoolAttributeValues,
+  WaldeUserPoolRegistry,
+} from './domain/entities/user-pool';
+export type {
+  UserPoolName,
+  DefaultUserPoolName,
+  DefaultUserPoolClass,
+  DefaultUserPoolGroups,
+  PoolNameForClass,
+  UserPoolGroups,
+  UserPoolAttributes,
+} from './domain/entities/user-pool-auth-types';
+export type { WaldeUser, WaldeUserPoolParam } from './domain/entities/auth/walde-user';
+export { WaldeAuth } from './domain/entities/auth-rule';
+export type {
+  WaldeAuthRule,
+  WaldeAuthBranchRule,
+  WaldeAuthPoolTarget,
+  WaldeAuthPublicRule,
+  WaldeAuthOptionalRule,
+  WaldeAuthPoolRule,
+  WaldeAuthGroupsRule,
+  WaldeAuthAllGroupsRule,
+  WaldeAuthUsersRule,
+  WaldeAuthAnyOfRule,
+  WaldeApiUser,
+} from './domain/entities/auth-rule';
+export {
+  PUBLIC_CLOUD_API_AUTH_RULE,
+  readApiAuth,
+  cloudApiAuthPools,
+  buildPublicManifestApis,
+} from './domain/entities/cloud-api-auth-rule';
+export type {
+  CloudApiAuthMode,
+  CloudApiAuthBranchRule,
+  CloudApiAuthBranch,
+  CloudApiAuthRule,
+  ReadApiAuthPoolEntry,
+  ReadApiAuthParams,
+  PublicManifestApiAuthEntry,
+} from './domain/entities/cloud-api-auth-rule';
+export {
+  EMPTY_CLOUD_API_AUTH_SUMMARY,
+  buildCloudApiAuthSummary,
+  renderAuthSummary,
+} from './domain/entities/cloud-api-auth-summary';
+export type {
+  CloudApiAuthSummary,
+  CloudApiAuthSummaryEntry,
+  BuildCloudApiAuthSummaryInput,
+} from './domain/entities/cloud-api-auth-summary';
+export type {
+  WaldeSignInOutcome,
+  AuthResolvableFuture,
+  NewPasswordChallengeFuture,
+  MfaCodeChallengeFuture,
+  MfaSetupCodeChallengeFuture,
+} from './domain/entities/auth/sign-in-outcome';
+export type { AuthFuture } from './infra/futures/auth-future';
+export type {
+  AuthUserFuture,
+  AuthUserCarrier,
+  AuthUserProfileInput,
+  AuthUserSignUpResult,
+} from './infra/futures/auth-user-future';
+export type {
+  AuthSessionFuture,
+  ChangePasswordFuture,
+  SessionMfaFuture,
+  SessionMfaCodeFuture,
+} from './infra/futures/auth-session-future';
+export { WaldeUserGroup } from './domain/entities/user-group';
+export type { WaldeUserGroupDefinition } from './domain/entities/user-group';
+export { WaldeUserAttribute } from './domain/entities/user-attribute';
+export type {
+  WaldeUserAttributeType,
+  WaldeUserAttributeDefinition,
+} from './domain/entities/user-attribute';
+export { UserPoolDefinition } from './domain/entities/user-pool-definition';
+export type {
+  UserPoolGroupSpec,
+  UserPoolAttributeSpec,
+  UserPoolDefinitionParams,
+} from './domain/entities/user-pool-definition';
+export {
+  UserPoolDefinitionReader,
+  resolveDefaultUserPool,
+} from './domain/entities/user-pool-definition-reader';
+export type { DefaultUserPoolCandidate } from './domain/entities/user-pool-definition-reader';
+export type {
+  SiteUserPool,
+  SiteUserPoolGroup,
+  SiteUserPoolAttribute,
+} from './domain/entities/site-user-pool';
+export type { ScaffoldedUserPool } from './domain/interactors/workspace/scaffold-user-pool';
+export { renderUserPoolRegistries } from './domain/interactors/workspace/render-user-pool-registries';
+export type {
+  UserPoolRegistryEntry,
+  RenderUserPoolRegistriesInput,
+  RenderedUserPoolRegistries,
+} from './domain/interactors/workspace/render-user-pool-registries';
+export { readUserPoolModule } from './domain/interactors/cloud/read-user-pool-module';
+export { SiteUserPoolsFuture } from './infra/futures/site-user-pools-future';
+export type {
+  SiteUserPoolRepository,
+  SiteUserSummary,
+  SiteUserCreateResult,
+  SiteUserPage,
+  SiteUserSelector,
+} from './domain/ports/out/site-user-pool-repository';
+export {
+  SiteUserPoolFuture,
+  SiteUserPoolUsersFuture,
+  SiteUserPoolUserFuture,
+  SiteUserPoolUserDraftFuture,
+  SiteUserPoolUserGroupFuture,
+  SiteUserPoolCreateFuture,
+  SiteUserPoolGroupAddFuture,
+  SiteUserPoolGroupRemoveFuture,
+  SiteUserPoolDisableFuture,
+  SiteUserPoolEnableFuture,
+  SiteUserPoolResetPasswordFuture,
+  SiteUserPoolDeleteFuture,
+} from './infra/futures/site-user-pool-future';
+export type { SiteUserPoolProfileInput } from './infra/futures/site-user-pool-future';
+// `readTaskDescriptor` is what the push's generated entry calls inside its
+// child process for every task file; it rides the same surface.
+export { readTaskDescriptor } from './domain/interactors/cloud/read-task-descriptor';
+export type { ReadTaskDescriptorOptions } from './domain/interactors/cloud/read-task-descriptor';
+
+// Store browser (admin SDK, spec issues/2026-12-12-store-browser)
+export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './domain/entities/site-store';
+export type { StoreAdminRepository } from './domain/ports/out/store-admin-repository';
+export { SiteStoresFuture } from './infra/futures/site-stores-future';
+export { SiteStoresListFuture } from './infra/futures/site-stores-list-future';
+export { SiteStoreFuture } from './infra/futures/site-store-future';
+export { SiteStoreScanFuture } from './infra/futures/site-store-scan-future';
+export { SiteStorePutFuture } from './infra/futures/site-store-put-future';
+export { SiteStoreItemFuture } from './infra/futures/site-store-item-future';
+export { SiteStoreItemGetFuture } from './infra/futures/site-store-item-get-future';
+export { SiteStoreItemDeleteFuture } from './infra/futures/site-store-item-delete-future';
+
+// Cloud code futures: the task push, and the Cloud API push that delegates to it
 export { SiteCloudFuture } from './infra/futures/site-cloud-future';
+export { SiteCloudTasksFuture } from './infra/futures/site-cloud-tasks-future';
+export type { SiteCloudTasksDirectoriesParams, SiteCloudTasksFileParams } from './infra/futures/site-cloud-tasks-future';
+export { SiteCloudTasksDirectoryFuture } from './infra/futures/site-cloud-tasks-directory-future';
+export { SiteCloudTaskFileFuture } from './infra/futures/site-cloud-task-file-future';
+export { SiteCloudTasksPushFuture } from './infra/futures/site-cloud-tasks-push-future';
 export { SiteCloudApiFuture } from './infra/futures/site-cloud-api-future';
 export { SiteCloudApiFileFuture } from './infra/futures/site-cloud-api-file-future';
 export { SiteCloudApiDirectoryFuture } from './infra/futures/site-cloud-api-directory-future';
 export { SiteCloudApiPushFuture } from './infra/futures/site-cloud-api-push-future';
+export type {
+  CloudTaskSourceFile,
+  TaskSourceKind,
+  CloudTaskDescriptor,
+  CloudApiDescriptor,
+  CloudTaskTriggerDescriptor,
+  CloudDescriptor,
+} from './domain/ports/out/cloud-descriptor-runner';
 
 // Brief domain types
 export { Brief, BriefEvent } from './domain/entities/brief';
@@ -90,7 +402,7 @@ export { TenantFuture, TenantUserFuture } from './infra/futures/tenant-future';
 export { TenantProfileFuture, GetTenantProfileFuture, SetTenantProfileFuture } from './infra/futures/tenant-profile-future';
 export { UserProfileFuture, GetUserProfileFuture, SetUserProfileFuture } from './infra/futures/user-profile-future';
 export { SessionContextFuture, GetSessionContextFuture } from './infra/futures/session-context-future';
-export type { UsageAllowances, UsageSummary, UsagePlatformCategory, UsageQuantities, UsageAgentLine, UsageProjectItem, UsageProjectLine, UsageBreakdown, UsageBreakdownInput } from './domain/entities/usage';
+export type { UsageAllowances, UsageAllowanceBasis, UsageAllowanceItem, UsageSummary, UsagePlatformCategory, UsageQuantities, UsageAgentLine, UsageProjectItem, UsageProjectLine, UsageBreakdown, UsageBreakdownInput } from './domain/entities/usage';
 export { UsageFuture, UsageSummaryFuture, UsageBreakdownFuture } from './infra/futures/usage-future';
 export { MockupHtmlFuture } from './infra/futures/mockup-html-future';
 export { AssetBytesFuture } from './infra/futures/asset-bytes-future';
@@ -98,6 +410,16 @@ export { BriefAssetDownloadFuture } from './infra/futures/brief-asset-download-f
 export type { BriefAssetDownloadResult } from './infra/futures/brief-asset-download-future';
 export { BriefAssetUploadFuture } from './infra/futures/brief-asset-upload-future';
 export type { BriefAssetUploadResult } from './infra/futures/brief-asset-upload-future';
+
+// Asset previews — the derived renditions of a PDF asset and the public asset
+// manifest that describes them (spec issues/2026-12-03-pdf-preview-auto-generation).
+// Types only: the surface is the futures `walde.asset(source)`, `walde.assets()`
+// and `site({ id }).asset({ key })` expose, each ending in `resolve()`.
+export type { AssetPreview, AssetPreviews, AssetPreviewBox, AssetKeySource } from './domain/entities/asset-preview';
+export type { AssetManifest, AssetManifestEntry, AssetPreviewState, AssetPreviewReason, AssetPreviewRendition } from './domain/entities/asset-manifest';
+export type { AssetManifestFuture } from './infra/futures/asset-manifest-future';
+export type { AssetPreviewFuture, AssetPreviewsFuture } from './infra/futures/asset-preview-future';
+export type { FrontendAssetFuture } from './infra/futures/frontend-asset-future';
 
 // Knowledge Base read-path types
 export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture,   KnowledgeBaseAttachmentDownloadFuture, KnowledgeBaseAttachmentSplitFuture } from './infra/futures/knowledge-base-future';
@@ -167,6 +489,9 @@ export { WaldeUserError } from './domain/errors/walde-user-error';
 export { WaldeSystemError } from './domain/errors/walde-system-error';
 export { WaldeValidationError } from './domain/errors/walde-validation-error';
 export { WaldeAuthenticationError } from './domain/errors/walde-authentication-error';
+export { WaldeAuthFlowError } from './domain/errors/walde-auth-flow-error';
+export type { WaldeAuthFlowErrorReason } from './domain/errors/walde-auth-flow-error';
+export { WaldeForbiddenError } from './domain/errors/walde-forbidden-error';
 export { WaldeConfigurationError } from './domain/errors/walde-configuration-error';
 export { WaldeUsageError } from './domain/errors/walde-usage-error';
 export { WaldeNetworkError } from './domain/errors/walde-network-error';

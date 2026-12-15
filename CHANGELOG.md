@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.5.0](https://github.com/accelerates-it/walde/compare/v0.4.0...v0.5.0) (2026-12-15)
+
+
+### Features
+
+* **api,cdk,sdk,cli,agent-harness,skills:** Walde stores — the native document store: one table per store, access per handler, a schema version per document (spec issues/2026-12-05-walde-store) ([#1694](https://github.com/accelerates-it/walde/issues/1694)) ([efafbc5](https://github.com/accelerates-it/walde/commit/efafbc52ecc478fb58e29e7c05c7499e9b458aea))
+* **api,sdk,cli,hub,cdk,em-api:** store browser across hub, CLI, and admin SDK ([#1699](https://github.com/accelerates-it/walde/issues/1699)) ([b584742](https://github.com/accelerates-it/walde/commit/b5847427d459e1d2ce5e24c5bdd87cf2eb445985))
+* code-seeded prices (rate card, coverage guards, open allowances, em-hub pricing, cost audit) ([#1719](https://github.com/accelerates-it/walde/issues/1719)) ([a5c902d](https://github.com/accelerates-it/walde/commit/a5c902d8aa0c9914d81daa6c748159bcd732a20d))
+* **sdk,api,cli,hub,agent-harness,skills,cdk,docs:** unified Task abstraction (spec issues/2026-12-13-unified-task-abstraction) ([#1712](https://github.com/accelerates-it/walde/issues/1712)) ([5ef7b65](https://github.com/accelerates-it/walde/commit/5ef7b65c88708fa36bb93db542cb5488de2f9f08)), closes [#1701](https://github.com/accelerates-it/walde/issues/1701)
+* **sdk:** the asset chain answers a PDF's preview renditions — walde.asset(source).previews() and .preview({ box }) build the addresses from the configured site origin with no I/O, walde.assets() reads the asset manifest with each entry's preview state, and the node admin asset chain gains the same two accessors (spec issues/2026-12-03-pdf-preview-auto-generation, part 5 of [#1635](https://github.com/accelerates-it/walde/issues/1635), [#1641](https://github.com/accelerates-it/walde/issues/1641)) ([#1673](https://github.com/accelerates-it/walde/issues/1673)) ([e0c23ea](https://github.com/accelerates-it/walde/commit/e0c23eab4f6a1ab3429c5741c0e90a2253bcc15e))
+* site environment variables and secrets ([#1700](https://github.com/accelerates-it/walde/issues/1700)) ([f0545cb](https://github.com/accelerates-it/walde/commit/f0545cb380b11e8b3f8536dea0e171122139ff38))
+* Walde user pools (spec issues/2026-12-12-walde-user-pools, parts 1-6) ([#1721](https://github.com/accelerates-it/walde/issues/1721)) ([511ac15](https://github.com/accelerates-it/walde/commit/511ac15701babacfe2eaa2d8b1ac654d90b36a08))
+
+
+### Bug Fixes
+
+* **release:** the Release workflow accepts a release cut on a commit main contains, and can be dispatched by hand on the tag ([82ac15d](https://github.com/accelerates-it/walde/commit/82ac15dd5bb0c06384bbb197e6f8c99241ba58a7))
+* **sdk:** the built-in default configuration is Gamma's — the endpoints and Cognito values of the environment customers are onboarded into, replacing production's, which no longer answer (spec issues/2026-12-05-retire-prod-environment) ([#1659](https://github.com/accelerates-it/walde/issues/1659)) ([9557a25](https://github.com/accelerates-it/walde/commit/9557a257eec82ee22882573cbd4f1d0f7d8649df))
+
 ## [0.4.0](https://github.com/accelerates-it/walde/compare/v0.3.2...v0.4.0) (2026-12-02)
 
 

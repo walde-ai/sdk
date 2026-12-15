@@ -3,7 +3,7 @@ import type { Result } from '@/std';
 import { WaldeCloudEvent } from '@/sdk/domain/entities/walde-cloud-event';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { EmitEvent } from '@/sdk/domain/interactors/cloud/emit-event';
-import type { WaldeCloud } from './walde-cloud-future';
+import type { WaldeCloudRelay } from './walde-cloud-future';
 
 export interface CloudEventParams {
   envelope: WaldeCloudEventEnvelopeShape;
@@ -20,8 +20,8 @@ interface WaldeCloudEventEnvelopeShape {
  * Future produced by `WaldeCloud.event(...)`. It is an intermediate builder:
  * `.emit()` produces the terminal {@link CloudEventEmitFuture}.
  */
-export class CloudEventFuture extends Future<void, WaldeCloud> {
-  constructor(parent: WaldeCloud, private readonly envelope: WaldeCloudEventEnvelopeShape) {
+export class CloudEventFuture extends Future<void, WaldeCloudRelay> {
+  constructor(parent: WaldeCloudRelay, private readonly envelope: WaldeCloudEventEnvelopeShape) {
     super({ parent });
   }
 
@@ -45,8 +45,8 @@ export class CloudEventFuture extends Future<void, WaldeCloud> {
  * resolves by handing a {@link WaldeCloudEvent} to the {@link EmitEvent}
  * interactor.
  */
-export class CloudEventEmitFuture extends Future<void, WaldeCloud> {
-  constructor(parent: WaldeCloud, private readonly envelope: WaldeCloudEventEnvelopeShape) {
+export class CloudEventEmitFuture extends Future<void, WaldeCloudRelay> {
+  constructor(parent: WaldeCloudRelay, private readonly envelope: WaldeCloudEventEnvelopeShape) {
     super({ parent });
   }
 

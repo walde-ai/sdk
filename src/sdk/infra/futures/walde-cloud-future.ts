@@ -1,56 +1,41 @@
-import { Future, ok, err } from '@/std';
+import { Future, Option, err } from '@/std';
 import type { Result } from '@/std';
 import { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import { WaldeCloudEventEnvelope } from '@/sdk/domain/entities/walde-cloud-event';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { IConfigurationSource } from '@/sdk/domain/ports/out/configuration-source';
 import { CloudEventFuture } from './cloud-event-future';
 import { NotificationFuture } from './notification-future';
 
-/**
- * Resolved dependencies for a `WaldeCloud` publish, handed to terminal
- * futures via {@link WaldeCloud.resolveDependencies}.
- */
 export interface WaldeCloudResolved {
   publisher: IEventPublisher;
   tenantId: string;
 }
 
 /**
- * Root future returned by {@link MakeWaldeCloud}. It is a thin holder of the
- * resolved publisher and tenant id; its child futures
- * ({@link CloudEventFuture}, {@link NotificationFuture}) expose the publish
- * surface and resolve by delegating to the interactors.
+ * Backend relay client returned by `MakeWaldeCloud()` from `@walde.ai/sdk/node`.
+ * Emits events and notifications (which require no grant) and exposes the
+ * imperative configuration accessors (`load`, `variable`, `secret`).
  *
- * Dependencies are resolved lazily so a missing/empty topic ARN surfaces a
- * {@link WaldeConfigurationError} at resolve time rather than at construction.
+ * Stores and other granted resources are reached inside handlers through
+ * `this.cloud()` instead.
  */
-export class WaldeCloud extends Future<void, undefined> {
+export class WaldeCloudRelay extends Future<void, undefined> {
   constructor(
     private readonly publisherResolver: () => WaldeCloudResolved,
+    private readonly configurationSourceResolver: () => IConfigurationSource,
   ) {
     super({ parent: undefined as unknown as undefined });
   }
 
-  /**
-   * Internal accessor used by the terminal futures to obtain the resolved
-   * publisher and tenant id. Throws {@link WaldeConfigurationError} when the
-   * topic ARN is missing/empty.
-   */
   resolveDependencies(): WaldeCloudResolved {
     return this.publisherResolver();
   }
 
-  /**
-   * Raw event primitive: publish one event with an explicit envelope.
-   */
   event(envelope: WaldeCloudEventEnvelope): CloudEventFuture {
     return new CloudEventFuture(this, envelope);
   }
 
-  /**
-   * Convenience builder for `notification.admin`. Produces a future that
-   * collects the title/body, then selects destinations via `.to([...])`.
-   */
   notification(params: { title: string; body: string }): NotificationFuture {
     if (!params.title) {
       throw new WaldeConfigurationError('title is required for a notification');
@@ -61,14 +46,35 @@ export class WaldeCloud extends Future<void, undefined> {
     return new NotificationFuture(this, params);
   }
 
+  /**
+   * Preloads the site's secret encryption keys from Parameter Store (or no-ops
+   * under `walde dev`) so subsequent synchronous `secret(name)` calls succeed.
+   */
+  async load(): Promise<void> {
+    await this.configurationSourceResolver().loadSiteKeys();
+  }
+
+  /**
+   * Reads one configured plain variable synchronously. Returns `none()` when
+   * no value is injected for that name.
+   */
+  variable(name: string): Option<string> {
+    return this.configurationSourceResolver().readVariable(name);
+  }
+
+  /**
+   * Reads one configured secret synchronously. Throws `WaldeConfigurationError`
+   * if `load()` has not resolved yet, and returns `none()` when no value is
+   * injected for that name.
+   */
+  secret(name: string): Option<string> {
+    return this.configurationSourceResolver().readSecret(name);
+  }
+
   async resolve(): Promise<Result<void, Error>> {
-    // WaldeCloud is a builder root: callers resolve one of the terminal
-    // futures (`.event(...).emit()` or `.notification(...).to(...).push()`),
-    // never the root itself. Returning an explicit error keeps the type
-    // contract satisfied without silently no-opping.
     return err(
       new WaldeConfigurationError(
-        'WaldeCloud is a builder; call .event(...).emit() or .notification(...).to(...).push() and resolve that future instead.',
+        'WaldeCloudRelay is a builder; call .event(...).emit() or .notification(...).to(...).push() and resolve that future instead.',
       ),
     );
   }

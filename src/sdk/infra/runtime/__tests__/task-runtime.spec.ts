@@ -1,0 +1,891 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { WaldeConfigurationError, WaldeForbiddenError, WaldeValidationError } from '@/sdk/domain/errors';
+import { WaldeApi } from '@/sdk/domain/entities/api';
+import type { TaskContext, TaskExecution, ITaskLogger, ITaskCloud } from '@/sdk/domain/entities/task-context';
+import { WaldeTask } from '@/sdk/domain/entities/task';
+import { WaldeInput } from '@/sdk/domain/entities/task-input';
+import type { WaldeInputIssue, WaldeInputSchemaResult } from '@/sdk/domain/entities/task-input';
+import { TRIGGER_BRAND, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
+import type { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
+import type { BaseTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
+import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
+import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
+import type { IInvocationAdapter, InvocationCompletionParams, InvocationDecodeResult } from '@/sdk/domain/ports/in/invocation-adapter';
+import { OPEN_TASK_CALLER_GATE } from '@/sdk/domain/ports/out/task-caller-gate';
+import type { ITaskCallerGate } from '@/sdk/domain/ports/out/task-caller-gate';
+import { WaldeEnv } from '@/sdk/domain/entities/environment';
+import { getActiveConfigurationSource, setActiveConfigurationSource } from '@/sdk/domain/ports/out/configuration-source';
+import { LocalConfigurationSource } from '@/sdk/infra/adapters/local-configuration-source';
+
+import { HttpApiInvocationAdapter } from '../http-api-invocation-adapter';
+import type { LambdaProxyResult } from '../http-api-invocation-adapter';
+import { JsonTaskLogger } from '../json-task-logger';
+import { nodeTaskContextProvider } from '../node-task-context-provider';
+import { TaskRuntime } from '../task-runtime';
+import type { RuntimeTaskInstance, TaskRuntimeDependencies } from '../task-runtime';
+
+/**
+ * The task runtime, end to end over the HTTP adapter: the six steps of one
+ * execution, the outcome each refusal answers, the context a handler reads,
+ * and the isolation of overlapping invocations.
+ */
+
+const ISSUE_NAME: WaldeInputIssue = { path: ['name'], message: 'expected an object with a name' };
+
+/** A structural schema in the shape a zod schema satisfies: an object with a string `name`, or a refusal naming the field. */
+const NAME_SCHEMA = {
+  safeParse(raw: unknown): WaldeInputSchemaResult<{ name: string }> {
+    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw) && typeof (raw as { name?: unknown }).name === 'string') {
+      return { success: true, data: { name: (raw as { name: string }).name } };
+    }
+    return { success: false, error: { issues: [ISSUE_NAME] } };
+  },
+};
+
+interface EchoOutput {
+  name: string;
+  execution: TaskExecution;
+  path: string;
+  method: string;
+}
+
+/** An API that reports what its handler saw of the invocation. */
+class EchoApi extends WaldeApi<{ name: string }, EchoOutput> {
+  readonly inputSchema = NAME_SCHEMA;
+
+  async handler(input: { name: string }): Promise<EchoOutput> {
+    const context = this.context;
+    context.logger.info('echoing', { name: input.name });
+    return {
+      name: input.name,
+      execution: context.execution,
+      path: context.event.source.path,
+      method: context.event.source.method,
+    };
+  }
+
+  readContextOutsideAnInvocation(): TaskContext<never> {
+    return this.context as TaskContext<never>;
+  }
+}
+
+interface Harness {
+  runtime: TaskRuntime<unknown, unknown>;
+  lines: string[];
+  logs: () => Record<string, unknown>[];
+  messages: () => string[];
+}
+
+function httpEvent(body?: string, requestId = 'req-1', path = '/_walde/api/echo-api'): Record<string, unknown> {
+  return {
+    body,
+    rawPath: path,
+    routeKey: `${body === undefined ? 'GET' : 'POST'} ${path}`,
+    headers: { 'x-request': requestId },
+    requestContext: { requestId, http: { method: body === undefined ? 'GET' : 'POST', path, sourceIp: '203.0.113.7', userAgent: 'walde-sdk/1' } },
+  };
+}
+
+function harnessOf(
+  task: RuntimeTaskInstance,
+  overrides: Partial<TaskRuntimeDependencies<any>> & { taskName?: string; defaultTaskKind?: 'task' | 'api' } = {},
+): Harness {
+  const lines: string[] = [];
+  const runtime = new TaskRuntime(
+    task,
+    {
+      adapters: overrides.adapters ?? new InvocationAdapterRegistry([new HttpApiInvocationAdapter()]),
+      contextProvider: overrides.contextProvider ?? nodeTaskContextProvider,
+      callerGate: overrides.callerGate ?? OPEN_TASK_CALLER_GATE,
+      loggerFactory: overrides.loggerFactory ?? ((binding) => new JsonTaskLogger(binding, (line) => lines.push(line))),
+      cloudFactory: overrides.cloudFactory ?? ((): ITaskCloud => ({}) as ITaskCloud),
+    },
+    { taskName: overrides.taskName ?? 'echo-api', defaultTaskKind: overrides.defaultTaskKind ?? 'api' },
+  );
+  return {
+    runtime,
+    lines,
+    logs: () => lines.map((line) => JSON.parse(line) as Record<string, unknown>),
+    messages: () => lines.map((line) => (JSON.parse(line) as { message: string }).message),
+  };
+}
+
+function envelopeOf(result: LambdaProxyResult): { payload: unknown; metadata: Record<string, unknown> } {
+  return JSON.parse(result.body) as { payload: unknown; metadata: Record<string, unknown> };
+}
+
+describe('TaskRuntime over the HTTP adapter', () => {
+  it('runs the handler inside a bound context and answers the outcome of a success', async () => {
+    const task = new EchoApi();
+    const h = harnessOf(task);
+
+    const outcome = await h.runtime.execute(httpEvent('{"name":"Walde"}'));
+
+    expect(outcome.kind).toBe('succeeded');
+    if (outcome.kind !== 'succeeded') {
+      return;
+    }
+    expect(outcome.output).toEqual({
+      name: 'Walde',
+      execution: { id: 'req-1', taskName: 'echo-api', taskKind: 'api' },
+      path: '/_walde/api/echo-api',
+      method: 'POST',
+    });
+    expect(typeof outcome.durationMs).toBe('number');
+    expect(h.messages()).toEqual(['Task invoked', 'echoing', 'Task succeeded']);
+    expect(h.logs()[0]).toMatchObject({
+      executionId: 'req-1',
+      taskName: 'echo-api',
+      taskKind: 'api',
+      triggerKind: 'http-api',
+      source: 'walde-task-lambda',
+      triggerSource: { kind: 'http-api', method: 'POST', path: '/_walde/api/echo-api', sourceIp: '203.0.113.7' },
+    });
+    expect(h.logs()[1]).toMatchObject({ message: 'echoing', name: 'Walde' });
+  });
+
+  it('binds the context for the invocation alone: reading it before and after throws, naming the task', async () => {
+    const task = new EchoApi();
+    const h = harnessOf(task);
+
+    expect(() => task.readContextOutsideAnInvocation()).toThrow(WaldeConfigurationError);
+    expect(() => task.readContextOutsideAnInvocation()).toThrow(/EchoApi/);
+    expect(() => task.readContextOutsideAnInvocation()).toThrow(/this\.context/);
+
+    await h.runtime.execute(httpEvent('{"name":"Walde"}'));
+
+    expect(() => task.readContextOutsideAnInvocation()).toThrow(WaldeConfigurationError);
+  });
+
+  it('completes a success through the adapter as the 200 envelope the frontend client expects', async () => {
+    const h = harnessOf(new EchoApi());
+
+    const response = (await h.runtime.handle(httpEvent('{"name":"Walde"}'))) as LambdaProxyResult;
+
+    expect(response.statusCode).toBe(200);
+    expect(response.headers?.['Content-Type']).toBe('application/json');
+    expect(envelopeOf(response).payload).toMatchObject({ name: 'Walde' });
+    expect(envelopeOf(response).metadata).toEqual({});
+  });
+
+  it('refuses an input the schema refuses before the handler runs, with the formatted issues', async () => {
+    const handler = vi.fn(async () => ({ never: true }));
+    class Guarded extends WaldeApi<{ name: string }, { never: boolean }> {
+      readonly inputSchema = NAME_SCHEMA;
+
+      async handler(): Promise<{ never: boolean }> {
+        return await handler();
+      }
+    }
+    const h = harnessOf(new Guarded());
+
+    const outcome = await h.runtime.execute(httpEvent('{"nope":1}'));
+
+    expect(outcome).toEqual({
+      kind: 'rejected',
+      reason: 'invalid-input',
+      message: 'Invalid input: name (expected an object with a name)',
+      issues: [ISSUE_NAME],
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(h.messages()).toEqual(['Task invoked', 'Task invocation rejected']);
+  });
+
+  it('refuses a payload on a Task that declares WaldeInput.none(), and passes undefined through', async () => {
+    const seen: unknown[] = [];
+    class Health extends WaldeApi<undefined, { ok: true }> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(input: undefined): Promise<{ ok: true }> {
+        seen.push(input);
+        return { ok: true };
+      }
+    }
+    const h = harnessOf(new Health(), { taskName: 'health' });
+
+    const refused = await h.runtime.execute(httpEvent('{"status":"healthy"}'));
+    const accepted = await h.runtime.execute(httpEvent(undefined));
+
+    expect(refused).toEqual({
+      kind: 'rejected',
+      reason: 'invalid-input',
+      message: 'Invalid input: input (Expected no input (undefined))',
+      issues: [{ path: [], message: 'Expected no input (undefined)' }],
+    });
+    expect(accepted.kind).toBe('succeeded');
+    expect(seen).toEqual([undefined]);
+  });
+
+  it('hands WaldeInput.unknown() to the handler unvalidated, whatever the value', async () => {
+    const seen: unknown[] = [];
+    class Anything extends WaldeApi<unknown, void> {
+      readonly inputSchema = WaldeInput.unknown();
+
+      async handler(input: unknown): Promise<void> {
+        seen.push(input);
+      }
+    }
+    const h = harnessOf(new Anything(), { taskName: 'anything' });
+
+    for (const body of ['null', '[1,2]', '"text"', '{"a":{"b":1}}']) {
+      const outcome = await h.runtime.execute(httpEvent(body));
+      expect(outcome.kind).toBe('succeeded');
+    }
+    const absent = await h.runtime.execute(httpEvent(undefined));
+    expect(absent.kind).toBe('succeeded');
+
+    expect(seen).toEqual([null, [1, 2], 'text', { a: { b: 1 } }, undefined]);
+  });
+
+  it('refuses a malformed body as a rejected outcome without binding a context', async () => {
+    const h = harnessOf(new EchoApi());
+
+    const outcome = await h.runtime.execute(httpEvent('not-json'));
+
+    expect(outcome).toEqual({ kind: 'rejected', reason: 'malformed-payload', message: 'Invalid JSON body', issues: [] });
+    expect(h.messages()).toEqual(['Task invocation rejected']);
+    const response = (await h.runtime.handle(httpEvent('not-json'))) as LambdaProxyResult;
+    expect(response.statusCode).toBe(400);
+    expect(envelopeOf(response)).toEqual({ payload: {}, metadata: { error: 'Invalid JSON body' } });
+  });
+
+  it('answers a misconfiguration when the instance declares no input schema, worded for an API and for a task', async () => {
+    class SchemaLess {
+      async handler(): Promise<{ service: string }> {
+        return { service: 'never reached' };
+      }
+    }
+    // The same missing schema on a task of kind `task` that does declare the
+    // HTTP trigger, so the authorization passes and the schema is what refuses.
+    class SchemaLessTask {
+      readonly taskKind = 'task' as const;
+      readonly triggers = [WaldeTrigger.httpApi()];
+
+      async handler(): Promise<void> {}
+    }
+    const api = harnessOf(new SchemaLess(), { taskName: 'SchemaLess', defaultTaskKind: 'api' });
+    const task = harnessOf(new SchemaLessTask(), { taskName: 'Digest', defaultTaskKind: 'task' });
+
+    const apiOutcome = await api.runtime.execute(httpEvent(undefined));
+    const taskOutcome = await task.runtime.execute(httpEvent(undefined));
+
+    expect(apiOutcome).toMatchObject({ kind: 'misconfigured', reason: 'missing-input-schema', message: 'Cloud API handler SchemaLess is misconfigured: an input schema is required.' });
+    expect(taskOutcome).toMatchObject({ kind: 'misconfigured', reason: 'missing-input-schema', message: 'Task Digest is misconfigured: an input schema is required.' });
+    expect(api.messages()).toEqual(['Task invoked', 'Task misconfigured']);
+    const response = (await api.runtime.handle(httpEvent(undefined))) as LambdaProxyResult;
+    expect(response.statusCode).toBe(500);
+    expect(String(envelopeOf(response).metadata.error)).toContain('SchemaLess');
+  });
+
+  it('answers a misconfiguration when a declared entry has no value, before the handler runs', async () => {
+    const handler = vi.fn(async () => ({ ok: true as const }));
+    class NeedsToken extends WaldeApi<undefined, { ok: true }> {
+      readonly inputSchema = WaldeInput.none();
+      readonly environment = { API_TOKEN: WaldeEnv.secret().optional() };
+
+      async handler(): Promise<{ ok: true }> {
+        return await handler();
+      }
+    }
+    class NeedsRequired extends NeedsToken {
+      readonly environment = { API_TOKEN: WaldeEnv.variable() };
+    }
+    const optional = harnessOf(new NeedsToken(), { taskName: 'needs-token' });
+    const required = harnessOf(new NeedsRequired(), { taskName: 'needs-required' });
+
+    // A configuration source that holds no value at all, and reads no process
+    // environment: an optional secret resolves to none, a required variable
+    // refuses the invocation.
+    const previousSource = getActiveConfigurationSource();
+    setActiveConfigurationSource(new LocalConfigurationSource({ entries: new Map(), localFilePath: 'dev/cloud/.env.local', envProvider: () => ({}) }));
+    let optionalOutcome: TaskExecutionOutcome<unknown>;
+    let requiredOutcome: TaskExecutionOutcome<unknown>;
+    try {
+      optionalOutcome = await optional.runtime.execute(httpEvent(undefined));
+      requiredOutcome = await required.runtime.execute(httpEvent(undefined));
+    } finally {
+      setActiveConfigurationSource(previousSource);
+    }
+
+    expect(optionalOutcome.kind).toBe('succeeded');
+    expect(requiredOutcome).toMatchObject({ kind: 'misconfigured', reason: 'invalid-environment' });
+    if (requiredOutcome.kind === 'misconfigured') {
+      expect(requiredOutcome.error).toBeInstanceOf(WaldeConfigurationError);
+      expect(requiredOutcome.message).toContain('API_TOKEN');
+    }
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(required.messages()).toEqual(['Task invoked', 'Task misconfigured']);
+  });
+
+  it('answers a failure when the handler throws, with the error and the message', async () => {
+    class Throwing extends WaldeApi<undefined, never> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<never> {
+        throw new Error('boom');
+      }
+    }
+    const h = harnessOf(new Throwing(), { taskName: 'throwing' });
+
+    const outcome = await h.runtime.execute(httpEvent(undefined));
+
+    expect(outcome.kind).toBe('failed');
+    if (outcome.kind !== 'failed') {
+      return;
+    }
+    expect(outcome.error).toBeInstanceOf(Error);
+    expect(outcome.message).toBe('boom');
+    expect(typeof outcome.durationMs).toBe('number');
+    expect(h.messages()).toEqual(['Task invoked', 'Task failed']);
+    expect(h.logs()[1]).toMatchObject({ errorName: 'Error', errorMessage: 'boom' });
+    const response = (await h.runtime.handle(httpEvent(undefined))) as LambdaProxyResult;
+    expect(response.statusCode).toBe(500);
+    expect(envelopeOf(response)).toEqual({ payload: {}, metadata: { error: 'boom' } });
+  });
+
+  it('turns an error a handler throws that is not an Error into one', async () => {
+    class ThrowsString extends WaldeApi<undefined, never> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<never> {
+        // eslint-disable-next-line @typescript-eslint/only-throw-error
+        throw 'a string';
+      }
+    }
+
+    const outcome = await harnessOf(new ThrowsString(), { taskName: 'throws-string' }).runtime.execute(httpEvent(undefined));
+
+    expect(outcome).toMatchObject({ kind: 'failed', error: expect.any(Error), message: 'a string' });
+  });
+
+  it('refuses a trigger the Task does not declare, even when an adapter recognizes the event', async () => {
+    class Triggerless {
+      readonly taskKind = 'task' as const;
+      readonly triggers: readonly WaldeTrigger<string>[] = [];
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<void> {}
+    }
+    const h = harnessOf(new Triggerless(), { taskName: 'triggerless', defaultTaskKind: 'task' });
+
+    const outcome = await h.runtime.execute(httpEvent(undefined));
+
+    expect(outcome).toMatchObject({ kind: 'misconfigured', reason: 'unauthorized-trigger' });
+    if (outcome.kind === 'misconfigured') {
+      expect(outcome.message).toContain('"http-api"');
+    }
+    expect(h.messages()).toEqual(['Task misconfigured']);
+    expect(h.logs()[0]).toMatchObject({ reason: 'unauthorized-trigger', triggerKind: 'http-api' });
+  });
+
+  it('defaults an instance that declares no triggers to the HTTP trigger when it is an API', async () => {
+    class DuckTypedApi {
+      readonly taskKind = 'api' as const;
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<{ ok: true }> {
+        return { ok: true };
+      }
+    }
+    class DuckTypedTask {
+      readonly taskKind = 'task' as const;
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<void> {}
+    }
+
+    expect((await harnessOf(new DuckTypedApi(), { taskName: 'duck-api' }).runtime.execute(httpEvent(undefined))).kind).toBe('succeeded');
+    expect((await harnessOf(new DuckTypedTask(), { taskName: 'duck-task' }).runtime.execute(httpEvent(undefined))).kind).toBe('misconfigured');
+  });
+
+  it('answers an unmatched invocation when no adapter recognizes the event, and throws it through handle', async () => {
+    const h = harnessOf(new EchoApi());
+
+    const outcome = await h.runtime.execute({ something: 'else' });
+
+    expect(outcome).toMatchObject({ kind: 'misconfigured', reason: 'unmatched-invocation' });
+    if (outcome.kind === 'misconfigured') {
+      expect(outcome.error).toBeInstanceOf(WaldeConfigurationError);
+      expect(outcome.message).toContain('echo-api');
+    }
+    expect(h.messages()).toEqual(['Task misconfigured']);
+    await expect(h.runtime.handle({ something: 'else' })).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(h.runtime.handle({ something: 'else' })).rejects.toThrow(/no trigger adapter recognizes/);
+  });
+
+  it('asks the caller gate before decoding the input, and answers its refusal without running the handler', async () => {
+    let ran = false;
+    class Guarded extends WaldeApi<{ name: string }, string> {
+      readonly inputSchema = WaldeInput.none() as never;
+
+      async handler(): Promise<string> {
+        ran = true;
+        return 'ran';
+      }
+    }
+    const seen: string[] = [];
+    const refusing: ITaskCallerGate = {
+      admit: async (input) => {
+        seen.push(`${input.taskName}:${input.triggerKind}`);
+        return { kind: 'refused', logFields: { authOutcome: 'unauthenticated:no-token' }, outcome: { kind: 'unauthenticated', message: 'Unauthorized' } };
+      },
+    };
+    const h = harnessOf(new Guarded(), { taskName: 'guarded', callerGate: refusing });
+
+    // A body that is not JSON would be a 400, but the refusal comes first.
+    const outcome = await h.runtime.execute(httpEvent('{not-json'));
+
+    expect(outcome).toEqual({ kind: 'unauthenticated', message: 'Unauthorized' });
+    expect(ran).toBe(false);
+    expect(seen).toEqual(['guarded:http-api']);
+    expect(h.logs().some((line) => line.message === 'Task caller refused' && line.authOutcome === 'unauthenticated:no-token')).toBe(true);
+  });
+
+  it('runs the handler inside the scope the caller gate admits it with, and logs its fields', async () => {
+    const scopes: string[] = [];
+    class Scoped extends WaldeApi<undefined, string> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<string> {
+        scopes.push('handler');
+        return 'ok';
+      }
+    }
+    const admitting: ITaskCallerGate = {
+      admit: async () => ({
+        kind: 'admitted',
+        logFields: { callerId: 'user-1' },
+        run: async <T>(work: () => Promise<T>): Promise<T> => {
+          scopes.push('enter');
+          try {
+            return await work();
+          } finally {
+            scopes.push('exit');
+          }
+        },
+      }),
+    };
+    const h = harnessOf(new Scoped(), { taskName: 'scoped', callerGate: admitting });
+
+    const outcome = await h.runtime.execute(httpEvent(undefined));
+
+    expect(outcome.kind).toBe('succeeded');
+    expect(scopes).toEqual(['enter', 'handler', 'exit']);
+    expect(h.logs().some((line) => line.message === 'Task succeeded' && line.callerId === 'user-1')).toBe(true);
+  });
+
+  it('answers a WaldeForbiddenError the handler throws as forbidden, its message prefixed', async () => {
+    class Owner extends WaldeApi<undefined, string> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<string> {
+        throw new WaldeForbiddenError('not your order');
+      }
+    }
+
+    const outcome = await harnessOf(new Owner(), { taskName: 'owner' }).runtime.execute(httpEvent(undefined));
+
+    expect(outcome).toEqual({ kind: 'forbidden', message: 'Forbidden: not your order' });
+  });
+
+  it('hands the handler a cloud surface built per invocation', async () => {
+    const clouds: symbol[] = [];
+    const marker = Symbol('cloud');
+    class UsesCloud extends WaldeApi<undefined, { same: boolean }> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<{ same: boolean }> {
+        const first = this.context.cloud;
+        const second = this.context.cloud;
+        clouds.push(first as unknown as symbol, second as unknown as symbol);
+        return { same: first === second };
+      }
+    }
+    const h = harnessOf(new UsesCloud(), { cloudFactory: () => marker as unknown as ITaskCloud });
+
+    const outcome = await h.runtime.execute(httpEvent(undefined));
+
+    expect(outcome).toMatchObject({ kind: 'succeeded', output: { same: true } });
+    expect(clouds).toEqual([marker, marker]);
+  });
+
+  it('keeps overlapping invocations isolated: each handler reads its own execution, event and completion metadata', async () => {
+    const seen: Array<{ id: string; path: string; headers: unknown }> = [];
+    class Slow extends WaldeApi<undefined, { id: string }> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<{ id: string }> {
+        const mine = { id: this.context.execution.id, path: this.context.event.source.path, headers: this.context.event.id };
+        await new Promise((resolve) => setTimeout(resolve, mine.id === 'req-a' ? 30 : 5));
+        seen.push({ id: mine.id, path: mine.path, headers: mine.headers });
+        return { id: mine.id };
+      }
+    }
+    const h = harnessOf(new Slow(), { taskName: 'slow' });
+
+    const [a, b] = (await Promise.all([
+      h.runtime.handle(httpEvent(undefined, 'req-a', '/_walde/api/slow')),
+      h.runtime.handle(httpEvent(undefined, 'req-b', '/_walde/api/other')),
+    ])) as LambdaProxyResult[];
+
+    expect(envelopeOf(a).payload).toEqual({ id: 'req-a' });
+    expect(envelopeOf(b).payload).toEqual({ id: 'req-b' });
+    expect(seen).toEqual([
+      { id: 'req-b', path: '/_walde/api/other', headers: 'req-b' },
+      { id: 'req-a', path: '/_walde/api/slow', headers: 'req-a' },
+    ]);
+    // Every log line belongs to one of the two executions, never to a blend.
+    for (const line of h.logs()) {
+      expect(['req-a', 'req-b']).toContain(line.executionId);
+    }
+    expect(h.logs().filter((line) => line.executionId === 'req-a').map((line) => line.message)).toEqual(['Task invoked', 'Task succeeded']);
+    expect(h.logs().filter((line) => line.executionId === 'req-b').map((line) => line.message)).toEqual(['Task invoked', 'Task succeeded']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// An isolated registry over a test-only trigger union: two synthetic
+// triggers, adapters of their own, and a Task declaring both. Nothing of the
+// production unions, allowlists or default registry changes, and no cast
+// bridges the test kinds to the production ones.
+// ---------------------------------------------------------------------------
+
+interface TestScheduleSource extends BaseTriggerSource<'test-schedule'> {
+  readonly fireTime: string;
+}
+
+interface TestEventSource extends BaseTriggerSource<'test-event'> {
+  readonly topic: string;
+}
+
+type TestTriggerSource = TestScheduleSource | TestEventSource;
+
+interface TestCompletionMeta {
+  readonly delivery: string;
+}
+
+interface TestRawEvent {
+  readonly trigger: TestTriggerSource['kind'];
+  readonly delivery: string;
+  readonly fireTime?: string;
+  readonly topic?: string;
+  readonly payload?: unknown;
+}
+
+/**
+ * The completion an asynchronous trigger gives an outcome: nothing on
+ * success; the outcome's error rethrown, for the trigger's own retry policy,
+ * on a failure or a misconfiguration; a typed validation error for an input
+ * the schema refused — terminal, never retried.
+ */
+function completeAsynchronously(params: InvocationCompletionParams<TestTriggerSource, TestCompletionMeta>): undefined {
+  const { outcome } = params;
+  if (outcome.kind === 'succeeded') {
+    return undefined;
+  }
+  if (outcome.kind === 'failed' || outcome.kind === 'misconfigured') {
+    throw outcome.error;
+  }
+  throw new WaldeValidationError(outcome.message);
+}
+
+function decodeTestEvent(rawEvent: unknown, source: TestTriggerSource): InvocationDecodeResult<TestTriggerSource, TestCompletionMeta> {
+  const event = rawEvent as TestRawEvent;
+  const invocationEvent: TaskInvocationEvent<TestTriggerSource> = {
+    id: `${source.kind}-${event.delivery}`,
+    occurredAt: '2026-12-14T08:00:00.000Z',
+    source,
+  };
+  const invocation: TaskInvocation<unknown, TestTriggerSource> = { event: invocationEvent, input: event.payload };
+  return { ok: true, invocation, completionMeta: { delivery: event.delivery } };
+}
+
+class TestScheduleAdapter implements IInvocationAdapter<TestTriggerSource, undefined, TestCompletionMeta> {
+  readonly triggerKind = 'test-schedule' as const;
+
+  canHandle(rawEvent: unknown): boolean {
+    return (rawEvent as TestRawEvent | null)?.trigger === 'test-schedule';
+  }
+
+  decode(rawEvent: unknown): InvocationDecodeResult<TestTriggerSource, TestCompletionMeta> {
+    const event = rawEvent as TestRawEvent;
+    return decodeTestEvent(event, { kind: 'test-schedule', fireTime: event.fireTime ?? '' });
+  }
+
+  complete(params: InvocationCompletionParams<TestTriggerSource, TestCompletionMeta>): undefined {
+    return completeAsynchronously(params);
+  }
+}
+
+class TestEventAdapter implements IInvocationAdapter<TestTriggerSource, undefined, TestCompletionMeta> {
+  readonly triggerKind = 'test-event' as const;
+
+  canHandle(rawEvent: unknown): boolean {
+    return (rawEvent as TestRawEvent | null)?.trigger === 'test-event';
+  }
+
+  decode(rawEvent: unknown): InvocationDecodeResult<TestTriggerSource, TestCompletionMeta> {
+    const event = rawEvent as TestRawEvent;
+    return decodeTestEvent(event, { kind: 'test-event', topic: event.topic ?? '' });
+  }
+
+  complete(params: InvocationCompletionParams<TestTriggerSource, TestCompletionMeta>): undefined {
+    return completeAsynchronously(params);
+  }
+}
+
+interface OrderPayload {
+  orderId: string;
+}
+
+/** A structural schema: an object with a string `orderId`, or a refusal naming the field. */
+const ORDER_SCHEMA = {
+  safeParse(raw: unknown): WaldeInputSchemaResult<OrderPayload> {
+    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw) && typeof (raw as { orderId?: unknown }).orderId === 'string') {
+      return { success: true, data: { orderId: (raw as { orderId: string }).orderId } };
+    }
+    return { success: false, error: { issues: [{ path: ['orderId'], message: 'expected a string orderId' }] } };
+  },
+};
+
+/** A Task two triggers start: one carries the order the event is about, the other nothing. */
+class OnOrderTrigger extends WaldeTask<OrderPayload, string, TestTriggerSource> {
+  readonly inputSchema = ORDER_SCHEMA;
+  readonly triggers = [
+    { [TRIGGER_BRAND]: true, kind: 'test-schedule' } satisfies WaldeTrigger<'test-schedule'>,
+    { [TRIGGER_BRAND]: true, kind: 'test-event' } satisfies WaldeTrigger<'test-event'>,
+  ];
+
+  async handler(input: OrderPayload): Promise<string> {
+    const source = this.context.event.source;
+    // The union narrows by kind: each member reads its own fields.
+    const detail = source.kind === 'test-schedule' ? `at ${source.fireTime}` : `on ${source.topic}`;
+    this.context.logger.info('processing order', { orderId: input.orderId, kind: source.kind });
+    return `${input.orderId} ${detail} (${this.context.execution.taskKind})`;
+  }
+}
+
+/** A payload-less Task a schedule starts: no schema library, no type argument. */
+class DailyDigest extends WaldeTask<undefined, void, TestScheduleSource> {
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [{ [TRIGGER_BRAND]: true, kind: 'test-schedule' } satisfies WaldeTrigger<'test-schedule'>];
+
+  async handler(): Promise<void> {
+    this.context.logger.info('running daily digest', { eventId: this.context.event.id });
+  }
+}
+
+/** A Task that takes whatever the trigger carries and inspects it itself. */
+class OnOpaqueEvent extends WaldeTask<unknown, string, TestEventSource> {
+  readonly inputSchema = WaldeInput.unknown();
+  readonly triggers = [{ [TRIGGER_BRAND]: true, kind: 'test-event' } satisfies WaldeTrigger<'test-event'>];
+
+  async handler(input: unknown): Promise<string> {
+    const narrow = typeof input === 'object' && input !== null && 'name' in input ? String(input.name) : 'unnamed';
+    return `${this.context.event.source.topic}:${narrow}`;
+  }
+}
+
+class Failing extends WaldeTask<undefined, never, TestScheduleSource> {
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [{ [TRIGGER_BRAND]: true, kind: 'test-schedule' } satisfies WaldeTrigger<'test-schedule'>];
+
+  async handler(): Promise<never> {
+    throw new Error('upstream unavailable');
+  }
+}
+
+class Misconfigured extends WaldeTask<undefined, void, TestScheduleSource> {
+  readonly triggers = [{ [TRIGGER_BRAND]: true, kind: 'test-schedule' } satisfies WaldeTrigger<'test-schedule'>];
+  // Declared without an initializer: the deploy path is duck-typed, and a
+  // class that never filled its schema must be caught by the runtime.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  readonly inputSchema: any = undefined;
+
+  async handler(): Promise<void> {}
+}
+
+function testHarness(task: RuntimeTaskInstance, taskName: string): Harness {
+  const adapters = new InvocationAdapterRegistry<TestTriggerSource>([new TestScheduleAdapter(), new TestEventAdapter()]);
+  return harnessOf(task, { adapters, taskName, defaultTaskKind: 'task' });
+}
+
+describe('TaskRuntime over an isolated test trigger registry', () => {
+  it('runs a Task two triggers start, narrowing the source by kind inside the handler', async () => {
+    const h = testHarness(new OnOrderTrigger(), 'on-order-trigger');
+
+    const scheduled = await h.runtime.execute({ trigger: 'test-schedule', delivery: 'd1', fireTime: '08:00', payload: { orderId: 'a-1' } });
+    const evented = await h.runtime.execute({ trigger: 'test-event', delivery: 'd2', topic: 'order.created', payload: { orderId: 'b-2' } });
+
+    expect(scheduled).toMatchObject({ kind: 'succeeded', output: 'a-1 at 08:00 (task)' });
+    expect(evented).toMatchObject({ kind: 'succeeded', output: 'b-2 on order.created (task)' });
+    expect(h.logs().map((line) => [line.executionId, line.triggerKind])).toEqual([
+      ['test-schedule-d1', 'test-schedule'],
+      ['test-schedule-d1', 'test-schedule'],
+      ['test-schedule-d1', 'test-schedule'],
+      ['test-event-d2', 'test-event'],
+      ['test-event-d2', 'test-event'],
+      ['test-event-d2', 'test-event'],
+    ]);
+    expect(h.logs().map((line) => line.message)).toEqual([
+      'Task invoked',
+      'processing order',
+      'Task succeeded',
+      'Task invoked',
+      'processing order',
+      'Task succeeded',
+    ]);
+  });
+
+  it('validates a typed payload before the handler, and refuses one the schema refuses', async () => {
+    const h = testHarness(new OnOrderTrigger(), 'on-order-trigger');
+
+    const refused = await h.runtime.execute({ trigger: 'test-event', delivery: 'd3', topic: 'order.created', payload: { orderId: 7 } });
+
+    expect(refused).toEqual({
+      kind: 'rejected',
+      reason: 'invalid-input',
+      message: 'Invalid input: orderId (expected a string orderId)',
+      issues: [{ path: ['orderId'], message: 'expected a string orderId' }],
+    });
+    expect(h.messages()).toEqual(['Task invoked', 'Task invocation rejected']);
+  });
+
+  it('runs a payload-less Task to a void success, and refuses a payload on it', async () => {
+    const h = testHarness(new DailyDigest(), 'daily-digest');
+
+    const outcome = await h.runtime.execute({ trigger: 'test-schedule', delivery: 'd4', fireTime: '08:00' });
+    const refused = await h.runtime.execute({ trigger: 'test-schedule', delivery: 'd5', fireTime: '08:00', payload: { orderId: 'x' } });
+
+    expect(outcome).toMatchObject({ kind: 'succeeded', output: undefined });
+    expect(h.logs()[1]).toMatchObject({ message: 'running daily digest', eventId: 'test-schedule-d4' });
+    expect(refused).toMatchObject({ kind: 'rejected', reason: 'invalid-input', message: 'Invalid input: input (Expected no input (undefined))' });
+  });
+
+  it('passes an unknown input through unvalidated for the handler to narrow itself', async () => {
+    const h = testHarness(new OnOpaqueEvent(), 'on-opaque-event');
+
+    const outcome = await h.runtime.execute({ trigger: 'test-event', delivery: 'd6', topic: 'order.created', payload: { name: 'Ada' } });
+
+    expect(outcome).toMatchObject({ kind: 'succeeded', output: 'order.created:Ada' });
+  });
+
+  it('propagates a handler failure to the trigger as the rethrown error, and a success as nothing', async () => {
+    const failing = testHarness(new Failing(), 'failing');
+    const digest = testHarness(new DailyDigest(), 'daily-digest');
+
+    await expect(failing.runtime.handle({ trigger: 'test-schedule', delivery: 'd7', fireTime: '08:00' })).rejects.toThrow('upstream unavailable');
+    expect(failing.messages()).toEqual(['Task invoked', 'Task failed']);
+    await expect(digest.runtime.handle({ trigger: 'test-schedule', delivery: 'd8', fireTime: '08:00' })).resolves.toBeUndefined();
+  });
+
+  it('propagates a misconfiguration as the rethrown error, for the trigger to alert rather than retry', async () => {
+    const h = testHarness(new Misconfigured(), 'misconfigured');
+
+    await expect(h.runtime.handle({ trigger: 'test-schedule', delivery: 'd9', fireTime: '08:00' })).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(h.runtime.handle({ trigger: 'test-schedule', delivery: 'd9', fireTime: '08:00' })).rejects.toThrow('Task misconfigured is misconfigured: an input schema is required.');
+  });
+
+  it('answers a rejected input as a typed validation error the trigger must not retry, with no HTTP object in sight', async () => {
+    const h = testHarness(new OnOrderTrigger(), 'on-order-trigger');
+
+    let caught: unknown;
+    try {
+      await h.runtime.handle({ trigger: 'test-event', delivery: 'd10', topic: 'order.created', payload: {} });
+    } catch (error) {
+      caught = error;
+    }
+
+    expect(caught).toBeInstanceOf(WaldeValidationError);
+    expect((caught as WaldeValidationError).message).toMatch(/^Invalid input:/);
+    expect(JSON.stringify((caught as WaldeValidationError).message)).not.toMatch(/statusCode|payload|metadata/);
+    const outcome = await h.runtime.execute({ trigger: 'test-event', delivery: 'd10', topic: 'order.created', payload: {} });
+    expect(outcome.kind).toBe('rejected');
+  });
+
+  it('refuses an event of a kind the Task does not declare, though the registry holds its adapter', async () => {
+    const h = testHarness(new DailyDigest(), 'daily-digest');
+
+    const outcome = await h.runtime.execute({ trigger: 'test-event', delivery: 'd11', topic: 'order.created' });
+
+    expect(outcome).toMatchObject({ kind: 'misconfigured', reason: 'unauthorized-trigger' });
+    if (outcome.kind === 'misconfigured') {
+      expect(outcome.message).toContain('"test-event"');
+    }
+  });
+
+  it('keeps the completion metadata of overlapping invocations apart', async () => {
+    const deliveries: string[] = [];
+    class Slow extends WaldeTask<undefined, string, TestTriggerSource> {
+      readonly inputSchema = WaldeInput.none();
+      readonly triggers = [
+        { [TRIGGER_BRAND]: true, kind: 'test-schedule' } satisfies WaldeTrigger<'test-schedule'>,
+        { [TRIGGER_BRAND]: true, kind: 'test-event' } satisfies WaldeTrigger<'test-event'>,
+      ];
+
+      async handler(): Promise<string> {
+        const mine = this.context.execution.id;
+        await new Promise((resolve) => setTimeout(resolve, mine.endsWith('slow') ? 25 : 2));
+        return mine;
+      }
+    }
+    // The adapter of the slow delivery is registered first: the first adapter
+    // that recognizes an event handles it, so a specific one precedes the
+    // general ones.
+    const adapters = new InvocationAdapterRegistry<TestTriggerSource>([
+      new (class implements IInvocationAdapter<TestTriggerSource, string, TestCompletionMeta> {
+        readonly triggerKind = 'test-event' as const;
+
+        canHandle(rawEvent: unknown): boolean {
+          return (rawEvent as TestRawEvent).delivery === 'slow';
+        }
+
+        decode(rawEvent: unknown): InvocationDecodeResult<TestTriggerSource, TestCompletionMeta> {
+          return decodeTestEvent(rawEvent as TestRawEvent, { kind: 'test-event', topic: 'slow-topic' });
+        }
+
+        complete(params: InvocationCompletionParams<TestTriggerSource, TestCompletionMeta>): string {
+          deliveries.push(params.completionMeta.delivery);
+          const { outcome } = params;
+          if (outcome.kind === 'succeeded') {
+            return `${outcome.output as string}/${params.completionMeta.delivery}`;
+          }
+          throw new Error('unexpected outcome');
+        }
+      })(),
+      new TestScheduleAdapter(),
+      new TestEventAdapter(),
+    ]);
+    const lines: string[] = [];
+    const runtime = new TaskRuntime(
+      new Slow(),
+      {
+        adapters,
+        contextProvider: nodeTaskContextProvider,
+        callerGate: OPEN_TASK_CALLER_GATE,
+        loggerFactory: (binding) => new JsonTaskLogger(binding, (line) => lines.push(line)),
+        cloudFactory: () => ({}) as ITaskCloud,
+      },
+      { taskName: 'slow', defaultTaskKind: 'task' },
+    );
+
+    const [slow, fast] = (await Promise.all([
+      runtime.handle({ trigger: 'test-event', delivery: 'slow' }),
+      runtime.handle({ trigger: 'test-schedule', delivery: 'fast', fireTime: 'now' }),
+    ])) as string[];
+
+    expect(slow).toBe('test-event-slow/slow');
+    expect(fast).toBeUndefined();
+    expect(deliveries).toEqual(['slow']);
+    expect(lines.map((line) => JSON.parse(line).executionId)).toEqual(['test-event-slow', 'test-schedule-fast', 'test-schedule-fast', 'test-event-slow']);
+  });
+
+  it('leaves the production default registry untouched: it serves the HTTP trigger alone', async () => {
+    const { DefaultInvocationAdapterRegistryFactory } = await import('../default-invocation-adapter-registry');
+    const registry = new DefaultInvocationAdapterRegistryFactory().create();
+
+    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api']);
+    expect(registry.find({ trigger: 'test-schedule', delivery: 'x' })).toBeUndefined();
+  });
+});

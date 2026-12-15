@@ -21,8 +21,36 @@ const CREDIT = 1000000;
 const PERIOD_START_MS = Date.UTC(2026, 10, 1);
 const PERIOD_END_MS = Date.UTC(2026, 11, 1);
 
+/** Two allowance items of the 2026-12-14 contract: a model selector past its boundary and a daily-average storage allowance. */
+const WIRE_ALLOWANCE_ITEMS = [
+    {
+      category: 'inference',
+      selector: 'claude-sonnet-5',
+      unit: 'inputTokens',
+      label: 'claude-sonnet-5 · input tokens',
+      allowance: 1000000,
+      consumed: 1380000,
+      overageMicroCredits: 0,
+      displayUnit: 'M tokens',
+      displayFactor: 1000000,
+      basis: 'total',
+    },
+    {
+      category: 'storage',
+      selector: '*',
+      unit: 'bytes',
+      label: 'Storage',
+      allowance: 600000000000,
+      consumed: 126000000000,
+      overageMicroCredits: 0,
+      displayUnit: 'GB',
+      displayFactor: 1000000000,
+      basis: 'daily-average',
+    },
+  ];
+
 const WIRE_SUMMARY = {
-  apiVersion: '2026-11-21',
+  apiVersion: '2026-12-14',
   periodStart: PERIOD_START_MS,
   periodEnd: PERIOD_END_MS,
   includedMicroCredits: 200 * CREDIT,
@@ -31,16 +59,18 @@ const WIRE_SUMMARY = {
   purchasedExpiresAt: 0,
   usedMicroCredits: 142340000,
   allowances: { storageGb: 20, egressGb: 100, projects: 5, apiRequests: 10000, apiComputeGbHours: 2 },
+  allowanceItems: WIRE_ALLOWANCE_ITEMS,
   activeProjects: 2,
 };
 
 const WIRE_BREAKDOWN = {
-  apiVersion: '2026-11-21',
+  apiVersion: '2026-12-14',
   fromDt: '2026-11-01',
   toDt: '2026-11-21',
   agents: [
-    { agentSlug: 'coder', microCredits: 100 * CREDIT },
-    { agentSlug: 'product-manager', microCredits: 37480000 },
+    // The coder's usage was partly included in the plan: 30.40 credits were charged.
+    { agentSlug: 'coder', microCredits: 100 * CREDIT, overageMicroCredits: 30400000 },
+    { agentSlug: 'product-manager', microCredits: 37480000, overageMicroCredits: 37480000 },
   ],
   projects: [
     {
@@ -97,6 +127,7 @@ describe('HttpUsageRepository', () => {
       purchasedExpiresAt: 0,
       usedMicroCredits: 142340000,
       allowances: { storageGb: 20, egressGb: 100, projects: 5, apiRequests: 10000, apiComputeGbHours: 2 },
+      allowanceItems: WIRE_ALLOWANCE_ITEMS,
       activeProjects: 2,
     });
     expect('apiVersion' in summary).toBe(false);

@@ -18,6 +18,16 @@ export type { Mockup, MockupState, BriefAsset, BriefEventType } from './sdk/doma
 export { MockupHtmlFuture } from './sdk/infra/futures/mockup-html-future';
 export { AssetBytesFuture } from './sdk/infra/futures/asset-bytes-future';
 
+// Asset previews — the derived renditions of a PDF asset and the public asset
+// manifest that describes them (spec issues/2026-12-03-pdf-preview-auto-generation).
+// The browser admin's site future has no asset chain; the types are exported
+// so a consumer of this entry can name what the frontend chain answers. Types only.
+export type { AssetPreview, AssetPreviews, AssetPreviewBox, AssetKeySource } from './sdk/domain/entities/asset-preview';
+export type { AssetManifest, AssetManifestEntry, AssetPreviewState, AssetPreviewReason, AssetPreviewRendition } from './sdk/domain/entities/asset-manifest';
+export type { AssetManifestFuture } from './sdk/infra/futures/asset-manifest-future';
+export type { AssetPreviewFuture, AssetPreviewsFuture } from './sdk/infra/futures/asset-preview-future';
+export type { FrontendAssetFuture } from './sdk/infra/futures/frontend-asset-future';
+
 // Formats — the project-scoped formats resource on the browser admin
 export { FormatsFuture } from './sdk/infra/futures/formats-future';
 export type { FormatDefinition, FieldDefinition } from './sdk/domain/entities/format-definition';
@@ -66,6 +76,8 @@ export type { UserConversationSummary, ConversationsListInput } from './sdk/doma
 export { UsageFuture, UsageSummaryFuture, UsageBreakdownFuture } from './sdk/infra/futures/usage-future';
 export type {
   UsageAllowances,
+  UsageAllowanceBasis,
+  UsageAllowanceItem,
   UsageSummary,
   UsagePlatformCategory,
   UsageQuantities,
@@ -75,3 +87,38 @@ export type {
   UsageBreakdown,
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';
+
+// Store browser — admin site store futures and types (never mediated)
+export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
+export { SiteStoresFuture } from './sdk/infra/futures/site-stores-future';
+export { SiteStoresListFuture } from './sdk/infra/futures/site-stores-list-future';
+export { SiteStoreFuture } from './sdk/infra/futures/site-store-future';
+export { SiteStoreScanFuture } from './sdk/infra/futures/site-store-scan-future';
+export { SiteStorePutFuture } from './sdk/infra/futures/site-store-put-future';
+export { SiteStoreItemFuture } from './sdk/infra/futures/site-store-item-future';
+export { SiteStoreItemGetFuture } from './sdk/infra/futures/site-store-item-get-future';
+export { SiteStoreItemDeleteFuture } from './sdk/infra/futures/site-store-item-delete-future';
+
+// Site environment — admin site environment futures and types (never mediated)
+export type {
+  SiteEnvironment,
+  SiteEnvironmentEntry,
+  SiteEnvironmentVariable,
+  SiteEnvironmentSecret,
+  SiteEnvironmentPropagation,
+  SiteEnvironmentPropagationState,
+  SiteEnvironmentSize,
+} from './sdk/domain/entities/site-environment';
+export {
+  SiteEnvironmentFuture,
+  SiteEnvironmentVariableFuture,
+  SiteEnvironmentSecretFuture,
+  GetSiteEnvironmentFuture,
+  GetSiteEnvironmentVariableFuture,
+  GetSiteEnvironmentSecretFuture,
+  SetSiteEnvironmentValueFuture,
+  DeleteSiteEnvironmentValueFuture,
+  PropagateSiteEnvironmentFuture,
+  ReadySiteEnvironmentFuture,
+  RotateSiteSecretKeyFuture,
+} from './sdk/infra/futures/site-environment-future';

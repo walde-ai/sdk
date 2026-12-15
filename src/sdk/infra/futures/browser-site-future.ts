@@ -12,6 +12,10 @@ import { CommandDescriptor } from '@/sdk/domain/entities/command-descriptor';
 import { consultMediator } from './consult-mediator';
 import { deserializeResult } from '@/sdk/domain/entities/serialized-result';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
+import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import { SiteStoresFuture } from './site-stores-future';
+import { SiteEnvironmentFuture } from './site-environment-future';
 
 const DEFAULT_READY_TIMEOUT_MS = 10 * 60 * 1000;
 const INITIAL_POLL_INTERVAL_MS = 500;
@@ -31,6 +35,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   private readonly sitesRepo: SiteRepository;
   private readonly siteId: string;
   private readonly mediator?: FutureMediator;
+  private readonly storeAdminRepo?: StoreAdminRepository;
+  private readonly siteEnvironmentRepo?: SiteEnvironmentRepository;
   private domain?: string;
   private locale?: Locale;
   private readyTimeoutMs: number = DEFAULT_READY_TIMEOUT_MS;
@@ -39,11 +45,44 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     sitesRepo: SiteRepository,
     siteId: string,
     mediator?: FutureMediator,
+    storeAdminRepo?: StoreAdminRepository,
+    siteEnvironmentRepo?: SiteEnvironmentRepository,
   ) {
     super({ parent: undefined as never });
     this.sitesRepo = sitesRepo;
     this.siteId = siteId;
     this.mediator = mediator;
+    this.storeAdminRepo = storeAdminRepo;
+    this.siteEnvironmentRepo = siteEnvironmentRepo;
+  }
+
+  /**
+   * The site's store browser chain. Deliberately not mediable: store
+   * documents change outside the hub (handlers, CLI, SDK) and must never be
+   * served stale from the service worker cache.
+   */
+  stores(): SiteStoresFuture {
+    if (!this.storeAdminRepo) {
+      throw new WaldeConfigurationError('StoreAdminRepository not configured on BrowserSiteFuture');
+    }
+    return new SiteStoresFuture({
+      storeAdminRepo: this.storeAdminRepo,
+      siteId: this.siteId,
+    });
+  }
+
+  /**
+   * The site's environment variables and secrets chain. Never mediated:
+   * propagation is live state.
+   */
+  environment(): SiteEnvironmentFuture {
+    if (!this.siteEnvironmentRepo) {
+      throw new WaldeConfigurationError('SiteEnvironmentRepository not configured on BrowserSiteFuture');
+    }
+    return new SiteEnvironmentFuture({
+      siteEnvironmentRepo: this.siteEnvironmentRepo,
+      siteId: this.siteId,
+    });
   }
 
   /**

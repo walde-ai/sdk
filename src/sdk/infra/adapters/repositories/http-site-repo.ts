@@ -1,11 +1,16 @@
 import { SiteRepository, CertificateAssociationsResult, CertificateAssociation } from '@/sdk/domain/ports/out/site-repository';
 import { Site, SiteState, CustomDomain } from '@/sdk/domain/entities';
 import { type Locale, isLocale } from '@/sdk/domain/entities/locale-catalogue';
+import type { SiteUserPool } from '@/sdk/domain/entities/site-user-pool';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 import { type Option, some, none } from '@/std';
 
 interface SiteListResponse {
   sites: SiteApiData[];
+}
+
+interface SiteUserPoolsListResponse {
+  userPools: SiteUserPool[];
 }
 
 interface SiteApiData {
@@ -92,6 +97,13 @@ export class HttpSiteRepository implements SiteRepository {
       { locale }
     );
     return this.mapSiteData(siteData);
+  }
+
+  public async listUserPools(siteId: string): Promise<SiteUserPool[]> {
+    const response = await this.apiClient.get<SiteUserPoolsListResponse>(
+      `${HttpSiteRepository.BASE_PATH}/${siteId}/user-pools`
+    );
+    return [...(response.userPools ?? [])].sort((left, right) => left.name.localeCompare(right.name));
   }
 
   /**

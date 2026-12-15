@@ -1,10 +1,13 @@
 import * as path from 'path';
 
-import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 import { Result, ok, err } from '@/std';
 
-const REGISTRY_RELATIVE_PATH = 'dev/ui/types/walde-cloud-api/index.d.ts';
-const BARREL_RELATIVE_PATH = 'dev/cloud/src/apis/index.ts';
+import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+
+import { barrelRelativePathOf } from './task-directories';
+import type { ScaffoldTaskDirectory } from './task-directories';
+
+export const REGISTRY_RELATIVE_PATH = 'dev/ui/types/walde-cloud-api/index.d.ts';
 
 function buildRegistryContent(): string {
   return [
@@ -24,17 +27,20 @@ function buildBarrelContent(): string {
 
 export interface EnsureApiRegistryParams {
   targetPath: string;
+  /** The task directory whose barrel is ensured; the canonical tasks directory when omitted. */
+  directory?: ScaffoldTaskDirectory;
 }
 
 /**
  * Ensures that both Walde-managed registry files exist within the project root:
  * - `dev/ui/types/walde-cloud-api/index.d.ts`: TypeScript typeRoots augmentation for the UI
  *   compilation. Auto-included by tsconfig (typeRoots + types) so no manual imports are needed.
- * - `dev/cloud/src/apis/index.ts`: Barrel export index for the cloud compilation.
+ * - `dev/cloud/src/<directory>/index.ts`: the barrel export index of the task directory, for the
+ *   cloud compilation.
  *
- * Called by both ScaffoldProjectWorkspace (during `walde init`) and
- * ScaffoldApi (during `walde api create`) so that both files are always
- * present regardless of which command runs first.
+ * Called by ScaffoldProjectWorkspace (during `walde init`) and by
+ * ScaffoldTask (during `walde task create` and `walde api create`) so that
+ * both files are always present regardless of which command runs first.
  */
 export class EnsureApiRegistry {
   constructor(private readonly scaffoldingRepo: IScaffoldingRepo) {}
@@ -42,7 +48,7 @@ export class EnsureApiRegistry {
   async execute(params: EnsureApiRegistryParams): Promise<Result<void, string>> {
     try {
       const registryPath = path.join(params.targetPath, REGISTRY_RELATIVE_PATH);
-      const barrelPath = path.join(params.targetPath, BARREL_RELATIVE_PATH);
+      const barrelPath = path.join(params.targetPath, barrelRelativePathOf(params.directory ?? 'tasks'));
 
       if (!(await this.scaffoldingRepo.fileExists(registryPath))) {
         await this.scaffoldingRepo.createDirectory(path.dirname(registryPath));
@@ -56,7 +62,7 @@ export class EnsureApiRegistry {
 
       return ok(undefined);
     } catch (error) {
-      return err(error instanceof Error ? error.message : 'Failed to ensure API registry');
+      return err(error instanceof Error ? error.message : 'Failed to ensure the task registry');
     }
   }
 }

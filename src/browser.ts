@@ -3,11 +3,138 @@ export { MakeWalde } from './sdk/make-walde';
 export type { WaldeConfig } from './sdk/make-walde';
 export type { WaldeFuture } from './sdk/infra/futures/walde-future';
 
-// Cloud API types — exported from browser.ts because WaldeApi and WaldeApiRegistry
-// have no Node.js dependencies; users extend WaldeApi in cloud code but the class
-// itself is safe for any compilation context.
+// Tasks — exported from browser.ts because WaldeTask, WaldeApi and
+// WaldeApiRegistry have no Node.js dependencies; users extend them in cloud
+// code but the classes themselves are safe for any compilation context.
+export { WaldeTask } from './sdk/domain/entities/task';
 export { WaldeApi } from './sdk/domain/entities/api';
-export type { WaldeApiRegistry, WaldeInputSchema, WaldeInputIssue } from './sdk/domain/entities/api';
+// The grant typing surface a UI compilation may name when it mirrors a
+// handler's `this.cloud()` client type (types only; `cloud()` itself refuses
+// at run time in a browser bundle).
+export { WaldeStore } from './sdk/domain/entities/store';
+export type { WaldeStoreClass } from './sdk/domain/entities/store';
+export { WaldeUserPool, userPoolUsername } from './sdk/domain/entities/user-pool';
+export type {
+  WaldeUserPoolClass,
+  WaldeUserPoolMfa,
+  WaldeUserPoolPasswordPolicy,
+  WaldeUserPoolGroupName,
+  WaldeUserPoolAttributeValues,
+  WaldeUserPoolRegistry,
+} from './sdk/domain/entities/user-pool';
+export type {
+  UserPoolName,
+  DefaultUserPoolName,
+  DefaultUserPoolClass,
+  DefaultUserPoolGroups,
+  PoolNameForClass,
+  UserPoolGroups,
+  UserPoolAttributes,
+} from './sdk/domain/entities/user-pool-auth-types';
+export type { WaldeUser, WaldeUserPoolParam } from './sdk/domain/entities/auth/walde-user';
+export { WaldeAuth } from './sdk/domain/entities/auth-rule';
+export type {
+  WaldeAuthRule,
+  WaldeAuthBranchRule,
+  WaldeAuthPoolTarget,
+  WaldeAuthPublicRule,
+  WaldeAuthOptionalRule,
+  WaldeAuthPoolRule,
+  WaldeAuthGroupsRule,
+  WaldeAuthAllGroupsRule,
+  WaldeAuthUsersRule,
+  WaldeAuthAnyOfRule,
+  WaldeApiUser,
+} from './sdk/domain/entities/auth-rule';
+export type {
+  WaldeSignInOutcome,
+  AuthResolvableFuture,
+  NewPasswordChallengeFuture,
+  MfaCodeChallengeFuture,
+  MfaSetupCodeChallengeFuture,
+} from './sdk/domain/entities/auth/sign-in-outcome';
+export type { AuthFuture } from './sdk/infra/futures/auth-future';
+export type {
+  AuthUserFuture,
+  AuthUserCarrier,
+  AuthUserProfileInput,
+  AuthUserSignUpResult,
+} from './sdk/infra/futures/auth-user-future';
+export type {
+  AuthSessionFuture,
+  ChangePasswordFuture,
+  SessionMfaFuture,
+  SessionMfaCodeFuture,
+} from './sdk/infra/futures/auth-session-future';
+export { WaldeUserGroup } from './sdk/domain/entities/user-group';
+export type { WaldeUserGroupDefinition } from './sdk/domain/entities/user-group';
+export { WaldeUserAttribute } from './sdk/domain/entities/user-attribute';
+export type {
+  WaldeUserAttributeType,
+  WaldeUserAttributeDefinition,
+} from './sdk/domain/entities/user-attribute';
+export { WaldeGrant } from './sdk/domain/entities/grant/walde-grant';
+export type { WaldeAnyGrant } from './sdk/domain/entities/grant/walde-grant';
+export type { WaldeStoreGrant, WaldeStoreCapability } from './sdk/domain/entities/store-grant';
+export type {
+  WaldeUserPoolGrant,
+  UserPoolCapability,
+  UserPoolOperationName,
+  UserPoolOperationSpec,
+} from './sdk/domain/entities/user-pool-grant';
+export type {
+  PoolUser,
+  PoolUserSummary,
+  PoolUserStatus,
+  UserPoolPage,
+  UserPoolIdentity,
+  UserPoolEmailIdentity,
+  UserPoolIdIdentity,
+  UserPoolProfile,
+  UserPoolProfileAttributes,
+  RequiredUserPoolAttributeKeys,
+} from './sdk/domain/entities/pool-user';
+export type { WaldeCloud, WaldeGrantedCloud, WaldeGrantedStore, WaldeMissingPermission } from './sdk/domain/entities/grant/walde-cloud-types';
+export type { WaldeStoreOperations, WaldeStoreScanOperation } from './sdk/domain/ports/in/store-operations';
+export type {
+  WaldeUserPoolOperations,
+  WaldeGrantedUserPool,
+  WaldeGrantedUserPoolUser,
+  WaldeGrantedUserPoolUserDraft,
+  WaldeGrantedUserPoolUserGroup,
+  WaldeGrantedUserPoolGroup,
+  WaldeUserPoolListOperation,
+  WaldeUserPoolResolvable,
+} from './sdk/domain/ports/in/user-pool-operations';
+export type { WaldeApiRegistry } from './sdk/domain/entities/api';
+export { WaldeInput } from './sdk/domain/entities/task-input';
+export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './sdk/domain/entities/task-input';
+export { WaldeTrigger } from './sdk/domain/entities/task-trigger';
+export type { TriggerKind } from './sdk/domain/entities/task-trigger';
+export type {
+  BaseTriggerSource,
+  TaskTriggerSource,
+  HttpApiTriggerSource,
+  TaskInvocationEvent,
+  TaskInvocation,
+} from './sdk/domain/entities/task-invocation';
+export type { TaskExecutionOutcome } from './sdk/domain/entities/task-outcome';
+export type {
+  TaskKind,
+  TaskExecution,
+  ITaskLogger,
+  ITaskCloud,
+  TaskContext,
+  ApiTaskContext,
+} from './sdk/domain/entities/task-context';
+export { WaldeEnv } from './sdk/domain/entities/environment';
+export type {
+  EnvironmentEntryKind,
+  VariableDeclaration,
+  SecretDeclaration,
+  EnvironmentDeclaration,
+  WaldeEnvironment,
+} from './sdk/domain/entities/environment';
 
 // WebSocket browser adapter
 export { BrowserWebSocketClientFactory } from './sdk/infra/adapters/browser-web-socket-client-factory';
@@ -50,6 +177,13 @@ export type { FetchImplementation } from './sdk/infra/adapters/http-request-hand
 // Error types
 export { WaldeError } from './sdk/domain/errors/walde-error';
 export { WaldeAuthenticationError } from './sdk/domain/errors/walde-authentication-error';
+export { WaldeAuthFlowError } from './sdk/domain/errors/walde-auth-flow-error';
+export type { WaldeAuthFlowErrorReason } from './sdk/domain/errors/walde-auth-flow-error';
+export { WaldeForbiddenError } from './sdk/domain/errors/walde-forbidden-error';
+export { WaldeUserPoolAccessError } from './sdk/domain/errors/walde-user-pool-access-error';
+export type { WaldeUserPoolAccessErrorDetails } from './sdk/domain/errors/walde-user-pool-access-error';
+export { WaldeUserPoolUserError } from './sdk/domain/errors/walde-user-pool-user-error';
+export type { WaldeUserPoolUserErrorReason } from './sdk/domain/errors/walde-user-pool-user-error';
 export { WaldeConfigurationError } from './sdk/domain/errors/walde-configuration-error';
 export { WaldeUsageError } from './sdk/domain/errors/walde-usage-error';
 
@@ -70,11 +204,23 @@ export type { EstimateEnvelope, EstimateState, EstimateCadence, EstimateRiskLeve
 export { MockupHtmlFuture } from './sdk/infra/futures/mockup-html-future';
 export { AssetBytesFuture } from './sdk/infra/futures/asset-bytes-future';
 
+// Asset previews — the derived renditions of a PDF asset (spec
+// issues/2026-12-03-pdf-preview-auto-generation). Types only: the surface is
+// the futures `walde.asset(source)` and `walde.assets()` expose, each ending
+// in `resolve()`.
+export type { AssetPreview, AssetPreviews, AssetPreviewBox, AssetKeySource } from './sdk/domain/entities/asset-preview';
+export type { AssetManifest, AssetManifestEntry, AssetPreviewState, AssetPreviewReason, AssetPreviewRendition } from './sdk/domain/entities/asset-manifest';
+export type { AssetManifestFuture } from './sdk/infra/futures/asset-manifest-future';
+export type { AssetPreviewFuture, AssetPreviewsFuture } from './sdk/infra/futures/asset-preview-future';
+export type { FrontendAssetFuture } from './sdk/infra/futures/frontend-asset-future';
+
 // Usage — the tenant's wallet and statement reads (spec
 // issues/2026-11-14-plan-included-usage). The result types the hub names;
 // the futures themselves ride the browser-admin entry's admin root.
 export type {
   UsageAllowances,
+  UsageAllowanceBasis,
+  UsageAllowanceItem,
   UsageSummary,
   UsagePlatformCategory,
   UsageQuantities,
@@ -84,6 +230,20 @@ export type {
   UsageBreakdown,
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';
+
+// Store browser types (spec issues/2026-12-12-store-browser)
+export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
+
+// Site environment types (spec issues/2026-12-11-env-vars-secrets)
+export type {
+  SiteEnvironment,
+  SiteEnvironmentEntry,
+  SiteEnvironmentVariable,
+  SiteEnvironmentSecret,
+  SiteEnvironmentPropagation,
+  SiteEnvironmentPropagationState,
+  SiteEnvironmentSize,
+} from './sdk/domain/entities/site-environment';
 
 // Knowledge Base read-path types
 export type {

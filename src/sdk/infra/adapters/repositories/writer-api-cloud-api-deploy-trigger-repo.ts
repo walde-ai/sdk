@@ -1,3 +1,4 @@
+import { EMPTY_CLOUD_API_AUTH_SUMMARY } from '@/sdk/domain/entities/cloud-api-auth-summary';
 import { CloudApiDeployResult } from '@/sdk/domain/entities/cloud-api-deploy-result';
 import { WaldeUnexpectedError } from '@/sdk/domain/errors';
 import { ICloudApiDeployTrigger, TriggerCloudApiDeployInput } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
@@ -23,6 +24,9 @@ export class WriterApiCloudApiDeployTriggerRepo implements ICloudApiDeployTrigge
         created: [],
         updated: [],
         deleted: [],
+        warnings: [],
+        unconfiguredRequired: [],
+        authSummary: EMPTY_CLOUD_API_AUTH_SUMMARY,
       };
     } catch (error) {
       throw new WaldeUnexpectedError('Failed to trigger cloud API deploy', error as Error);

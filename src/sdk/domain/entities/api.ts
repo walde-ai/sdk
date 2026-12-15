@@ -1,57 +1,80 @@
-/**
- * A single issue reported by an input schema validation failure. Structurally
- * mirrors zod's issue shape (v3 and v4): a `path` of property keys locating the
- * offending value and a human-readable `message`.
- */
-export interface WaldeInputIssue {
-  path: ReadonlyArray<PropertyKey>;
-  message: string;
-}
+import { readActiveApiCaller } from './api-caller-slot';
+import {
+  DEFAULT_API_AUTH_RULE,
+  type WaldeApiUser,
+  type WaldeAuthRule,
+} from './auth-rule';
+import type { HttpApiTriggerSource } from './task-invocation';
+import { WaldeTask } from './task';
+import { WaldeTrigger } from './task-trigger';
 
 /**
- * Structural description of a safe-parse result: either a success carrying the
- * parsed data, or a failure carrying the list of issues.
+ * The input contract of every Task, HTTP or not. The schema types live in
+ * their own module, free of imports, so the store and environment surfaces
+ * can read them without a cycle.
  */
-export interface WaldeInputSchemaResult<TInput> {
-  success: boolean;
-  data?: TInput;
-  error?: { issues: ReadonlyArray<WaldeInputIssue> };
-}
+export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './task-input';
 
 /**
- * Structural type describing any schema object that can validate an `unknown`
- * input into a `TInput`. Zod v3 and v4 schemas both satisfy this shape
- * structurally, so the SDK never depends on zod: the safe-parse call always
- * executes against the zod copy installed in the user's cloud package.
- */
-export type WaldeInputSchema<TInput> = {
-  safeParse(input: unknown): WaldeInputSchemaResult<TInput>;
-};
-
-/**
- * Abstract base class for user-defined Walde cloud API handlers.
+ * Abstract base class for user-defined Walde Cloud APIs: the HTTP
+ * specialization of a Task.
  *
- * Extend this class in `dev/cloud/src/apis/` to implement a backend function.
- * The concrete input and output types are carried as type parameters and used
- * for type-checking at the call site in the UI via `WaldeApiRegistry`.
+ * Extend this class in `dev/cloud/src/tasks/` to implement a backend
+ * function the frontend reaches over HTTP. The concrete input and output
+ * types are carried as type parameters and used for type-checking at the
+ * call site in the UI via `WaldeApiRegistry`.
  *
- * Every concrete handler MUST declare an `inputSchema`: the platform validates
+ * Every concrete handler declares an `inputSchema`: the platform validates
  * every incoming request body against it before the handler runs (malformed
  * requests are rejected with a typed 400 response and never reach user code).
  * An API that takes no input declares a schema accepting only `undefined`.
+ *
+ * The specialization is exclusive. An API is reached over HTTP and only over
+ * HTTP: its trigger is sealed to the HTTP request, its handler's output is
+ * the response body, and its context is the request's. Work that another
+ * condition starts is a plain `WaldeTask`; logic the two share lives in an
+ * interactor under `dev/cloud/src/domain/` that both call.
  */
-export abstract class WaldeApi<TInput, TOutput> {
-  abstract readonly inputSchema: WaldeInputSchema<TInput>;
-  abstract handler(input: TInput): Promise<TOutput>;
+export abstract class WaldeApi<TInput = undefined, TOutput = void> extends WaldeTask<TInput, TOutput, HttpApiTriggerSource> {
+  /** An API is always of kind `api`. */
+  readonly taskKind = 'api' as const;
+
+  /** An API has exactly one trigger: the HTTP request. */
+  readonly triggers: readonly WaldeTrigger<'http-api'>[] = Object.freeze([WaldeTrigger.httpApi()]);
+
+  /**
+   * The authentication and authorization rule for this Cloud API, built with
+   * `WaldeAuth` (for example `WaldeAuth.public()`, `WaldeAuth.optional()`, or
+   * `WaldeAuth.groups('admin')`). Defaults to a package-internal marker that
+   * keeps handlers public on projects with no user pools and requires a
+   * signed-in user of the default pool once any user pool is declared.
+   */
+  readonly auth: WaldeAuthRule = DEFAULT_API_AUTH_RULE;
+
+  /**
+   * Returns the verified caller of the current Cloud API request, typed from
+   * this handler's `readonly auth` declaration:
+   * - Default (on a project with pools) or any required rule: `WaldeUser` (or
+   *   a union of `WaldeUser`s narrowed with `isFrom(PoolClass)` for multi-pool
+   *   `anyOf`)
+   * - `WaldeAuth.optional()` / `WaldeAuth.pool(P).optional()`: `Option<WaldeUser>`
+   * - `WaldeAuth.public()` (or no `auth` on a project without pools): `never`
+   */
+  user<TAuth extends WaldeAuthRule>(
+    this: { readonly auth: TAuth },
+  ): WaldeApiUser<TAuth> {
+    const handlerName = this.constructor?.name ?? 'WaldeApi';
+    return readActiveApiCaller(handlerName) as WaldeApiUser<TAuth>;
+  }
 }
 
 /**
  * Augmentable registry interface that maps camelCase API method names to their
  * input/output type pairs.  The CLI manages the augmentation file at
- * `dev/ui/src/walde-cloud-registry.ts`; users must not edit it by hand.
+ * `dev/ui/types/walde-cloud-api/index.d.ts`; users must not edit it by hand.
  *
  * @example
- * // auto-managed by `walde api create`
+ * // auto-managed by `walde task create`
  * declare module '@walde.ai/sdk' {
  *   interface WaldeApiRegistry {
  *     myApi: { input: MyApiInput; output: MyApiOutput };

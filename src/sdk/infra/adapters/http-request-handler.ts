@@ -22,6 +22,11 @@ export interface HttpRequestConfig {
 
 export type FetchImplementation = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
+/** The global fetch as a `FetchImplementation`: the transport of a reader that is given none to inject. */
+export function globalFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  return globalThis.fetch(input, init);
+}
+
 /**
  * Core HTTP request handler implementation
  */

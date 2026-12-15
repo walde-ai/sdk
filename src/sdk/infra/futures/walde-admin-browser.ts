@@ -5,6 +5,8 @@ import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
 import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
 import { EstimateRepository } from '@/sdk/domain/ports/out/estimate-repository';
 import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
+import { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
+import { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
@@ -49,6 +51,8 @@ export interface WaldeAdminBrowserConfig {
   briefRepo: BriefRepository;
   estimateRepo: EstimateRepository;
   usageRepo: UsageRepository;
+  storeAdminRepo: StoreAdminRepository;
+  siteEnvironmentRepo: SiteEnvironmentRepository;
   knowledgeBaseRepo: KnowledgeBaseRepository;
   formatsRepo: FormatRepository;
   contentRepo: ContentRepo;
@@ -75,7 +79,13 @@ export class WaldeAdminBrowser extends Future<never, never> {
   }
 
   site(params: { id: string }): BrowserSiteFuture {
-    return new BrowserSiteFuture(this.config.sitesRepo, params.id, this.config.mediator);
+    return new BrowserSiteFuture(
+      this.config.sitesRepo,
+      params.id,
+      this.config.mediator,
+      this.config.storeAdminRepo,
+      this.config.siteEnvironmentRepo,
+    );
   }
 
   sites(): BrowserSitesFuture {

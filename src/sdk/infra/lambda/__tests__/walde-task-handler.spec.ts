@@ -1,0 +1,439 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { none, ok, some } from '@/std';
+
+import { NotificationTarget } from '@/sdk/domain/entities/notification-target';
+import { WaldeApi } from '@/sdk/domain/entities/api';
+import { WaldeStore } from '@/sdk/domain/entities/store';
+import type { StoreAttributes, StoreDefinition, StoreKey } from '@/sdk/domain/entities/store-definition';
+import { WaldeTask } from '@/sdk/domain/entities/task';
+import { WaldeInput } from '@/sdk/domain/entities/task-input';
+import { TRIGGER_BRAND, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
+import type { WaldeTrigger as WaldeTriggerDescriptor } from '@/sdk/domain/entities/task-trigger';
+import type { BaseTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
+import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
+import type { IStoreEngine, IStoreEngineFactory } from '@/sdk/domain/ports/out/store-engine';
+import type { IInvocationAdapter, InvocationDecodeResult } from '@/sdk/domain/ports/in/invocation-adapter';
+import type { WaldeCloudEvent } from '@/sdk/domain/entities/walde-cloud-event';
+import type { Option, Result } from '@/std';
+import type { WaldeError } from '@/sdk/domain/errors/walde-error';
+import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
+
+import { setDefaultWaldeStoreEngineFactory } from '@/sdk/make-walde-cloud';
+
+import { createTaskHandler, WaldeTaskHandler } from '../walde-task-handler';
+import type { LambdaProxyResult } from '../../runtime/http-api-invocation-adapter';
+import { createTaskContext, invokeTask, RecordingTaskLogger } from '../../runtime/task-testing';
+import type { RecordingTaskContext } from '../../runtime/task-testing';
+
+/**
+ * The two ways a Task is run outside a transport: `createTaskHandler`, the
+ * wrapper a deployed bundle exports, and `invokeTask`, the direct run a test
+ * uses with a hand-built context.
+ */
+
+beforeEach(() => {
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+class HealthApi extends WaldeApi<undefined, { status: string }> {
+  readonly inputSchema = WaldeInput.none();
+
+  async handler(): Promise<{ status: string }> {
+    return { status: 'healthy' };
+  }
+}
+
+describe('createTaskHandler', () => {
+  it('wraps a Task in its Lambda handler, served over HTTP with the default registry', async () => {
+    const handler = createTaskHandler(new HealthApi(), { taskName: 'health-api', defaultTaskKind: 'api', userPools: [] });
+
+    expect(handler).toBeInstanceOf(WaldeTaskHandler);
+    const result = (await handler.handle({ body: undefined, routeKey: 'GET /_walde/api/health-api' })) as LambdaProxyResult;
+
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body)).toEqual({ payload: { status: 'healthy' }, metadata: {} });
+    expect(result.headers?.['Content-Type']).toBe('application/json');
+  });
+
+  it('writes the lifecycle to the standard output as one JSON line per step', async () => {
+    await createTaskHandler(new HealthApi(), { taskName: 'health-api', defaultTaskKind: 'api', userPools: [] }).handle({ body: undefined });
+
+    const lines = vi.mocked(console.log).mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
+    expect(lines.map((line) => line.message)).toEqual(['Task invoked', 'Task succeeded']);
+    expect(lines[0]).toMatchObject({ source: 'walde-task-lambda', taskName: 'health-api', taskKind: 'api', triggerKind: 'http-api' });
+  });
+
+  it('reads the kind of a class that declares none from the default the bundle was built with', async () => {
+    class DuckTyped {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<{ ok: true }> {
+        return { ok: true };
+      }
+    }
+
+    const asApi = (await createTaskHandler(new DuckTyped(), { taskName: 'legacy', defaultTaskKind: 'api', userPools: [] }).handle({ body: undefined })) as LambdaProxyResult;
+    // A plain task declares no triggers: the HTTP adapter decodes the event
+    // and completes the unauthorized-trigger misconfiguration as 500.
+    const asTask = (await createTaskHandler(new DuckTyped(), { taskName: 'plain', defaultTaskKind: 'task', userPools: [] }).handle({ body: undefined })) as LambdaProxyResult;
+
+    expect(asApi.statusCode).toBe(200);
+    expect(asTask.statusCode).toBe(500);
+    expect(String(JSON.parse(asTask.body).metadata.error)).toContain('does not declare the trigger "http-api"');
+  });
+
+  it('gives the handler the outbound surface of MakeWaldeCloud through this.context', async () => {
+    class ReportsCloud extends WaldeApi<undefined, { chains: string[] }> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<{ chains: string[] }> {
+        const cloud = this.context.cloud;
+        return { chains: [typeof (cloud as unknown as { store?: unknown }).store, typeof cloud.notification, typeof cloud.event] };
+      }
+    }
+
+    const result = (await createTaskHandler(new ReportsCloud(), { taskName: 'reports-cloud', defaultTaskKind: 'api', userPools: [] }).handle({ body: undefined })) as LambdaProxyResult;
+
+    // Stores are not on the context: a task grants them and reaches them through `this.cloud()`.
+    expect(JSON.parse(result.body).payload).toEqual({ chains: ['undefined', 'function', 'function'] });
+  });
+
+  it('refuses an unknown default kind for a class that declares none, instead of assuming one', async () => {
+    class DuckTyped {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<void> {}
+    }
+
+    await expect(
+      createTaskHandler(new DuckTyped(), { taskName: 'odd', defaultTaskKind: 'worker' as never, userPools: [] }).handle({ body: undefined }),
+    ).rejects.toThrow(/Unknown default task kind/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The fakes a hand-built context runs over
+// ---------------------------------------------------------------------------
+
+class MemoryEngine implements IStoreEngine {
+  readonly documents = new Map<string, StoreAttributes>();
+
+  async put(key: StoreKey, attributes: StoreAttributes): Promise<Result<void, WaldeError>> {
+    this.documents.set(key.value, attributes);
+    return ok(undefined);
+  }
+
+  async get(key: StoreKey): Promise<Result<Option<StoreAttributes>, WaldeError>> {
+    const found = this.documents.get(key.value);
+    return ok(found === undefined ? none() : some(found));
+  }
+
+  async delete(key: StoreKey): Promise<Result<void, WaldeError>> {
+    this.documents.delete(key.value);
+    return ok(undefined);
+  }
+
+  async scan(): Promise<Result<{ items: StoreAttributes[]; nextCursor: string }, WaldeError>> {
+    return ok({ items: [...this.documents.values()], nextCursor: '' });
+  }
+}
+
+class MemoryEngineFactory implements IStoreEngineFactory {
+  readonly engine = new MemoryEngine();
+
+  async engineOf(_definition: StoreDefinition): Promise<Result<IStoreEngine, WaldeError>> {
+    return ok(this.engine);
+  }
+}
+
+class RecordingPublisher implements IEventPublisher {
+  readonly published: string[] = [];
+
+  async publish(event: WaldeCloudEvent): Promise<void> {
+    this.published.push(event.envelope.op);
+  }
+}
+
+class LeadsStore extends WaldeStore {}
+
+const HTTP_SOURCE = { kind: 'http-api' as const, method: 'POST', path: '/_walde/api/capture-lead', requestId: 'req-9', sourceIp: '', userAgent: '' };
+
+/** An API that logs through its context, then uses the outbound surface the documented way. */
+class CaptureLead extends WaldeApi<undefined, { saved: boolean; executionId: string; event: { id: string; path: string } }> {
+  readonly inputSchema = WaldeInput.none();
+  readonly permissions = [LeadsStore.grant().write()];
+
+  async handler(): Promise<{ saved: boolean; executionId: string; event: { id: string; path: string } }> {
+    this.context.logger.info('capturing', { path: this.context.event.source.path });
+    this.context.logger.error('nothing went wrong');
+    const saved = await this.cloud().store(LeadsStore).put({ id: 'ada' }).resolve();
+    await this.context.cloud.notification({ title: 'New lead', body: 'Ada' }).to([NotificationTarget.Admin]).push().resolve();
+    return {
+      saved: saved.isOk(),
+      executionId: this.context.execution.id,
+      event: { id: this.context.event.id, path: this.context.event.source.path },
+    };
+  }
+}
+
+describe('createTaskContext', () => {
+  it('builds a frozen context around the trigger source given, with a recording logger', () => {
+    const context = createTaskContext({ taskName: 'capture-lead', taskKind: 'api', source: HTTP_SOURCE, executionId: 'exec-1', occurredAt: '2026-12-14T00:00:00.000Z' });
+
+    expect(Object.isFrozen(context)).toBe(true);
+    expect(context.execution).toEqual({ id: 'exec-1', taskName: 'capture-lead', taskKind: 'api' });
+    expect(context.event).toEqual({ id: 'exec-1', occurredAt: '2026-12-14T00:00:00.000Z', source: HTTP_SOURCE });
+    expect(context.logger).toBeInstanceOf(RecordingTaskLogger);
+    expect(Object.isFrozen(context.event)).toBe(true);
+    expect(Object.isFrozen(context.event.source)).toBe(true);
+  });
+
+  it('names the execution test-execution and stamps the event with the moment of creation when neither is given', () => {
+    const context = createTaskContext({ taskName: 'capture-lead', taskKind: 'api', source: HTTP_SOURCE });
+
+    expect(context.execution.id).toBe('test-execution');
+    expect(context.event.id).toBe('test-execution');
+    expect(context.event.occurredAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it('runs the publications through the publisher given, and carries no store accessor: stores are granted to the task', async () => {
+    const publisher = new RecordingPublisher();
+    const context = createTaskContext({ taskName: 'capture-lead', taskKind: 'api', source: HTTP_SOURCE, publisher });
+
+    await context.cloud.notification({ title: 'New lead', body: 'Ada' }).to([NotificationTarget.Admin]).push().resolve();
+    await context.cloud.event({ version: '2026-06-22', op: 'notification.admin', target: 'tenant:1', data: { title: 't', body: 'b' } }).emit().resolve();
+
+    expect(publisher.published).toEqual(['notification.admin', 'notification.admin']);
+    expect('store' in context.cloud).toBe(false);
+  });
+});
+
+describe('RecordingTaskLogger', () => {
+  it('records every line with its severity and fields, and reads them back by severity', () => {
+    const logger = new RecordingTaskLogger();
+
+    logger.debug('d', { a: 1 });
+    logger.info('i');
+    logger.warn('w');
+    logger.error('e', { b: 2 });
+
+    expect(logger.messages()).toEqual(['d', 'i', 'w', 'e']);
+    expect(logger.messages('WARN')).toEqual(['w']);
+    expect(logger.entries('ERROR')).toEqual([{ severity: 'ERROR', message: 'e', fields: { b: 2 } }]);
+    expect(logger.entries()[0].fields).toEqual({ a: 1 });
+
+    logger.clear();
+    expect(logger.messages()).toEqual([]);
+  });
+});
+
+describe('invokeTask', () => {
+  function captureContext(): { context: RecordingTaskContext<typeof HTTP_SOURCE>; factory: MemoryEngineFactory; publisher: RecordingPublisher } {
+    const factory = new MemoryEngineFactory();
+    // A task reaches its granted stores through `this.cloud()`, which reads
+    // the process-wide engine factory, as the deployed runtime does.
+    setDefaultWaldeStoreEngineFactory(factory);
+    const publisher = new RecordingPublisher();
+    const context = createTaskContext({
+      taskName: 'capture-lead',
+      taskKind: 'api',
+      source: HTTP_SOURCE,
+      publisher,
+    });
+    return { context, factory, publisher };
+  }
+
+  it('runs the handler through the real runtime inside the context given: the logger and the cloud surface are the context\'s own, the store the task\'s grant', async () => {
+    const { context, factory, publisher } = captureContext();
+
+    const outcome = await invokeTask(new CaptureLead(), { context, input: undefined });
+
+    expect(outcome).toMatchObject({
+      kind: 'succeeded',
+      output: {
+        saved: true,
+        executionId: 'test-execution',
+        event: { id: 'test-execution', path: '/_walde/api/capture-lead' },
+      },
+    });
+    expect(context.logger.messages()).toEqual(['Task invoked', 'capturing', 'nothing went wrong', 'Task succeeded']);
+    expect(factory.engine.documents.size).toBe(1);
+    expect(publisher.published).toEqual(['notification.admin']);
+  });
+
+  it('validates the input against the schema before the handler runs', async () => {
+    class Guarded extends WaldeApi<{ email: string }, string> {
+      readonly inputSchema = {
+        safeParse(raw: unknown): { success: boolean; data?: { email: string }; error?: { issues: [{ path: string[]; message: string }] } } {
+          return typeof raw === 'object' && raw !== null
+            ? { success: true, data: raw as { email: string } }
+            : { success: false, error: { issues: [{ path: ['email'], message: 'expected an object' }] } };
+        },
+      };
+
+      async handler(input: { email: string }): Promise<string> {
+        return input.email;
+      }
+    }
+    const context = createTaskContext({ taskName: 'guarded', taskKind: 'api', source: HTTP_SOURCE });
+
+    const refused = await invokeTask(new Guarded(), { context, input: 'not an object' });
+    const accepted = await invokeTask(new Guarded(), { context, input: { email: 'ada@example.com' } });
+
+    expect(refused).toMatchObject({ kind: 'rejected', reason: 'invalid-input', message: 'Invalid input: email (expected an object)' });
+    expect(accepted).toMatchObject({ kind: 'succeeded', output: 'ada@example.com' });
+    expect(context.logger.messages()).toEqual(['Task invoked', 'Task invocation rejected', 'Task invoked', 'Task succeeded']);
+  });
+
+  it('answers a handler failure as the failed outcome, carrying the error', async () => {
+    class Throwing extends WaldeApi<undefined, never> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<never> {
+        throw new Error('boom');
+      }
+    }
+
+    const outcome = await invokeTask(new Throwing(), { context: createTaskContext({ taskName: 'throwing', taskKind: 'api', source: HTTP_SOURCE }), input: undefined });
+
+    expect(outcome).toMatchObject({ kind: 'failed', message: 'boom' });
+    if (outcome.kind === 'failed') {
+      expect(outcome.error).toBeInstanceOf(Error);
+    }
+  });
+
+  it('refuses a Task that does not declare the kind of the context\'s source', async () => {
+    class Scheduled extends WaldeTask<undefined, void> {
+      readonly inputSchema = WaldeInput.none();
+      readonly triggers: readonly WaldeTriggerDescriptor<'http-api'>[] = [];
+
+      async handler(): Promise<void> {}
+    }
+
+    const outcome = await invokeTask(new Scheduled(), { context: createTaskContext({ taskName: 'scheduled', taskKind: 'task', source: HTTP_SOURCE }), input: undefined });
+
+    expect(outcome).toMatchObject({ kind: 'misconfigured', reason: 'unauthorized-trigger' });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A Task of a test-only trigger kind, run through an isolated adapter
+// registry: nothing of the production unions, allowlists or default registry
+// changes, and no cast bridges the test kind to a production one.
+// ---------------------------------------------------------------------------
+
+interface WebhookSource extends BaseTriggerSource<'test-webhook'> {
+  readonly event: string;
+}
+
+interface WebhookCompletionMeta {
+  readonly delivery: string;
+}
+
+interface WebhookRawEvent {
+  readonly kind: 'test-webhook';
+  readonly event: string;
+  readonly delivery: string;
+  readonly payload?: unknown;
+}
+
+/** The completion of an asynchronous trigger: nothing on success, the error rethrown otherwise. */
+class WebhookAdapter implements IInvocationAdapter<WebhookSource, undefined, WebhookCompletionMeta> {
+  readonly triggerKind = 'test-webhook' as const;
+
+  canHandle(rawEvent: unknown): boolean {
+    return (rawEvent as WebhookRawEvent | null)?.kind === 'test-webhook';
+  }
+
+  decode(rawEvent: unknown): InvocationDecodeResult<WebhookSource, WebhookCompletionMeta> {
+    const event = rawEvent as WebhookRawEvent;
+    const invocationEvent: TaskInvocationEvent<WebhookSource> = {
+      id: `hook-${event.delivery}`,
+      occurredAt: '2026-12-14T00:00:00.000Z',
+      source: { kind: 'test-webhook', event: event.event },
+    };
+    const invocation: TaskInvocation<unknown, WebhookSource> = { event: invocationEvent, input: event.payload };
+    return { ok: true, invocation, completionMeta: { delivery: event.delivery } };
+  }
+
+  complete(params: { outcome: { kind: string; error?: Error } }): undefined {
+    if (params.outcome.kind === 'succeeded') {
+      return undefined;
+    }
+    throw params.outcome.error ?? new Error(params.outcome.kind);
+  }
+}
+
+class OnWebhook extends WaldeTask<{ orderId: string }, string, WebhookSource> {
+  readonly inputSchema = {
+    safeParse(raw: unknown): { success: boolean; data?: { orderId: string }; error?: { issues: [{ path: string[]; message: string }] } } {
+      return typeof raw === 'object' && raw !== null && typeof (raw as { orderId?: unknown }).orderId === 'string'
+        ? { success: true, data: { orderId: (raw as { orderId: string }).orderId } }
+        : { success: false, error: { issues: [{ path: ['orderId'], message: 'expected a string orderId' }] } };
+    },
+  };
+  readonly triggers = [{ [TRIGGER_BRAND]: true, kind: 'test-webhook' } satisfies WaldeTriggerDescriptor<'test-webhook'>];
+
+  async handler(input: { orderId: string }): Promise<string> {
+    return `${this.context.event.source.event}:${input.orderId}:${this.context.execution.taskKind}`;
+  }
+}
+
+class OnWebhookFailure extends WaldeTask<undefined, never, WebhookSource> {
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [{ [TRIGGER_BRAND]: true, kind: 'test-webhook' } satisfies WaldeTriggerDescriptor<'test-webhook'>];
+
+  async handler(): Promise<never> {
+    throw new Error('webhook handler failed');
+  }
+}
+
+describe('invokeTask over an isolated test trigger', () => {
+  it('runs a Task of a test-only trigger kind through the registry the test supplies', async () => {
+    const context = createTaskContext({ taskName: 'on-webhook', taskKind: 'task', source: { kind: 'test-webhook', event: 'order.created' } });
+    const adapters = new InvocationAdapterRegistry<WebhookSource>([new WebhookAdapter()]);
+
+    const outcome = await invokeTask(new OnWebhook(), {
+      context,
+      input: undefined,
+      adapters,
+      rawEvent: { kind: 'test-webhook', event: 'order.created', delivery: 'd1', payload: { orderId: 'a-1' } },
+    });
+
+    expect(outcome).toMatchObject({ kind: 'succeeded', output: 'order.created:a-1:task' });
+    expect(context.logger.messages()).toEqual(['Task invoked', 'Task succeeded']);
+    expect(context.logger.entries()[0].fields).toMatchObject({ triggerSource: { kind: 'test-webhook', event: 'order.created' } });
+  });
+
+  it('propagates a failure and a refusal as outcomes the trigger\'s completion tells apart', async () => {
+    const context = createTaskContext({ taskName: 'on-webhook-failure', taskKind: 'task', source: { kind: 'test-webhook', event: 'order.created' } });
+    const adapters = new InvocationAdapterRegistry<WebhookSource>([new WebhookAdapter()]);
+    const rawEvent: WebhookRawEvent = { kind: 'test-webhook', event: 'order.created', delivery: 'd2' };
+
+    const failed = await invokeTask(new OnWebhookFailure(), { context, input: undefined, adapters, rawEvent });
+    const refused = await invokeTask(new OnWebhook(), {
+      context: createTaskContext({ taskName: 'on-webhook', taskKind: 'task', source: { kind: 'test-webhook', event: 'order.created' } }),
+      input: undefined,
+      adapters,
+      rawEvent: { ...rawEvent, payload: { orderId: 7 } },
+    });
+
+    expect(failed).toMatchObject({ kind: 'failed', message: 'webhook handler failed' });
+    expect(refused).toMatchObject({ kind: 'rejected', reason: 'invalid-input', message: 'Invalid input: orderId (expected a string orderId)' });
+  });
+
+  it('leaves the production default registry serving the HTTP trigger alone', async () => {
+    const { DefaultInvocationAdapterRegistryFactory } = await import('../../runtime/default-invocation-adapter-registry');
+
+    const registry = new DefaultInvocationAdapterRegistryFactory().create();
+
+    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api']);
+    expect(registry.find({ kind: 'test-webhook', event: 'x', delivery: 'd' })).toBeUndefined();
+  });
+});

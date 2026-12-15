@@ -1,0 +1,101 @@
+import { Future, Result } from '@/std';
+
+import type { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
+import type { CloudTaskSourceFile } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import { WaldeError } from '@/sdk/domain/errors';
+import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
+import { PushCloudTasks, PushCloudTasksInput } from '@/sdk/domain/interactors/cloud/push-cloud-tasks';
+import { BundleBuilder } from '@/sdk/infra/adapters/bundle-builder';
+import { listStoreFiles, listUserPoolFiles } from '@/sdk/infra/adapters/cloud-source-files';
+import { CLOUD_DESCRIPTOR_TIMEOUT_MS, EsbuildCloudDescriptorRunner } from '@/sdk/infra/adapters/esbuild-cloud-descriptor-runner';
+import { DeployBucketS3Uploader } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
+import { WriterApiCloudApiDeployTriggerRepo } from '@/sdk/infra/adapters/repositories/writer-api-cloud-api-deploy-trigger-repo';
+import { WriterApiCloudApiUploadCredentialsRepo } from '@/sdk/infra/adapters/repositories/writer-api-cloud-api-upload-credentials-repo';
+import type { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
+import { debugLog } from '@/std';
+
+export interface SiteCloudTasksPushFutureParams {
+  parent: WaldeAdmin;
+  siteId: string;
+  /** The task files to push, each with the kind it is read as; empty when none were enumerated yet. */
+  taskFiles: readonly CloudTaskSourceFile[];
+  /** Resolves the task files when the push runs, for a chain that enumerates them lazily. */
+  taskFilesProvider?: () => Promise<readonly CloudTaskSourceFile[]>;
+  storesDirectoryPath: string;
+  userPoolsDirectoryPath: string;
+}
+
+/**
+ * The terminal future of a cloud code push: it reads the project's task and
+ * store and user pool declarations once, builds one bundle per task, uploads them with the
+ * deploy manifest, triggers the asynchronous deploy, and answers what the
+ * deploy created, updated and deleted.
+ */
+export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdmin> {
+  private readonly siteId: string;
+  private readonly taskFiles: readonly CloudTaskSourceFile[];
+  private readonly taskFilesProvider?: () => Promise<readonly CloudTaskSourceFile[]>;
+  private readonly storesDirectoryPath: string;
+  private readonly userPoolsDirectoryPath: string;
+
+  constructor(params: SiteCloudTasksPushFutureParams) {
+    super({ parent: params.parent });
+    this.siteId = params.siteId;
+    this.taskFiles = params.taskFiles;
+    this.taskFilesProvider = params.taskFilesProvider;
+    this.storesDirectoryPath = params.storesDirectoryPath;
+    this.userPoolsDirectoryPath = params.userPoolsDirectoryPath;
+  }
+
+  async resolve(): Promise<Result<CloudDeployResult, WaldeError>> {
+    const taskFiles = this.taskFilesProvider ? await this.taskFilesProvider() : this.taskFiles;
+    const storeFilePaths = await this.resolveStoreFilePaths();
+    const userPoolFilePaths = await this.resolveUserPoolFilePaths();
+    const backend = this.parent.getConfig().backendCommunication;
+    const s3ClientFactory = this.parent.getConfig().config.s3ClientFactory;
+    const interactor = new PushCloudTasks(
+      new BundleBuilder(),
+      new WriterApiCloudApiUploadCredentialsRepo(backend),
+      new DeployBucketS3Uploader(s3ClientFactory),
+      new WriterApiCloudApiDeployTriggerRepo(backend),
+      new ReadCloudDescriptor(new EsbuildCloudDescriptorRunner({
+        timeoutMs: CLOUD_DESCRIPTOR_TIMEOUT_MS,
+        nodeExecutablePath: process.execPath,
+      })),
+      this.parent.siteEnvironmentRepo,
+    );
+    const input: PushCloudTasksInput = {
+      siteId: this.siteId,
+      taskFiles,
+      storeFilePaths,
+      userPoolFilePaths,
+      storesDirectoryPath: this.storesDirectoryPath,
+    };
+    return await interactor.execute(input);
+  }
+
+  /**
+   * The store files of the stores directory, enumerated with the rule the
+   * task directories use. A missing directory means no stores.
+   */
+  private async resolveStoreFilePaths(): Promise<string[]> {
+    const storeFilePaths = await listStoreFiles(this.storesDirectoryPath);
+    debugLog('Stores directory enumerated', {
+      storesDirectoryPath: this.storesDirectoryPath,
+      resolvedCount: storeFilePaths.length,
+      resolvedNames: storeFilePaths,
+    });
+    return storeFilePaths;
+  }
+
+  /** The user pool files of the user pools directory. A missing directory means no user pools. */
+  private async resolveUserPoolFilePaths(): Promise<string[]> {
+    const userPoolFilePaths = await listUserPoolFiles(this.userPoolsDirectoryPath);
+    debugLog('User pools directory enumerated', {
+      userPoolsDirectoryPath: this.userPoolsDirectoryPath,
+      resolvedCount: userPoolFilePaths.length,
+      resolvedNames: userPoolFilePaths,
+    });
+    return userPoolFilePaths;
+  }
+}
