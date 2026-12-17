@@ -88,6 +88,12 @@ export type {
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';
 
+// Task error lookup — admin site task error futures and types (never mediated)
+export type { SiteTaskError } from './sdk/domain/entities/site-task-error';
+export { TASK_ERROR_ID_PATTERN } from './sdk/domain/entities/site-task-error';
+export { SiteTaskErrorsFuture } from './sdk/infra/futures/site-task-errors-future';
+export { SiteTaskErrorFindFuture } from './sdk/infra/futures/site-task-error-find-future';
+
 // Store browser — admin site store futures and types (never mediated)
 export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
 export { SiteStoresFuture } from './sdk/infra/futures/site-stores-future';
@@ -98,6 +104,49 @@ export { SiteStorePutFuture } from './sdk/infra/futures/site-store-put-future';
 export { SiteStoreItemFuture } from './sdk/infra/futures/site-store-item-future';
 export { SiteStoreItemGetFuture } from './sdk/infra/futures/site-store-item-get-future';
 export { SiteStoreItemDeleteFuture } from './sdk/infra/futures/site-store-item-delete-future';
+
+// Cloud code deploys — the site's deploy list and status (never mediated)
+export type {
+  CloudDeployState,
+  CloudDeployPlatformState,
+  CloudDeployStatus,
+  CloudDeploySummary,
+} from './sdk/domain/entities/cloud-deploy-status';
+export type { CloudDeployChanges } from './sdk/domain/entities/cloud-deploy-changes';
+export { SiteDeploysFuture } from './sdk/infra/futures/site-deploys-future';
+export { SiteDeploysListFuture } from './sdk/infra/futures/site-deploys-list-future';
+export { SiteDeployFuture } from './sdk/infra/futures/site-deploy-future';
+export { SiteDeployStatusFuture } from './sdk/infra/futures/site-deploy-status-future';
+
+// Deploy history — a project's changes and its stages' deployments (never mediated)
+export type {
+  ProjectChange,
+  ProjectChangesPage,
+  ChangeDeployment,
+  ChangeDeploymentInProgress,
+  ChangeDeploymentCompleted,
+  ChangeDeploymentFailed,
+} from './sdk/domain/entities/project-change';
+export type {
+  StageDeployment,
+  StageDeploymentState,
+  StageDeploymentInProgress,
+  StageDeploymentCompleted,
+  StageDeploymentFailed,
+  StageDeploymentsPage,
+  StageDeploymentTrigger,
+  StageDeploymentUi,
+  StageDeploymentFailureReason,
+} from './sdk/domain/entities/stage-deployment';
+export { ProjectChangesFuture, ProjectChangesListFuture } from './sdk/infra/futures/project-changes-future';
+export { ProjectChangeFuture, ProjectChangeGetFuture } from './sdk/infra/futures/project-change-future';
+export { ProjectStageFuture } from './sdk/infra/futures/project-stage-future';
+export { StageDeployFuture } from './sdk/infra/futures/stage-deploy-future';
+export { StageDeploymentFuture, StageDeploymentStatusFuture } from './sdk/infra/futures/stage-deployment-future';
+export { StageDeploymentsFuture, StageDeploymentsListFuture } from './sdk/infra/futures/stage-deployments-future';
+export type { ProjectStageAccessor } from './sdk/infra/futures/project-future';
+export { WaldeDeployError } from './sdk/domain/errors/walde-deploy-error';
+export type { WaldeDeployErrorDetails, WaldeDeployOutcome } from './sdk/domain/errors/walde-deploy-error';
 
 // Site environment — admin site environment futures and types (never mediated)
 export type {

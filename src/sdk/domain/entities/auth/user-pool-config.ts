@@ -11,6 +11,18 @@ export interface UserPoolAttributeConfig {
 }
 
 /**
+ * One external identity provider of a pool, from the manifest's `federation`
+ * member. `authorizeUrl` and `tokenUrl` are already resolved against the site
+ * origin; `callbackPath` is the pool's `oauthCallbackPath` on the site.
+ */
+export interface UserPoolFederationConfig {
+  readonly provider: 'google';
+  readonly authorizeUrl: string;
+  readonly tokenUrl: string;
+  readonly callbackPath: string;
+}
+
+/**
  * One pool entry read from the site's public `/_walde/manifests/user-pools.json`.
  * `endpoint` is already resolved against the site origin.
  */
@@ -22,6 +34,8 @@ export interface UserPoolConfig {
   readonly region: string;
   readonly endpoint: string;
   readonly attributes: readonly UserPoolAttributeConfig[];
+  /** The pool's external identity providers; absent or empty when it has none. */
+  readonly federation?: readonly UserPoolFederationConfig[];
 }
 
 /**

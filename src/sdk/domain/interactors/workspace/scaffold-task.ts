@@ -3,6 +3,7 @@ import * as path from 'path';
 import { Result, err, ok } from '@/std';
 
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
+import { reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
 import { kebabToPascal, pascalToKebab } from '@/sdk/domain/entities/store-definition-reader';
 import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 
@@ -11,7 +12,7 @@ import { CONTRACTS_RELATIVE_PATH, relativeDirectoryOf } from './task-directories
 import type { ScaffoldTaskDirectory } from './task-directories';
 
 const CLOUD_PACKAGE_RELATIVE_PATH = 'dev/cloud/package.json';
-const ZOD_VERSION_RANGE = '^4';
+export const ZOD_VERSION_RANGE = '^4';
 
 /** The task kinds a task file can be scaffolded as today. */
 export const SCAFFOLDABLE_TASK_KINDS: readonly TaskKind[] = Object.freeze(['api'] as const);
@@ -300,6 +301,11 @@ export class ScaffoldTask {
         return err(derived.unwrapErr());
       }
       const names = derived.unwrap();
+      // Every scaffoldable kind is an API task, reached at a route named after its file.
+      const reservedReason = reservedHttpApiRouteReason(names.kebab);
+      if (reservedReason !== null) {
+        return err(`walde task create cannot create the API task "${params.name}": ${reservedReason}`);
+      }
       const directory = params.directory ?? 'tasks';
       if (directory !== 'tasks' && directory !== 'apis') {
         return err(`Unknown task directory "${String(directory)}"; a task file lives under tasks or apis.`);

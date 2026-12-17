@@ -112,6 +112,20 @@ describe('ScaffoldTask and ScaffoldApi', () => {
     expect(exists('dev')).toBe(false);
   });
 
+  it('refuses an API task whose route API Gateway reserves (Ping, Sping), explaining why, before touching the disk (#1763)', async () => {
+    for (const name of ['Ping', 'Sping']) {
+      const result = await new ScaffoldTask(repo).execute({ name, kind: 'api', targetPath: workspaceDir });
+      expect(result.isErr(), name).toBe(true);
+      expect(result.unwrapErr(), name).toContain(`"${name.toLowerCase()}" is reserved`);
+      expect(result.unwrapErr(), name).toContain('health check');
+    }
+    expect(exists('dev')).toBe(false);
+
+    // A name that merely contains a reserved one is a different route.
+    const allowed = await new ScaffoldTask(repo).execute({ name: 'PingStatus', kind: 'api', targetPath: workspaceDir });
+    expect(allowed.isOk()).toBe(true);
+  });
+
   it('refuses a name that already exists in WaldeApiRegistry or as a file in either directory', async () => {
     await new ScaffoldTask(repo).execute({ name: 'ContactForm', kind: 'api', targetPath: workspaceDir });
 

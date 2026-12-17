@@ -1,16 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import { EMPTY_CLOUD_DEPLOY_CHANGES } from '@/sdk/domain/entities/cloud-deploy-changes';
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
-import { EMPTY_CLOUD_API_AUTH_SUMMARY } from '@/sdk/domain/entities/cloud-api-auth-summary';
+import type { CloudDeployStatus } from '@/sdk/domain/entities/cloud-deploy-status';
 import type { IBundleBuilder, BundleBuilderInput, CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
 import type { DeployBucketCredentials, IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { IDeployBucketUploader, UploadDeployArtifactsInput } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
 import type { CloudDescriptor, CloudDescriptorRunInput } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
-import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { ICloudApiDeployStatusReader } from '@/sdk/domain/ports/out/cloud-api-deploy-status-reader';
+import { WaldeCloudDeployError, WaldeConfigurationError } from '@/sdk/domain/errors';
+import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
 import type { ReadCloudDescriptor } from '../cloud/read-cloud-descriptor';
 import { PushCloudApis } from '../cloud/push-cloud-apis';
-import { PushCloudTasks } from '../cloud/push-cloud-tasks';
+import { PushCloudTasks, UNCONFIRMED_DEPLOY_WARNING } from '../cloud/push-cloud-tasks';
 
 interface Harness {
   order: string[];
@@ -20,6 +23,7 @@ interface Harness {
   uploaded: () => UploadDeployArtifactsInput | undefined;
   bundleInput: () => BundleBuilderInput | undefined;
   descriptorExecute: ReturnType<typeof vi.fn>;
+  statusRead: ReturnType<typeof vi.fn>;
 }
 
 const DESCRIPTOR: CloudDescriptor = {
@@ -62,9 +66,21 @@ const CREDENTIALS: DeployBucketCredentials = {
   sessionToken: 'st',
   bucketName: 'site-1-deploy',
   region: 'eu-central-1',
+  bundleEncodings: ['raw'],
 };
 
-function harness(descriptor: CloudDescriptor = DESCRIPTOR): Harness {
+const TASK_PUSH = {
+  siteId: 'site-1',
+  taskFiles: [{ filePath: '/project/src/tasks/contact-form.ts', sourceKind: 'tasks' as const }],
+  storeFilePaths: [],
+  userPoolFilePaths: [],
+  storesDirectoryPath: '/project/src/stores',
+};
+
+function harness(
+  descriptor: CloudDescriptor = DESCRIPTOR,
+  statuses: CloudDeployStatus[] = [{ deployId: 'site-1-deploy-1', state: 'completed' }],
+): Harness {
   const order: string[] = [];
   let descriptorInput: CloudDescriptorRunInput | undefined;
   let uploaded: UploadDeployArtifactsInput | undefined;
@@ -93,16 +109,17 @@ function harness(descriptor: CloudDescriptor = DESCRIPTOR): Harness {
   const deployTrigger: ICloudApiDeployTrigger = {
     trigger: vi.fn(async () => {
       order.push('trigger');
-      return {
-        created: ['contact-form'],
-        updated: [],
-        deleted: [],
-        warnings: [],
-        unconfiguredRequired: [],
-        authSummary: EMPTY_CLOUD_API_AUTH_SUMMARY,
-      };
+      return { deployId: 'site-1-deploy-1' };
     }),
   };
+  const remaining = [...statuses];
+  const statusReader: ICloudApiDeployStatusReader = {
+    read: vi.fn(async (): Promise<CloudDeployStatus> => {
+      order.push('status');
+      return remaining.length > 1 ? remaining.shift()! : remaining[0];
+    }),
+  };
+  const deployOutcome = new AwaitCloudDeployOutcome(statusReader, { sleep: async () => undefined });
   const descriptorReader = {
     execute: vi.fn(async (input: CloudDescriptorRunInput): Promise<CloudDescriptor> => {
       order.push('descriptor');
@@ -113,12 +130,13 @@ function harness(descriptor: CloudDescriptor = DESCRIPTOR): Harness {
 
   return {
     order,
-    pushApis: new PushCloudApis(bundleBuilder, credentialsProvider, uploader, deployTrigger, descriptorReader as unknown as ReadCloudDescriptor),
-    pushTasks: new PushCloudTasks(bundleBuilder, credentialsProvider, uploader, deployTrigger, descriptorReader as unknown as ReadCloudDescriptor),
+    pushApis: new PushCloudApis(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor),
+    pushTasks: new PushCloudTasks(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor),
     descriptorInput: (): CloudDescriptorRunInput | undefined => descriptorInput,
     uploaded: (): UploadDeployArtifactsInput | undefined => uploaded,
     bundleInput: (): BundleBuilderInput | undefined => bundleInput,
     descriptorExecute: descriptorReader.execute as unknown as ReturnType<typeof vi.fn>,
+    statusRead: statusReader.read as unknown as ReturnType<typeof vi.fn>,
   };
 }
 
@@ -134,7 +152,7 @@ describe('PushCloudTasks', () => {
     });
 
     expect(result.isOk()).toBe(true);
-    expect(h.order).toEqual(['descriptor', 'bundles', 'credentials', 'upload', 'trigger']);
+    expect(h.order).toEqual(['descriptor', 'bundles', 'credentials', 'upload', 'trigger', 'status']);
     expect(h.descriptorInput()).toEqual({
       taskFilePaths: [{ filePath: '/project/src/tasks/contact-form.ts', sourceKind: 'tasks' }],
       storeFilePaths: ['/project/src/stores/leads.ts'],
@@ -162,7 +180,7 @@ describe('PushCloudApis', () => {
     });
 
     expect(result.isOk()).toBe(true);
-    expect(h.order).toEqual(['descriptor', 'bundles', 'credentials', 'upload', 'trigger']);
+    expect(h.order).toEqual(['descriptor', 'bundles', 'credentials', 'upload', 'trigger', 'status']);
     expect(h.descriptorInput()).toEqual({
       taskFilePaths: [{ filePath: '/project/src/apis/contact-form.ts', sourceKind: 'apis' }],
       storeFilePaths: ['/project/src/stores/leads.ts'],
@@ -227,7 +245,10 @@ describe('PushCloudApis', () => {
       storesDirectoryPath: '/project/src/stores',
     });
     expect(result.unwrap()).toEqual({
-      created: ['contact-form'],
+      deployId: 'site-1-deploy-1',
+      deployState: 'completed',
+      changes: EMPTY_CLOUD_DEPLOY_CHANGES,
+      created: [],
       updated: [],
       deleted: [],
       warnings: [],
@@ -260,5 +281,136 @@ describe('PushCloudApis', () => {
     expect(result.unwrap().warnings).toEqual([
       "Store 'leads': part of schema 2026-12-05 cannot be checked by the platform. Edits from the hub, the CLI and the admin SDK skip those rules; your handlers still enforce them.",
     ]);
+  });
+
+  it('waits for the deploy to leave pending before it answers', async () => {
+    const h = harness(DESCRIPTOR, [
+      { deployId: 'site-1-deploy-1', state: 'pending' },
+      { deployId: 'site-1-deploy-1', state: 'pending' },
+      { deployId: 'site-1-deploy-1', state: 'completed' },
+    ]);
+    const result = await h.pushTasks.execute(TASK_PUSH);
+
+    expect(result.isOk()).toBe(true);
+    expect(h.statusRead).toHaveBeenCalledTimes(3);
+    expect(h.statusRead).toHaveBeenCalledWith({ siteId: 'site-1', deployId: 'site-1-deploy-1' });
+  });
+
+  it('errs with the platform refusal instead of reporting success (#1747)', async () => {
+    const message = '[store/protected-removal] Store "qa-guard" has termination protection enabled and cannot be removed by a push.';
+    const h = harness(DESCRIPTOR, [
+      { deployId: 'site-1-deploy-1', state: 'pending' },
+      {
+        deployId: 'site-1-deploy-1',
+        state: 'refused',
+        stage: 'plan',
+        reason: 'store/protected-removal',
+        message,
+        storeName: 'qa-guard',
+      },
+    ]);
+    const result = await h.pushTasks.execute(TASK_PUSH);
+
+    expect(result.isErr()).toBe(true);
+    const error = result.unwrapErr();
+    expect(error).toBeInstanceOf(WaldeCloudDeployError);
+    expect(error.message).toBe(`The platform refused the cloud code deploy, so nothing in this push was applied. ${message}`);
+    expect((error as WaldeCloudDeployError).outcome).toBe('refused');
+    expect(error.details).toEqual({
+      outcome: 'refused',
+      deployId: 'site-1-deploy-1',
+      stage: 'plan',
+      reason: 'store/protected-removal',
+      storeName: 'qa-guard',
+    });
+  });
+
+  it('errs with deploy/busy when another deploy of the site held the lease past the wait (#1751)', async () => {
+    const h = harness(DESCRIPTOR, [{
+      deployId: 'site-1-deploy-1',
+      state: 'refused',
+      stage: 'lease',
+      reason: 'deploy/busy',
+      message: '[deploy/busy] Another deploy of this site was still running after 120 seconds, so this push was not applied. Push again once it has finished.',
+    }]);
+    const result = await h.pushTasks.execute(TASK_PUSH);
+
+    expect(result.unwrapErr()).toBeInstanceOf(WaldeCloudDeployError);
+    expect(result.unwrapErr().message).toContain('[deploy/busy]');
+  });
+
+  it('succeeds with a warning, as before the status route, when the platform cannot report the outcome', async () => {
+    const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'unconfirmed' }]);
+    const result = await h.pushTasks.execute(TASK_PUSH);
+
+    expect(result.isOk()).toBe(true);
+    expect(result.unwrap().warnings).toEqual([UNCONFIRMED_DEPLOY_WARNING]);
+    expect(result.unwrap().deployState).toBe('unconfirmed');
+    expect(result.unwrap().changes).toEqual(EMPTY_CLOUD_DEPLOY_CHANGES);
+    expect(h.statusRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('carries the completed deploy\'s id, state and changes (#1784)', async () => {
+    const changes = { ...EMPTY_CLOUD_DEPLOY_CHANGES, tasksDeployed: 4, storesCreated: 1, userPoolsUpdated: 1, authorizersUpdated: 1 };
+    const h = harness(DESCRIPTOR, [{
+      deployId: 'site-1-deploy-1',
+      state: 'completed',
+      requestedAt: '2026-12-16T09:58:03.118Z',
+      finishedAt: '2026-12-16T09:58:21.540Z',
+      changes,
+    }]);
+    const pushed = (await h.pushTasks.execute(TASK_PUSH)).unwrap();
+
+    expect(pushed).toMatchObject({ deployId: 'site-1-deploy-1', deployState: 'completed', changes, created: [], updated: [], deleted: [] });
+    expect(pushed.warnings).not.toContain(UNCONFIRMED_DEPLOY_WARNING);
+  });
+
+  it('answers zero changes for a completed deploy whose platform reported none', async () => {
+    const pushed = (await harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'completed' }]).pushTasks.execute(TASK_PUSH)).unwrap();
+    expect(pushed.deployState).toBe('completed');
+    expect(pushed.changes).toEqual(EMPTY_CLOUD_DEPLOY_CHANGES);
+  });
+
+  it('errs when a phase of the deploy failed', async () => {
+    const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'failed', stage: 'functions', message: 'Lambda answered 409' }]);
+    const result = await h.pushTasks.execute(TASK_PUSH);
+
+    expect(result.unwrapErr().message).toBe('The cloud code deploy failed during functions. Lambda answered 409');
+    expect((result.unwrapErr() as WaldeCloudDeployError).outcome).toBe('failed');
+  });
+});
+
+describe('AwaitCloudDeployOutcome', () => {
+  it('errs with an unknown outcome when the deploy stays pending past the wait', async () => {
+    let clock = 0;
+    const read = vi.fn(async (): Promise<CloudDeployStatus> => ({ deployId: 'd-1', state: 'pending' }));
+    const waiter = new AwaitCloudDeployOutcome({ read }, {
+      pollIntervalMs: 2_000,
+      timeoutMs: 10_000,
+      now: () => clock,
+      sleep: async (ms) => { clock += ms; },
+    });
+
+    const failure = await waiter.execute({ siteId: 'site-1', deployId: 'd-1' }).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(WaldeCloudDeployError);
+    expect((failure as WaldeCloudDeployError).outcome).toBe('unknown');
+    expect(read).toHaveBeenCalledTimes(6);
+  });
+
+  it('tolerates a failed status read, and errs after three in a row', async () => {
+    const flaky = vi.fn()
+      .mockRejectedValueOnce(new Error('socket hang up'))
+      .mockResolvedValueOnce({ deployId: 'd-1', state: 'completed' });
+    await expect(new AwaitCloudDeployOutcome({ read: flaky }, { sleep: async () => undefined }).execute({ siteId: 'site-1', deployId: 'd-1' }))
+      .resolves.toEqual({ deployId: 'd-1', state: 'completed' });
+
+    const broken = vi.fn().mockRejectedValue(new Error('404 Not Found'));
+    const failure = await new AwaitCloudDeployOutcome({ read: broken }, { sleep: async () => undefined })
+      .execute({ siteId: 'site-1', deployId: 'd-1' })
+      .catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(WaldeCloudDeployError);
+    expect((failure as WaldeCloudDeployError).message).toContain('404 Not Found');
+    expect(broken).toHaveBeenCalledTimes(3);
   });
 });

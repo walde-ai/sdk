@@ -6,6 +6,7 @@ import { AnswerNewPassword } from '@/sdk/domain/interactors/auth/answer-new-pass
 import { ChangeSessionPassword } from '@/sdk/domain/interactors/auth/change-session-password';
 import { CompleteMfaSetup } from '@/sdk/domain/interactors/auth/complete-mfa-setup';
 import { CompletePasswordReset } from '@/sdk/domain/interactors/auth/complete-password-reset';
+import { CompleteGoogleSignIn } from '@/sdk/domain/interactors/auth/complete-google-sign-in';
 import { ConfirmSignUp } from '@/sdk/domain/interactors/auth/confirm-sign-up';
 import { DisableSessionMfa } from '@/sdk/domain/interactors/auth/disable-session-mfa';
 import { EnableSessionMfa } from '@/sdk/domain/interactors/auth/enable-session-mfa';
@@ -15,12 +16,14 @@ import { ResolveSessionUser } from '@/sdk/domain/interactors/auth/resolve-sessio
 import { SignInUser } from '@/sdk/domain/interactors/auth/sign-in-user';
 import { SignOutSession } from '@/sdk/domain/interactors/auth/sign-out-session';
 import { SignUpUser } from '@/sdk/domain/interactors/auth/sign-up-user';
+import { StartGoogleSignIn } from '@/sdk/domain/interactors/auth/start-google-sign-in';
 import { StartPasswordReset } from '@/sdk/domain/interactors/auth/start-password-reset';
 import { StartSessionMfaSetup } from '@/sdk/domain/interactors/auth/start-session-mfa-setup';
 import type { IAuthRefreshLock } from '@/sdk/domain/ports/out/auth-refresh-lock';
 import type { IAuthSessionStore } from '@/sdk/domain/ports/out/auth-session-store';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import type { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
+import { FetchOAuthTokenExchanger } from '../adapters/auth/fetch-oauth-token-exchanger';
 import { FetchUserPoolIdentityProvider } from '../adapters/auth/fetch-user-pool-identity-provider';
 import { FrontendUserPoolManifestReader } from '../adapters/auth/frontend-user-pool-manifest-reader';
 import { InProcessAuthRefreshLock } from '../adapters/auth/in-process-auth-refresh-lock';
@@ -33,9 +36,14 @@ import {
   NoopCloudApiTokenSource,
   SessionCloudApiTokenSource,
 } from '../adapters/auth/session-cloud-api-token-source';
+import {
+  SessionStorageOAuthTransactionStore,
+  resolveSessionStorage,
+} from '../adapters/auth/session-storage-oauth-transaction-store';
 import { SystemClock } from '../adapters/auth/system-clock';
 import { UserPoolSessionRegistry } from '../adapters/auth/user-pool-session-registry';
 import { WebCryptoSrpCrypto } from '../adapters/auth/web-crypto-srp-crypto';
+import { WindowBrowserNavigator } from '../adapters/auth/window-browser-navigator';
 import {
   WebLocksAuthRefreshLock,
   type WebLockManagerLike,
@@ -120,7 +128,10 @@ function buildAuthDependencies(
     new UserPoolManifestDtoMapper(),
   );
   const identityProvider = new FetchUserPoolIdentityProvider();
-  const srpClient = new CognitoSrpClient(new WebCryptoSrpCrypto());
+  const webCrypto = new WebCryptoSrpCrypto();
+  const srpClient = new CognitoSrpClient(webCrypto);
+  const oauthTransactions = new SessionStorageOAuthTransactionStore(resolveSessionStorage());
+  const browserNavigator = new WindowBrowserNavigator();
   const sessionRegistry = new UserPoolSessionRegistry({
     manifestReader,
     identityProvider,
@@ -150,6 +161,13 @@ function buildAuthDependencies(
     startSessionMfaSetup: new StartSessionMfaSetup(sessionRegistry, identityProvider, siteOrigin, userMapper),
     enableSessionMfa: new EnableSessionMfa(sessionRegistry, identityProvider),
     disableSessionMfa: new DisableSessionMfa(sessionRegistry, identityProvider),
+    startGoogleSignIn: new StartGoogleSignIn(manifestReader, oauthTransactions, browserNavigator, webCrypto),
+    completeGoogleSignIn: new CompleteGoogleSignIn(
+      sessionRegistry,
+      oauthTransactions,
+      browserNavigator,
+      new FetchOAuthTokenExchanger(),
+    ),
   };
 
   const cloudApiTokenSource: ICloudApiTokenSource =

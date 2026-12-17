@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import * as http from 'http';
 import * as path from 'path';
 import { realpathSync } from 'fs';
@@ -40,8 +41,16 @@ import { LocalTokenIssuer } from '@/sdk/infra/dev/auth/local-token-issuer';
 import { LocalTotp } from '@/sdk/infra/dev/auth/local-totp';
 import { LocalUserPoolIdentity } from '@/sdk/infra/dev/auth/local-user-pool-identity';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
+import { reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
 import { kebabToPascal } from '@/sdk/domain/entities/store-definition-reader';
-import { listStoreFiles, listUserPoolFiles, taskSourceKindOfDirectory } from '@/sdk/infra/adapters/cloud-source-files';
+import {
+  listPresetFiles,
+  listStoreFiles,
+  listUserPoolFiles,
+  presetsDirectoryBeside,
+  taskSourceKindOfDirectory,
+} from '@/sdk/infra/adapters/cloud-source-files';
+import { type PresetDefinition, readPresetModule } from '@/sdk/domain/entities/preset-definition-reader';
 import { LocalWaldeCloudConfigSource } from '@/sdk/infra/dev/local-notification-relay';
 import { LocalFileStoreEngineFactory } from '@/sdk/infra/dev/local-file-store-engine-factory';
 import { LocalFileUserPoolAdminEngineFactory } from '@/sdk/infra/dev/local-file-user-pool-admin-engine-factory';
@@ -104,6 +113,12 @@ export interface WaldeDevServerTasksParams {
   userPoolsDirectory: string;
   /** The directory every user pool's local data lives under, one sub-directory per pool. */
   localUserPoolRoot: string;
+  /**
+   * The directory holding the preset files, one file per preset; `presets`
+   * beside the user pools directory when omitted, and a missing directory
+   * means no presets.
+   */
+  presetsDirectory?: string;
   /** The git-ignored local configuration file (dev/cloud/.env.local). */
   environmentFile: string;
   port: number;
@@ -166,6 +181,7 @@ export class WaldeDevServer {
   private readonly servedTasks: Map<string, ServedTask>;
   private readonly routeAuthRules: Map<string, CloudApiAuthRule>;
   private localUserPools: readonly LoadedLocalUserPool[] = [];
+  private presets: readonly PresetDefinition[] = [];
   private localAuthServer: LocalAuthServer | null = null;
   private httpServer: http.Server | null = null;
 
@@ -178,6 +194,7 @@ export class WaldeDevServer {
   async start(): Promise<void> {
     this.configureLocalNotificationRelay();
     await this.configureLocalEnvironment();
+    this.presets = await this.loadPresets();
     const storeDefinitions = await this.loadStores();
     this.localUserPools = await this.loadUserPools();
     const signingKeys = new LocalSigningKeys({
@@ -277,12 +294,27 @@ export class WaldeDevServer {
   private async loadStores(): Promise<StoreDefinition[]> {
     const reader = new StoreDefinitionReader();
     const definitions: StoreDefinition[] = [];
+    const filesByName = new Map<string, string>();
 
     for (const filePath of await listStoreFiles(this.params.storesDirectory)) {
       const loadedModule: unknown = await import(pathToFileURL(filePath).href);
       const definition = reader.fromModule(loadedModule as object, filePath);
+      this.claimName(filesByName, 'store', definition.name, filePath);
       definitions.push(definition);
       console.log(`Local store: ${definition.name} (${this.displayPath(path.join(this.params.localStoreRoot, definition.name))})`);
+    }
+    // A store a preset lists joins the project's stores, counted once by
+    // class identity.
+    for (const preset of this.presets) {
+      for (const storeClass of preset.stores) {
+        if (definitions.some((definition) => definition.storeClass === storeClass)) {
+          continue;
+        }
+        const definition = this.namingPresetFile(preset, () => reader.fromClass(storeClass));
+        this.claimName(filesByName, 'store', definition.name, preset.filePath);
+        definitions.push(definition);
+        console.log(`Local store: ${definition.name} from preset ${preset.name} (${this.displayPath(path.join(this.params.localStoreRoot, definition.name))})`);
+      }
     }
 
     setDefaultWaldeStoreEngineFactory(new LocalFileStoreEngineFactory({ root: this.params.localStoreRoot, definitions }));
@@ -298,10 +330,24 @@ export class WaldeDevServer {
     const reader = new UserPoolDefinitionReader();
     const entries: Array<{ definition: UserPoolDefinition; filePath: string }> = [];
 
+    const filesByName = new Map<string, string>();
     for (const filePath of await listUserPoolFiles(this.params.userPoolsDirectory)) {
       const loadedModule: unknown = await import(pathToFileURL(filePath).href);
       const definition = reader.fromModule(loadedModule as object, filePath);
+      this.claimName(filesByName, 'user pool', definition.name, filePath);
       entries.push({ definition, filePath });
+    }
+    // A pool a preset lists counts toward the project's pools, once by class
+    // identity, before the default rule and the ten-pool cap apply.
+    for (const preset of this.presets) {
+      for (const poolClass of preset.userPools) {
+        if (entries.some((entry) => entry.definition.poolClass === poolClass)) {
+          continue;
+        }
+        const definition = this.namingPresetFile(preset, () => reader.fromClass(poolClass));
+        this.claimName(filesByName, 'user pool', definition.name, preset.filePath);
+        entries.push({ definition, filePath: preset.filePath });
+      }
     }
 
     const defaultPoolName = resolveDefaultUserPool(
@@ -430,6 +476,13 @@ export class WaldeDevServer {
           type: attribute.type,
           required: attribute.required,
         })),
+        // The local OAuth endpoints stand in for the Cognito domain of a pool with an identity provider.
+        federation: definition.identityProviders.map((provider) => ({
+          provider: provider.kind,
+          authorizeUrl: `${identity.endpoint}/oauth2/authorize`,
+          tokenUrl: `${identity.endpoint}/oauth2/token`,
+          callbackPath: definition.oauthCallbackPath,
+        })),
       })),
       apis: buildPublicManifestApis(
         [...this.routeAuthRules.entries()].map(([name, auth]) => ({ name, auth })),
@@ -462,10 +515,83 @@ export class WaldeDevServer {
    * one task cannot both be served at one route, so the server refuses to
    * start and names both. Only an API task has a route here: `walde dev`
    * has no scheduler and no event source, so a task of another kind is
-   * listed and left unmounted.
+   * listed and left unmounted. An API task whose route API Gateway reserves
+   * (`ping`, `sping`) refuses the start, as the push refuses it.
    */
   private async loadTasks(): Promise<void> {
     const filesByName = new Map<string, string>();
+    await this.loadTaskFiles(filesByName);
+    this.loadPresetApis(filesByName);
+  }
+
+  /**
+   * Read every preset file of the presets directory with the reader the push
+   * uses, so a preset the push would refuse never starts under `walde dev`.
+   */
+  private async loadPresets(): Promise<PresetDefinition[]> {
+    const presetsDirectory = (isLegacyParams(this.params) ? undefined : this.params.presetsDirectory)
+      ?? presetsDirectoryBeside(this.params.userPoolsDirectory);
+    const presets: PresetDefinition[] = [];
+    for (const filePath of await listPresetFiles(presetsDirectory)) {
+      const loadedModule: unknown = await import(pathToFileURL(filePath).href);
+      const preset = readPresetModule(loadedModule as object, filePath);
+      presets.push(preset);
+      console.log(`Local preset: ${preset.name} (${this.displayPath(filePath)})`);
+    }
+    return presets;
+  }
+
+  /**
+   * Mount every API a preset contributes at `/_walde/api/<preset>-<key>`,
+   * the route the deployed task serves. A task file of the same name is
+   * refused, as the push refuses it.
+   */
+  private loadPresetApis(filesByName: Map<string, string>): void {
+    for (const preset of this.presets) {
+      for (const api of preset.apis) {
+        this.claimName(filesByName, 'task', api.name, preset.filePath);
+        const reservedReason = reservedHttpApiRouteReason(api.name);
+        if (reservedReason !== null) {
+          throw new WaldeConfigurationError(
+            `The API ${api.name} of the preset ${this.displayPath(preset.filePath)} cannot be served: ${reservedReason}`,
+            { file: preset.filePath, routeName: api.name },
+          );
+        }
+        this.servedTasks.set(api.name, {
+          taskConstructor: api.apiClass as unknown as TaskConstructor,
+          taskName: api.name,
+          defaultTaskKind: 'api',
+          filePath: preset.filePath,
+        });
+      }
+    }
+  }
+
+  /** Refuses a second file declaring a store, pool or task name, naming both. */
+  private claimName(filesByName: Map<string, string>, kind: string, name: string, filePath: string): void {
+    const seen = filesByName.get(name);
+    if (seen !== undefined) {
+      throw new WaldeConfigurationError(
+        `The files "${this.displayPath(seen)}" and "${this.displayPath(filePath)}" both declare the ${kind} "${name}"; a ${kind} name belongs to one file.`,
+        { files: [seen, filePath], name },
+      );
+    }
+    filesByName.set(name, filePath);
+  }
+
+  /** Runs a reader on a class a preset lists, naming the preset file in a refusal. */
+  private namingPresetFile<T>(preset: PresetDefinition, read: () => T): T {
+    try {
+      return read();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new WaldeConfigurationError(`Preset file "${this.displayPath(preset.filePath)}": ${message}`, {
+        filePath: preset.filePath,
+      });
+    }
+  }
+
+  private async loadTaskFiles(filesByName: Map<string, string>): Promise<void> {
 
     for (const directory of this.tasksDirectories) {
       for (const entry of await this.readTaskDirectory(directory)) {
@@ -498,6 +624,16 @@ export class WaldeDevServer {
         if (defaultTaskKind !== 'api') {
           console.log(`Local task: ${taskName} has no trigger walde dev serves, so it is not mounted (${this.displayPath(filePath)})`);
           continue;
+        }
+
+        // The deployed site could never serve this route, so the local one
+        // refuses it too rather than answer what production cannot.
+        const reservedReason = reservedHttpApiRouteReason(taskName);
+        if (reservedReason !== null) {
+          throw new WaldeConfigurationError(
+            `The API task ${this.displayPath(filePath)} cannot be served: ${reservedReason}`,
+            { file: filePath, routeName: taskName },
+          );
         }
 
         this.servedTasks.set(taskName, { taskConstructor, taskName, defaultTaskKind, filePath });
@@ -717,6 +853,9 @@ export class WaldeDevServer {
       taskName: servedTask.taskName,
       defaultTaskKind: servedTask.defaultTaskKind,
       userPools: this.localUserPools.map((entry) => entry.definition.poolClass),
+      // Local only: the developer reads a failure's own message in the
+      // response. A deployed Task answers `Internal error` and a request id.
+      exposeErrorDetails: true,
     });
     // API Gateway HTTP API (v2) shape: `body` carries the raw (unparsed)
     // request-body string and `headers` carries lower-cased header names,
@@ -727,7 +866,7 @@ export class WaldeDevServer {
       rawPath: request.requestPath,
       routeKey: `${request.method} ${API_ROUTE_PREFIX}${request.routeKey}`,
       requestContext: {
-        requestId: `local-${Date.now()}`,
+        requestId: `local-${randomUUID()}`,
         http: {
           method: request.method,
           path: request.requestPath,

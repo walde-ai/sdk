@@ -154,3 +154,53 @@ describe('SyncUserPoolRegistries', () => {
     expect(await repo.fileExists(path.join(root, CLOUD_USER_POOL_REGISTRY_RELATIVE_PATH))).toBe(false);
   });
 });
+
+describe('SyncUserPoolRegistries with presets', () => {
+  const root = '/project';
+
+  it('reads the preset files and writes their pools and APIs into the registries', async () => {
+    const repo = new MemoryScaffoldingRepo();
+    const presetFile = path.join(root, 'dev/cloud/src/presets/auth.ts');
+    await repo.writeFile(presetFile, '// auth');
+    const inputs: CloudDescriptorRunInput[] = [];
+    const runner: ICloudDescriptorRunner = {
+      async run(input: CloudDescriptorRunInput): Promise<CloudDescriptorRunOutput> {
+        inputs.push(input);
+        return {
+          stores: [],
+          tasks: [],
+          taskFiles: { 'auth-me': presetFile },
+          userPools: [
+            {
+              name: 'users',
+              declaredDefault: false,
+              selfSignUp: true,
+              groups: [],
+              attributes: [],
+              passwordPolicy: DEFAULT_POLICY,
+              mfa: 'off',
+              terminationProtection: true,
+              identityProviders: [],
+              oauthCallbackPath: '/auth/callback',
+            },
+          ],
+          userPoolFiles: { users: presetFile },
+          presetApis: [{ name: 'auth-me', preset: 'auth', key: 'me', presetClassName: 'Auth', filePath: presetFile }],
+          presetUserPools: [{ pool: 'users', preset: 'auth', presetClassName: 'Auth', filePath: presetFile, auth: true, index: 0 }],
+          failures: [],
+        };
+      },
+    };
+
+    const result = await new SyncUserPoolRegistries(repo, runner).execute({ targetPath: root, writeRegistries: true });
+    expect(result.isOk()).toBe(true);
+    expect(inputs[0].userPoolFilePaths).toEqual([]);
+    expect(inputs[0].presetFilePaths).toEqual([presetFile]);
+
+    const cloud = await repo.readFile(path.join(root, CLOUD_USER_POOL_REGISTRY_RELATIVE_PATH));
+    expect(cloud).toContain("import type { Auth as AuthPreset } from './presets/auth';");
+    expect(cloud).toContain('users: WaldeAuthPresetUserPool<typeof AuthPreset>;');
+    const ui = await repo.readFile(path.join(root, UI_API_REGISTRY_RELATIVE_PATH));
+    expect(ui).toContain("'auth-me': WaldePresetApi<typeof AuthPresetApis, 'me'>;");
+  });
+});

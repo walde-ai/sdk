@@ -239,3 +239,18 @@ export type {
   SiteEnvironmentSize,
 } from './sdk/domain/entities/site-environment';
 export { DotEnvFileParser } from './sdk/infra/dev/dot-env-file-parser';
+
+// Presets: the workspace future behind `walde preset add`.
+export {
+  PresetWorkspaceFuture,
+  ScaffoldPresetFuture,
+  PresetUserPoolsFuture,
+} from './sdk/infra/futures/preset-workspace-future';
+export type { PresetUserPoolInfo } from './sdk/domain/interactors/workspace/read-preset-user-pools';
+export type { PresetWorkspaceParams } from './sdk/infra/futures/preset-workspace-future';
+export {
+  PRESETS_RELATIVE_PATH,
+  PRESET_KINDS_AVAILABLE,
+  unknownPresetKindMessage,
+} from './sdk/domain/interactors/workspace/scaffold-preset';
+export type { ScaffoldedPreset, PresetGooglePool } from './sdk/domain/interactors/workspace/scaffold-preset';

@@ -1,0 +1,47 @@
+import type { CloudDeployChanges } from './cloud-deploy-changes';
+
+/**
+ * Where a cloud code deploy stands, as the platform answers it
+ * (`GET /v1/sites/{id}/cloud-api-deploys/{deployId}`):
+ * - `pending`: no outcome yet (queued behind another deploy of the site, or running);
+ * - `completed`: the deploy applied the push;
+ * - `refused`: the platform refused the push (a plan refusal such as
+ *   `store/protected-removal`, or `deploy/busy`); nothing of it was applied;
+ * - `failed`: the deploy failed in one of its phases.
+ *
+ * `unconfirmed` is the SDK's own state, never the platform's: the platform
+ * has no deploy status route (an API older than the route, or one mid-deploy),
+ * so the push knows only that the deploy was accepted.
+ */
+export type CloudDeployState = CloudDeployPlatformState | 'unconfirmed';
+
+/** The states the platform answers: every state but the SDK's own `unconfirmed`. */
+export type CloudDeployPlatformState = 'pending' | 'completed' | 'refused' | 'failed';
+
+export interface CloudDeployStatus {
+  readonly deployId: string;
+  readonly state: CloudDeployState;
+  /** When the deploy was requested (ISO 8601); absent only for `unconfirmed`. */
+  readonly requestedAt?: string;
+  /** When the deploy completed or failed (ISO 8601); absent while `pending`. */
+  readonly finishedAt?: string;
+  /** What the deploy changed; present when `completed`. */
+  readonly changes?: CloudDeployChanges;
+  readonly stage?: string;
+  /** The stable reason code of a refusal, such as `store/protected-removal`. */
+  readonly reason?: string;
+  /** The platform's message, which says what to do. */
+  readonly message?: string;
+  readonly storeName?: string;
+  readonly userPoolName?: string;
+}
+
+/**
+ * One deploy of a site's recent deploys, as `site({ id }).deploys().list()`
+ * answers it: a status whose state is the platform's and whose request time
+ * is always known.
+ */
+export interface CloudDeploySummary extends CloudDeployStatus {
+  readonly state: CloudDeployPlatformState;
+  readonly requestedAt: string;
+}

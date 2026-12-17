@@ -1,35 +1,35 @@
-import { EMPTY_CLOUD_API_AUTH_SUMMARY } from '@/sdk/domain/entities/cloud-api-auth-summary';
-import { CloudApiDeployResult } from '@/sdk/domain/entities/cloud-api-deploy-result';
 import { WaldeUnexpectedError } from '@/sdk/domain/errors';
-import { ICloudApiDeployTrigger, TriggerCloudApiDeployInput } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
+import {
+  ICloudApiDeployTrigger,
+  TriggerCloudApiDeployInput,
+  TriggeredCloudApiDeploy,
+} from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
 import { BackendCommunication } from '@/sdk/domain/ports/out/backend-communication';
 
 interface TriggerResponse {
   eventId: string;
 }
 
+/** `POST /v1/sites/{id}/trigger-cloud-api-deploy`: the platform answers the deploy's id (`eventId`). */
 export class WriterApiCloudApiDeployTriggerRepo implements ICloudApiDeployTrigger {
   constructor(private readonly backend: BackendCommunication) {}
 
-  async trigger(input: TriggerCloudApiDeployInput): Promise<CloudApiDeployResult> {
+  async trigger(input: TriggerCloudApiDeployInput): Promise<TriggeredCloudApiDeploy> {
+    let response: TriggerResponse;
     try {
-      await this.backend.post<TriggerResponse>(
+      response = await this.backend.post<TriggerResponse>(
         `/v1/sites/${input.siteId}/trigger-cloud-api-deploy`,
         { manifestEtag: input.manifestEtag }
       );
-
-      // Polling is intentionally delegated to backend progress APIs.
-      // For now we return an empty delta on successful trigger acceptance.
-      return {
-        created: [],
-        updated: [],
-        deleted: [],
-        warnings: [],
-        unconfiguredRequired: [],
-        authSummary: EMPTY_CLOUD_API_AUTH_SUMMARY,
-      };
     } catch (error) {
       throw new WaldeUnexpectedError('Failed to trigger cloud API deploy', error as Error);
     }
+    if (typeof response?.eventId !== 'string' || response.eventId.length === 0) {
+      throw new WaldeUnexpectedError(
+        'Failed to trigger cloud API deploy',
+        new Error('The platform accepted the deploy without answering its id'),
+      );
+    }
+    return { deployId: response.eventId };
   }
 }

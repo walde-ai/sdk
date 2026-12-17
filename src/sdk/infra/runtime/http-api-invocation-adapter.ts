@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { HttpApiTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
 import type {
@@ -58,12 +60,45 @@ export const HTTP_API_RESPONSE_HEADERS: Readonly<Record<string, string>> = Objec
 
 const MALFORMED_BODY_MESSAGE = 'Invalid JSON body';
 
+/**
+ * The message a deployed Task answers for a `500`. A handler's exception and
+ * a misconfiguration can carry anything — a database URL with its password,
+ * an internal host, a secret's name — and the endpoint is public, so their
+ * text stays in the Task's log, under the error id the response names.
+ */
+export const INTERNAL_ERROR_MESSAGE = 'Internal error';
+
+/** How the adapter answers a `500`; the default is the deployed, redacted one. */
+export interface HttpApiInvocationAdapterOptions {
+  /**
+   * Whether a `500` carries the error's own message instead of
+   * `Internal error` and the error id. Only `walde dev` sets it, so the developer reads the
+   * failure in the response as well as in the terminal; a deployed Task never
+   * does.
+   */
+  readonly exposeErrorDetails?: boolean;
+}
+
 function successEnvelope<T>(payload: T): WaldeEnvelope<T> {
   return { payload, metadata: {} };
 }
 
 function errorEnvelope(message: string): WaldeEnvelope<Record<string, never>> {
   return { payload: {}, metadata: { error: message } };
+}
+
+/**
+ * The envelope of a `500`: the error id in every mode, so a caller can quote
+ * it and Walde finds the failure's log line (whose `errorId` is that id) with
+ * one query; the error's own message only when details are exposed.
+ */
+function internalErrorEnvelope(
+  message: string,
+  errorId: string,
+  exposeErrorDetails: boolean,
+): WaldeEnvelope<Record<string, never>> {
+  const error = exposeErrorDetails ? message : `${INTERNAL_ERROR_MESSAGE} (error id ${errorId})`;
+  return { payload: {}, metadata: { error, errorId } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -75,9 +110,10 @@ function stringOf(value: unknown): string {
 }
 
 /**
- * The identifier the whole invocation is logged under: the request id API
- * Gateway assigns, or a local one for the synthetic event the dev server
- * builds (which carries a route key and no request id).
+ * The identifier the whole invocation is logged under, and the error id of a
+ * `500`: the request id API Gateway assigns, unique per request, or a random
+ * one for an event that carries none (the synthetic event of a test or a
+ * direct invocation), so two failures never share an id.
  */
 function correlationIdOf(event: Record<string, unknown>): string {
   const requestContext = isRecord(event.requestContext) ? event.requestContext : undefined;
@@ -85,10 +121,7 @@ function correlationIdOf(event: Record<string, unknown>): string {
   if (requestId !== '') {
     return requestId;
   }
-  if (typeof event.routeKey === 'string') {
-    return `local-${Date.now()}`;
-  }
-  return 'unknown';
+  return `invocation-${randomUUID()}`;
 }
 
 /**
@@ -180,14 +213,20 @@ export function decodeApiGatewayV2Event(rawEvent: unknown): InvocationDecodeResu
  * client expects. The response is always the standard envelope: `200` with
  * the output as the payload, `400` for an input the schema refused, `401`
  * for a caller without a valid session, `403` for a caller the `auth` rule or
- * the handler refuses, and `500` for a misconfigured task or a handler that threw. Every branch is
- * spelled out, so an outcome kind added later fails to compile here instead
- * of answering a wrong status.
+ * the handler refuses, and `500` for a misconfigured task or a handler that
+ * threw. A `500` never carries the error's text unless `exposeErrorDetails`
+ * is set (`walde dev` only): it answers `Internal error` with the error id,
+ * and the runtime has already logged the details under that id. Every branch
+ * is spelled out, so an outcome kind added later fails to compile here
+ * instead of answering a wrong status.
  */
 export function completeHttpApiOutcome(
   params: InvocationCompletionParams<HttpApiTriggerSource, HttpApiCompletionMeta>,
+  options: HttpApiInvocationAdapterOptions = {},
 ): LambdaProxyResult {
   const { outcome } = params;
+  const exposeErrorDetails = options.exposeErrorDetails === true;
+  const errorId = params.event.id;
   const respond = (
     statusCode: number,
     body: WaldeEnvelope<unknown>,
@@ -211,10 +250,10 @@ export function completeHttpApiOutcome(
     return respond(403, errorEnvelope(outcome.message));
   }
   if (outcome.kind === 'misconfigured') {
-    return respond(500, errorEnvelope(outcome.message));
+    return respond(500, internalErrorEnvelope(outcome.message, errorId, exposeErrorDetails));
   }
   if (outcome.kind === 'failed') {
-    return respond(500, errorEnvelope(outcome.message));
+    return respond(500, internalErrorEnvelope(outcome.message, errorId, exposeErrorDetails));
   }
   throw new Error(`Unknown task execution outcome kind: ${String((outcome as TaskExecutionOutcome<unknown>).kind)}`);
 }
@@ -232,6 +271,8 @@ export class HttpApiInvocationAdapter
 {
   readonly triggerKind = 'http-api' as const;
 
+  constructor(private readonly options: HttpApiInvocationAdapterOptions = {}) {}
+
   canHandle(rawEvent: unknown): boolean {
     return isApiGatewayV2Event(rawEvent);
   }
@@ -241,6 +282,6 @@ export class HttpApiInvocationAdapter
   }
 
   complete(params: InvocationCompletionParams<HttpApiTriggerSource, HttpApiCompletionMeta>): LambdaProxyResult {
-    return completeHttpApiOutcome(params);
+    return completeHttpApiOutcome(params, this.options);
   }
 }

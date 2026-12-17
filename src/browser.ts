@@ -67,6 +67,14 @@ export type {
   SessionMfaCodeFuture,
 } from './sdk/infra/futures/auth-session-future';
 export { WaldeUserGroup } from './sdk/domain/entities/user-group';
+export { WaldeIdentityProvider } from './sdk/domain/entities/identity-provider';
+export type {
+  WaldeGoogleIdentityProvider,
+  WaldeGoogleIdentityProviderOptions,
+  WaldeIdentityProviderDefinition,
+  WaldeIdentityProviderKind,
+  WaldeIdentityProviderSpec,
+} from './sdk/domain/entities/identity-provider';
 export type { WaldeUserGroupDefinition } from './sdk/domain/entities/user-group';
 export { WaldeUserAttribute } from './sdk/domain/entities/user-attribute';
 export type {
@@ -231,6 +239,9 @@ export type {
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';
 
+// Task error lookup type (spec issues/2026-12-16-task-error-lookup)
+export type { SiteTaskError } from './sdk/domain/entities/site-task-error';
+
 // Store browser types (spec issues/2026-12-12-store-browser)
 export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
 
@@ -255,3 +266,18 @@ export type {
 // WebSocket session types for hub chat
 export type { ChatNewData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatAttachmentStatusData, ChatCostEstimateData, BackgroundTaskAgent, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ContextItem, OpeningDisplay } from '@walde.ai/ws-protocol';
 export type { IWaldeWSSession } from './sdk/domain/ports/in/walde-ws-session';
+
+// Google sign-in of a federated user pool
+export type {
+  GoogleAuthFuture,
+  GoogleSignInFuture,
+  GoogleCompleteSignInFuture,
+  GoogleAvailableFuture,
+  GoogleSignInOptions,
+} from './sdk/infra/futures/google-auth-future';
+export type { CompletedGoogleSignIn } from './sdk/domain/interactors/auth/complete-google-sign-in';
+export type { UserPoolFederationConfig } from './sdk/domain/entities/auth/user-pool-config';
+
+// Presets: the types a frontend names a preset's pool and its `me` API with.
+export type { WaldeAuthMe, WaldeAuthPresetUserPool, WaldeAuthPresetBuiltUserPool } from './sdk/presets/auth';
+export type { WaldePresetApi } from './sdk/domain/entities/preset';

@@ -75,6 +75,8 @@ async function main(): Promise<void> {
   const localStoreRoot = readDirectoryFromArgs(argv, '--local-store-root');
   const userPoolsDirectory = readDirectoryFromArgs(argv, '--user-pools-dir');
   const localUserPoolRoot = readDirectoryFromArgs(argv, '--local-user-pool-root');
+  // The presets directory; `presets` beside the user-pools one when absent.
+  const presetsDirectory = readOptionalDirectoryFromArgs(argv, '--presets-dir') ?? undefined;
   const environmentFile = readDirectoryFromArgs(argv, '--env-file');
   const port = readPortFromArgs(argv);
   const server = new WaldeDevServer(
@@ -94,6 +96,7 @@ async function main(): Promise<void> {
           localStoreRoot,
           userPoolsDirectory,
           localUserPoolRoot,
+          ...(presetsDirectory === undefined ? {} : { presetsDirectory }),
           environmentFile,
           port,
         },

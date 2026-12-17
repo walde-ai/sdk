@@ -235,7 +235,9 @@ describe('WaldeApiHandler', () => {
 
     expect(result.statusCode).toBe(500);
     expect(result.headers?.['Cache-Control']).toBe('no-store');
-    expect(String(JSON.parse(result.body).metadata.error)).toContain(
+    // A deployed handler's error stays in its log: the caller reads a generic answer.
+    expect(JSON.parse(result.body).metadata.error).toMatch(/^Internal error \(error id invocation-[0-9a-f-]{36}\)$/);
+    expect(String(parsedLogs().find((line) => line.message === 'Task failed')?.errorMessage)).toContain(
       'The Cloud API handler ThrowingUngrantedWriter does not grant write on the store "sealed". Add SealedStore.grant().write() to its readonly permissions.',
     );
     expect(files()).toEqual([]);
@@ -502,7 +504,8 @@ describe('WaldeApiHandler', () => {
       });
       expect(result.statusCode).toBe(500);
       expect(result.headers?.['Cache-Control']).toBe('no-store');
-      expect(JSON.parse(result.body).metadata.error).toBe(
+      expect(JSON.parse(result.body).metadata.error).toMatch(/^Internal error \(error id invocation-[0-9a-f-]{36}\)$/);
+      expect(parsedLogs().find((line) => line.message === 'Task failed')?.errorMessage).toBe(
         'The Cloud API LeakyPublicApi is public, so it has no signed-in user. Remove the read of this.user() or declare a rule other than WaldeAuth.public().',
       );
     });

@@ -1,0 +1,59 @@
+/**
+ * What a completed cloud code deploy changed, as the platform counts it.
+ * `tasksDeployed` counts every task the deploy applied, new or already
+ * deployed; `tasksDeleted` the tasks that left the project. The authorizer
+ * counts are the JWT authorizers of the site's HTTP API.
+ */
+export interface CloudDeployChanges {
+  readonly tasksDeployed: number;
+  readonly tasksDeleted: number;
+  readonly storesCreated: number;
+  readonly storesUpdated: number;
+  readonly storesDeleted: number;
+  readonly userPoolsCreated: number;
+  readonly userPoolsUpdated: number;
+  readonly userPoolsDeleted: number;
+  readonly authorizersCreated: number;
+  readonly authorizersUpdated: number;
+  readonly authorizersDeleted: number;
+}
+
+/** Every count `0`: the changes of a push whose deploy reported none. */
+export const EMPTY_CLOUD_DEPLOY_CHANGES: CloudDeployChanges = Object.freeze({
+  tasksDeployed: 0,
+  tasksDeleted: 0,
+  storesCreated: 0,
+  storesUpdated: 0,
+  storesDeleted: 0,
+  userPoolsCreated: 0,
+  userPoolsUpdated: 0,
+  userPoolsDeleted: 0,
+  authorizersCreated: 0,
+  authorizersUpdated: 0,
+  authorizersDeleted: 0,
+});
+
+const PHRASES: ReadonlyArray<{ key: keyof CloudDeployChanges; singular: string; plural: string }> = [
+  { key: 'tasksDeployed', singular: 'task deployed', plural: 'tasks deployed' },
+  { key: 'tasksDeleted', singular: 'task deleted', plural: 'tasks deleted' },
+  { key: 'storesCreated', singular: 'store created', plural: 'stores created' },
+  { key: 'storesUpdated', singular: 'store updated', plural: 'stores updated' },
+  { key: 'storesDeleted', singular: 'store deleted', plural: 'stores deleted' },
+  { key: 'userPoolsCreated', singular: 'user pool created', plural: 'user pools created' },
+  { key: 'userPoolsUpdated', singular: 'user pool updated', plural: 'user pools updated' },
+  { key: 'userPoolsDeleted', singular: 'user pool deleted', plural: 'user pools deleted' },
+];
+
+/**
+ * One line naming what a deploy changed: the non-zero counts of tasks,
+ * stores and user pools in that order, joined with ` · `
+ * (`4 tasks deployed · 1 store created · 1 user pool updated`), or
+ * `no resource changes` when all of them are zero. The authorizer counts are
+ * not named.
+ */
+export function renderCloudDeployChanges(changes: CloudDeployChanges): string {
+  const parts = PHRASES
+    .filter(({ key }) => changes[key] > 0)
+    .map(({ key, singular, plural }) => `${changes[key]} ${changes[key] === 1 ? singular : plural}`);
+  return parts.length === 0 ? 'no resource changes' : parts.join(' · ');
+}

@@ -94,6 +94,7 @@ function mapCognitoUserToSummary(wire: CognitoUserWire): RawPoolUserSummary {
   let email = '';
   let emailVerified = false;
   let name: string | undefined;
+  let identities: string | undefined;
   const customAttributes: Record<string, string> = {};
 
   for (const attr of attrs) {
@@ -108,6 +109,8 @@ function mapCognitoUserToSummary(wire: CognitoUserWire): RawPoolUserSummary {
       emailVerified = attr.Value === 'true';
     } else if (attr.Name === 'name') {
       name = attr.Value;
+    } else if (attr.Name === 'identities') {
+      identities = attr.Value;
     } else if (attr.Name.startsWith(USER_POOL_COGNITO_ATTRIBUTE_PREFIX)) {
       customAttributes[attr.Name.slice(USER_POOL_COGNITO_ATTRIBUTE_PREFIX.length)] = attr.Value;
     }
@@ -125,6 +128,7 @@ function mapCognitoUserToSummary(wire: CognitoUserWire): RawPoolUserSummary {
     attributes: customAttributes,
     createdAt: toIsoTimestamp(wire.UserCreateDate),
     updatedAt: toIsoTimestamp(wire.UserLastModifiedDate),
+    ...(identities === undefined ? {} : { identities }),
   };
 }
 

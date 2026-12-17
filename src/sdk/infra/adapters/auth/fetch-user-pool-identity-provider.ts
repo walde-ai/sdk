@@ -445,6 +445,9 @@ export class FetchUserPoolIdentityProvider implements IUserPoolIdentityProvider 
     readonly pool: UserPoolConfig;
     readonly refreshToken: string;
   }): Promise<Result<RefreshedTokensResponse, WaldeError>> {
+    // A Google sign-in's refresh token, issued by /oauth2/token, refreshes here too.
+    // Unproven live behaviour 6 (spec, Mocks and live behaviour): InitiateAuth
+    // REFRESH_TOKEN_AUTH accepts a refresh token issued by the token endpoint.
     const response = await this.invoke({
       endpoint: params.pool.endpoint,
       operation: 'InitiateAuth',

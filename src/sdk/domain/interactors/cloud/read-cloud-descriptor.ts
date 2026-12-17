@@ -4,7 +4,10 @@ import {
   PUBLIC_CLOUD_API_AUTH_RULE,
   type CloudApiAuthRule,
 } from '@/sdk/domain/entities/cloud-api-auth-rule';
+import { DEFAULT_OAUTH_CALLBACK_PATH } from '@/sdk/domain/entities/identity-provider';
 import { resolveDefaultUserPool } from '@/sdk/domain/entities/user-pool-definition-reader';
+import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
+import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-provider';
 import type {
   CloudDescriptor,
   CloudDescriptorRunInput,
@@ -52,6 +55,32 @@ function freezeAuth(rule: CloudApiAuthRule): CloudApiAuthRule {
       ),
     ),
   });
+}
+
+/**
+ * The environment entries a user pool needs: each identity provider's client
+ * id variable and client secret secret, both required.
+ */
+export function userPoolEnvironmentDeclarations(
+  pool: { readonly identityProviders?: readonly WaldeIdentityProviderSpec[] },
+): readonly CloudApiEnvironmentDeclaration[] {
+  const declarations: CloudApiEnvironmentDeclaration[] = [];
+  for (const provider of pool.identityProviders ?? []) {
+    declarations.push({ name: provider.clientIdVariable, kind: 'variable', required: true });
+    declarations.push({ name: provider.clientSecretSecret, kind: 'secret', required: true });
+  }
+  return declarations;
+}
+
+function environmentKindConflict(
+  pool: { readonly kind: string; readonly file: string },
+  task: { readonly kind: string; readonly file: string },
+  name: string,
+): WaldeConfigurationError {
+  return new WaldeConfigurationError(
+    `The user pool file "${pool.file}" declares the environment name "${name}" as a ${pool.kind} for its identity provider, and the task file "${task.file}" declares it as a ${task.kind}; a name has one kind.`,
+    { files: [pool.file, task.file], name },
+  );
 }
 
 /**
@@ -118,6 +147,10 @@ export class ReadCloudDescriptor {
             passwordPolicy: Object.freeze({ ...pool.passwordPolicy }),
             mfa: pool.mfa,
             terminationProtection: pool.terminationProtection,
+            identityProviders: Object.freeze(
+              (pool.identityProviders ?? []).map((provider) => Object.freeze({ ...provider })),
+            ),
+            oauthCallbackPath: pool.oauthCallbackPath ?? DEFAULT_OAUTH_CALLBACK_PATH,
           }),
         ),
     );
@@ -148,7 +181,15 @@ export class ReadCloudDescriptor {
             `Store '${store.name}': part of schema ${store.schema.currentVersion} cannot be checked by the platform. Edits from the hub, the CLI and the admin SDK skip those rules; your handlers still enforce them.`,
         ),
     );
-    return Object.freeze({ stores, userPools, tasks, warnings });
+    const presetApis = Object.freeze(
+      [...(output.presetApis ?? [])].sort(byName).map((api) => Object.freeze({ ...api })),
+    );
+    const presetUserPools = Object.freeze(
+      [...(output.presetUserPools ?? [])]
+        .sort((left, right) => byName({ name: left.pool }, { name: right.pool }))
+        .map((pool) => Object.freeze({ ...pool })),
+    );
+    return Object.freeze({ stores, userPools, tasks, warnings, presetApis, presetUserPools });
   }
 
   private fileOf(output: CloudDescriptorRunOutput, task: { name: string }): string {
@@ -224,10 +265,30 @@ export class ReadCloudDescriptor {
 
   /**
    * Two tasks that declare the same environment name must declare the
-   * same kind. The push refuses and names both files.
+   * same kind. The push refuses and names both files. A user pool's
+   * identity provider declares its client id variable and its client secret
+   * secret the same way, so a task that declares one of those names with
+   * the other kind is refused too.
    */
   private assertEnvironmentKinds(output: CloudDescriptorRunOutput): void {
-    const kindsByName = new Map<string, { kind: string; file: string }>();
+    const kindsByName = new Map<string, { kind: string; file: string; owner: string }>();
+
+    for (const pool of output.userPools) {
+      const file = output.userPoolFiles[pool.name] ?? `the file of the user pool "${pool.name}"`;
+      for (const declaration of userPoolEnvironmentDeclarations(pool)) {
+        const seen = kindsByName.get(declaration.name);
+        if (seen === undefined) {
+          kindsByName.set(declaration.name, { kind: declaration.kind, file, owner: 'user pool' });
+          continue;
+        }
+        if (seen.kind !== declaration.kind) {
+          throw new WaldeConfigurationError(
+            `The user pool files "${seen.file}" and "${file}" declare the environment name "${declaration.name}" with different kinds (${seen.kind} and ${declaration.kind}) for their identity providers; a name has one kind.`,
+            { files: [seen.file, file], name: declaration.name },
+          );
+        }
+      }
+    }
 
     for (const task of output.tasks as CloudTaskDescriptor[]) {
       const file = this.fileOf(output, task);
@@ -240,8 +301,11 @@ export class ReadCloudDescriptor {
         }
         const seen = kindsByName.get(declaration.name);
         if (seen === undefined) {
-          kindsByName.set(declaration.name, { kind: declaration.kind, file });
+          kindsByName.set(declaration.name, { kind: declaration.kind, file, owner: 'task' });
           continue;
+        }
+        if (seen.owner === 'user pool' && seen.kind !== declaration.kind) {
+          throw environmentKindConflict(seen, { kind: declaration.kind, file }, declaration.name);
         }
         if (seen.kind !== declaration.kind) {
           throw new WaldeConfigurationError(

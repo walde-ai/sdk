@@ -316,6 +316,8 @@ describe('ReadCloudDescriptor', () => {
         passwordPolicy: policy,
         mfa: 'off',
         terminationProtection: true,
+        identityProviders: [],
+        oauthCallbackPath: '/auth/callback',
       },
     ]);
 
@@ -352,5 +354,100 @@ describe('ReadCloudDescriptor', () => {
 
     await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/different kinds \(secret and variable\)/);
     await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/apis\/zeta-api\.ts/);
+  });
+});
+
+describe('ReadCloudDescriptor, pool federation settings and presets', () => {
+  const GOOGLE = { kind: 'google' as const, clientIdVariable: 'GOOGLE_CLIENT_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' };
+  const USERS = {
+    name: 'users',
+    declaredDefault: false,
+    selfSignUp: true,
+    groups: [],
+    attributes: [],
+    passwordPolicy: {
+      minimumLength: 8,
+      requireUppercase: true,
+      requireLowercase: true,
+      requireNumbers: true,
+      requireSymbols: false,
+    },
+    mfa: 'off' as const,
+    terminationProtection: true,
+    identityProviders: [GOOGLE],
+    oauthCallbackPath: '/auth/callback',
+  };
+  const PRESET_FILE = '/project/src/presets/auth.ts';
+
+  it('carries each pool identity providers and callback path, and the preset sources', async () => {
+    const output: CloudDescriptorRunOutput = {
+      ...outputWith([apiTask('auth-me')], [], [USERS], { users: PRESET_FILE }),
+      taskFiles: { 'auth-me': PRESET_FILE },
+      presetApis: [{ name: 'auth-me', preset: 'auth', key: 'me', presetClassName: 'Auth', filePath: PRESET_FILE }],
+      presetUserPools: [{ pool: 'users', preset: 'auth', presetClassName: 'Auth', filePath: PRESET_FILE, auth: true, index: 0 }],
+    };
+    const descriptor = await new ReadCloudDescriptor(new CapturingRunner(output)).execute({
+      ...INPUT,
+      taskFilePaths: [],
+      presetFilePaths: [PRESET_FILE],
+    });
+    expect(descriptor.userPools[0]).toMatchObject({
+      name: 'users',
+      default: true,
+      identityProviders: [GOOGLE],
+      oauthCallbackPath: '/auth/callback',
+    });
+    expect(descriptor.presetApis.map((api) => api.name)).toEqual(['auth-me']);
+    expect(descriptor.presetUserPools.map((pool) => pool.pool)).toEqual(['users']);
+  });
+
+  it('reads a pool without the settings as no provider and the default callback path', async () => {
+    const { identityProviders: _providers, oauthCallbackPath: _path, ...legacy } = USERS;
+    const descriptor = await new ReadCloudDescriptor(
+      new CapturingRunner(outputWith([], [], [legacy as never], { users: '/project/src/user-pools/users.ts' })),
+    ).execute({ ...INPUT, taskFilePaths: [] });
+    expect(descriptor.userPools[0].identityProviders).toEqual([]);
+    expect(descriptor.userPools[0].oauthCallbackPath).toBe('/auth/callback');
+    expect(descriptor.presetApis).toEqual([]);
+  });
+
+  it('refuses a task that declares a provider name with the other kind', async () => {
+    const output = outputWith(
+      [
+        apiTask('alpha-api', {
+          environment: [{ name: 'GOOGLE_CLIENT_ID', kind: 'secret', required: true }],
+        }),
+      ],
+      [],
+      [USERS],
+      { users: PRESET_FILE },
+    );
+    await expect(
+      new ReadCloudDescriptor(new CapturingRunner(output)).execute({
+        ...INPUT,
+        taskFilePaths: [{ filePath: `${TASKS_DIR}/alpha-api.ts`, sourceKind: 'tasks' }],
+      }),
+    ).rejects.toThrow(
+      `The user pool file "${PRESET_FILE}" declares the environment name "GOOGLE_CLIENT_ID" as a variable for its identity provider, and the task file "${TASKS_DIR}/alpha-api.ts" declares it as a secret; a name has one kind.`,
+    );
+  });
+
+  it('accepts a task that declares a provider name with the same kind', async () => {
+    const output = outputWith(
+      [
+        apiTask('alpha-api', {
+          environment: [{ name: 'GOOGLE_CLIENT_ID', kind: 'variable', required: true }],
+        }),
+      ],
+      [],
+      [USERS],
+      { users: PRESET_FILE },
+    );
+    await expect(
+      new ReadCloudDescriptor(new CapturingRunner(output)).execute({
+        ...INPUT,
+        taskFilePaths: [{ filePath: `${TASKS_DIR}/alpha-api.ts`, sourceKind: 'tasks' }],
+      }),
+    ).resolves.toBeDefined();
   });
 });

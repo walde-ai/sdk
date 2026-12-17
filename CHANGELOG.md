@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.6.0](https://github.com/accelerates-it/walde/compare/v0.5.0...v0.6.0) (2026-12-17)
+
+
+### Features
+
+* **api,api-common,em-api,sdk,cli,cdk,em-hub,contracts,integ,docs:** customers and the em-hub look up the log line behind a cloud-code error id ([#1783](https://github.com/accelerates-it/walde/issues/1783)) ([#1797](https://github.com/accelerates-it/walde/issues/1797)) ([d2097d8](https://github.com/accelerates-it/walde/commit/d2097d8eeb588a4c58b9143b8630abd83c91c44d))
+* **api,sdk,cli,hub,cdk,docs:** deploy history per environment with restore and deploy ([#1817](https://github.com/accelerates-it/walde/issues/1817)) ([0373b9b](https://github.com/accelerates-it/walde/commit/0373b9b2be52fcffc39ea1a853d5b75f39521ba4))
+* list a site's cloud code deploys, read one's outcome, and show what it changed ([#1784](https://github.com/accelerates-it/walde/issues/1784)) ([#1798](https://github.com/accelerates-it/walde/issues/1798)) ([61f8510](https://github.com/accelerates-it/walde/commit/61f85101b6304a744ea0ff8385fce62e40eb9dcf))
+* **sdk,api,cli,vue,docs:** presets and Google sign-in for user pools ([#1818](https://github.com/accelerates-it/walde/issues/1818)) ([ba82625](https://github.com/accelerates-it/walde/commit/ba826258c25e81c580fa370d3122b9a295fb6ed2))
+
+
+### Bug Fixes
+
+* **cli,api,sdk,cdk,docs:** pushes wait for the cloud code deploy's outcome and fail when refused; concurrent deploys queue ([#1747](https://github.com/accelerates-it/walde/issues/1747), [#1751](https://github.com/accelerates-it/walde/issues/1751)) ([#1778](https://github.com/accelerates-it/walde/issues/1778)) ([0c017ff](https://github.com/accelerates-it/walde/commit/0c017ff70b66f5732c1db9f4e0ec59b346f9d9ae))
+* **cli,sdk,api,skills,docs:** a workspace from walde init builds and pushes as the getting-started guide says ([#1750](https://github.com/accelerates-it/walde/issues/1750), [#1743](https://github.com/accelerates-it/walde/issues/1743), [#1756](https://github.com/accelerates-it/walde/issues/1756)) ([#1773](https://github.com/accelerates-it/walde/issues/1773)) ([e86e848](https://github.com/accelerates-it/walde/commit/e86e84816b08ad2bab580200f3db404783cdb7b6))
+* **cli,sdk,skills,docs:** failing CLI commands exit non-zero with a clear message, and confirmations refuse to run without a terminal ([#1774](https://github.com/accelerates-it/walde/issues/1774)) ([059d3cc](https://github.com/accelerates-it/walde/commit/059d3cce2ca3ebc1e520512a2bf871e923165cff))
+* **sdk,api,cdk:** refuse reserved ping/sping task routes; no-store on gateway refusals ([#1763](https://github.com/accelerates-it/walde/issues/1763), [#1766](https://github.com/accelerates-it/walde/issues/1766)) ([#1772](https://github.com/accelerates-it/walde/issues/1772)) ([daa642a](https://github.com/accelerates-it/walde/commit/daa642aa899c850ae34ef4cfb68a014a7e07cd3a))
+* **sdk,em-api,em-sdk,em-cli,cdk,docs:** a task 500 no longer leaks the thrown error; it carries an error id staff look up with em site error ([#1752](https://github.com/accelerates-it/walde/issues/1752)) ([#1768](https://github.com/accelerates-it/walde/issues/1768)) ([ddf33bb](https://github.com/accelerates-it/walde/commit/ddf33bb57f7642c8409a47106f5a968b6cc99edd))
+
+
+### Performance Improvements
+
+* **api,sdk,contracts:** faster cloud code push bundling, gzip upload, and a deploy that skips unchanged functions ([#1799](https://github.com/accelerates-it/walde/issues/1799)) ([#1800](https://github.com/accelerates-it/walde/issues/1800)) ([5d36809](https://github.com/accelerates-it/walde/commit/5d3680900ce3fcd6f263d82559445084d511c206))
+
 ## [0.5.0](https://github.com/accelerates-it/walde/compare/v0.4.0...v0.5.0) (2026-12-15)
 
 

@@ -127,14 +127,17 @@ describe('HttpApiInvocationAdapter.decode', () => {
     const decoded = adapter.decode({ body: undefined });
 
     expect(eventOf(decoded).source).toEqual({ kind: 'http-api', method: '', path: '', requestId: '', sourceIp: '', userAgent: '' });
-    expect(eventOf(decoded).id).toBe('unknown');
+    expect(eventOf(decoded).id).toMatch(/^invocation-[0-9a-f-]{36}$/);
   });
 
-  it('gives a synthetic event — a route key, no request id — a local id and its path', () => {
-    const decoded = adapter.decode({ body: undefined, rawPath: '/_walde/api/status-api', routeKey: 'GET /_walde/api/status-api' });
+  it('gives a synthetic event — a route key, no request id — a random id of its own and its path', () => {
+    const first = adapter.decode({ body: undefined, rawPath: '/_walde/api/status-api', routeKey: 'GET /_walde/api/status-api' });
+    const second = adapter.decode({ body: undefined, rawPath: '/_walde/api/status-api', routeKey: 'GET /_walde/api/status-api' });
 
-    expect(eventOf(decoded).id).toMatch(/^local-\d+$/);
-    expect(eventOf(decoded).source.path).toBe('/_walde/api/status-api');
+    // The id is the error id of a 500, so two invocations never share one.
+    expect(eventOf(first).id).toMatch(/^invocation-[0-9a-f-]{36}$/);
+    expect(eventOf(first).id).not.toBe(eventOf(second).id);
+    expect(eventOf(first).source.path).toBe('/_walde/api/status-api');
   });
 
   it('prefers the request path of the request context over the raw path', () => {
@@ -224,24 +227,55 @@ describe('HttpApiInvocationAdapter.complete', () => {
     expect(JSON.parse(response.body)).toEqual({ payload: {}, metadata: { error: outcome.message } });
   });
 
-  it.each([
+  const MISCONFIGURATIONS = [
     ['missing-input-schema', 'Cloud API handler GreetApi is misconfigured: an input schema is required.'],
     ['invalid-environment', 'Cloud API handler GreetApi requires configuration "TOKEN", which has no value.'],
     ['unauthorized-trigger', 'Task GreetApi does not declare the trigger "http-api" that invoked it.'],
     ['unmatched-invocation', 'Task GreetApi received an invocation that no trigger adapter recognizes.'],
-  ] as const)('answers a misconfiguration (%s) with 500 and its message in the metadata', (reason, message) => {
+  ] as const;
+
+  const INTERNAL_ERROR = { payload: {}, metadata: { error: 'Internal error (error id req-1)', errorId: 'req-1' } };
+
+  it.each(MISCONFIGURATIONS)('answers a misconfiguration (%s) with 500, Internal error and the error id, never its message', (reason, message) => {
     const response = complete({ kind: 'misconfigured', reason, message, error: new Error(message) });
 
     expect(response.statusCode).toBe(500);
     expect(response.headers).toEqual(HEADERS);
-    expect(JSON.parse(response.body)).toEqual({ payload: {}, metadata: { error: message } });
+    expect(JSON.parse(response.body)).toEqual(INTERNAL_ERROR);
   });
 
-  it('answers a handler that threw with 500 and the error message in the metadata', () => {
-    const response = complete({ kind: 'failed', error: new Error('boom'), message: 'boom', durationMs: 2 });
+  // #1752: a handler's exception reached anonymous callers word for word.
+  it.each([
+    ['a library error carrying a connection string', 'db connect failed: postgres://admin:hunter2@10.0.3.7:5432/prod'],
+    ['a runtime TypeError', "Cannot read properties of undefined (reading 'customer')"],
+    ['a JSON.parse failure', "Expected property name or '}' in JSON at position 1 (line 1 column 2)"],
+  ] as const)('answers a handler that threw %s with 500, Internal error and the error id, never its message', (_label, message) => {
+    const response = complete({ kind: 'failed', error: new Error(message), message, durationMs: 2 });
 
     expect(response.statusCode).toBe(500);
-    expect(JSON.parse(response.body)).toEqual({ payload: {}, metadata: { error: 'boom' } });
+    expect(response.headers).toEqual(HEADERS);
+    expect(JSON.parse(response.body)).toEqual(INTERNAL_ERROR);
+    expect(response.body).not.toContain(message);
+  });
+
+  it('exposes the message of a 500 only when built for walde dev, still naming the error id', () => {
+    const devAdapter = new HttpApiInvocationAdapter({ exposeErrorDetails: true });
+    const failed = devAdapter.complete({
+      outcome: { kind: 'failed', error: new Error('boom'), message: 'boom', durationMs: 2 },
+      event: invocationEvent,
+      completionMeta,
+    });
+    const [reason, message] = MISCONFIGURATIONS[1];
+    const misconfigured = devAdapter.complete({
+      outcome: { kind: 'misconfigured', reason, message, error: new Error(message) },
+      event: invocationEvent,
+      completionMeta,
+    });
+
+    expect(failed.statusCode).toBe(500);
+    expect(JSON.parse(failed.body)).toEqual({ payload: {}, metadata: { error: 'boom', errorId: 'req-1' } });
+    expect(misconfigured.statusCode).toBe(500);
+    expect(JSON.parse(misconfigured.body)).toEqual({ payload: {}, metadata: { error: message, errorId: 'req-1' } });
   });
 
   it('answers an unauthenticated caller with 401, the Bearer challenge and the message in the metadata', () => {

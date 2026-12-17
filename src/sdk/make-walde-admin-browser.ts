@@ -20,6 +20,9 @@ import { HttpConversationResourcesRepository } from './infra/adapters/repositori
 import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
 import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
 import { HttpSiteEnvironmentRepository } from './infra/adapters/repositories/http-site-environment-repo';
+import { HttpCloudApiDeploysRepository } from './infra/adapters/repositories/http-cloud-api-deploys-repo';
+import { HttpProjectDeploymentsRepository } from './infra/adapters/repositories/http-project-deployments-repo';
+import { HttpSiteTaskErrorRepository } from './infra/adapters/repositories/http-site-task-error-repo';
 import { HttpContentRepo } from './infra/adapters/http/http-content-repo';
 import { HttpAssetEventRepo } from './infra/adapters/repositories/http-asset-event-repo';
 import { WriterApiAwsUiUploadCredentialsRepo } from './infra/adapters/repositories/writer-api-aws-ui-upload-credentials-repo';
@@ -92,6 +95,9 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     usageRepo: new HttpUsageRepository(apiClient),
     storeAdminRepo: new HttpStoreAdminRepository(apiClient),
     siteEnvironmentRepo: new HttpSiteEnvironmentRepository(apiClient),
+    cloudApiDeploysRepo: new HttpCloudApiDeploysRepository(apiClient),
+    projectDeploymentsRepo: new HttpProjectDeploymentsRepository(apiClient),
+    siteTaskErrorRepo: new HttpSiteTaskErrorRepository(apiClient),
     mediator: config.mediator,
   };
 }

@@ -7,6 +7,9 @@ import type { ScaffoldTaskResult } from '@/sdk/domain/interactors/workspace/scaf
 import { ScaffoldTask } from '@/sdk/domain/interactors/workspace/scaffold-task';
 import { ScaffoldStore } from '@/sdk/domain/interactors/workspace/scaffold-store';
 import { ScaffoldUserPool } from '@/sdk/domain/interactors/workspace/scaffold-user-pool';
+import { ScaffoldPreset } from '@/sdk/domain/interactors/workspace/scaffold-preset';
+import { ReadPresetUserPools } from '@/sdk/domain/interactors/workspace/read-preset-user-pools';
+import { PresetWorkspaceFuture, type PresetWorkspaceParams } from './preset-workspace-future';
 import { SyncUserPoolRegistries } from '@/sdk/domain/interactors/workspace/sync-user-pool-registries';
 import { FindLegacyStoreAccess } from '@/sdk/domain/interactors/workspace/find-legacy-store-access';
 import type { ICloudDescriptorRunner } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
@@ -62,6 +65,8 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   private readonly scaffoldTaskInteractor: ScaffoldTask;
   private readonly scaffoldStoreInteractor: ScaffoldStore;
   private readonly scaffoldUserPoolInteractor: ScaffoldUserPool;
+  private readonly scaffoldPresetInteractor: ScaffoldPreset;
+  private readonly readPresetUserPoolsInteractor: ReadPresetUserPools;
   private readonly syncUserPoolRegistriesInteractor: SyncUserPoolRegistries;
   private readonly findLegacyStoreAccessInteractor: FindLegacyStoreAccess;
   private readonly descriptorRunner: ICloudDescriptorRunner;
@@ -73,11 +78,13 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
     this.scaffoldTaskInteractor = new ScaffoldTask(scaffoldingRepo);
     this.scaffoldStoreInteractor = new ScaffoldStore(scaffoldingRepo);
     this.scaffoldUserPoolInteractor = new ScaffoldUserPool(scaffoldingRepo);
+    this.scaffoldPresetInteractor = new ScaffoldPreset(scaffoldingRepo);
     this.descriptorRunner = descriptorRunner ?? new EsbuildCloudDescriptorRunner({
       timeoutMs: CLOUD_DESCRIPTOR_TIMEOUT_MS,
       nodeExecutablePath: process.execPath,
     });
     this.syncUserPoolRegistriesInteractor = new SyncUserPoolRegistries(scaffoldingRepo, this.descriptorRunner);
+    this.readPresetUserPoolsInteractor = new ReadPresetUserPools(scaffoldingRepo, this.descriptorRunner);
     this.findLegacyStoreAccessInteractor = new FindLegacyStoreAccess(scaffoldingRepo);
   }
 
@@ -115,6 +122,15 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
    */
   userPool(params: UserPoolWorkspaceParams): UserPoolWorkspaceFuture {
     return new UserPoolWorkspaceFuture(this.scaffoldUserPoolInteractor, params);
+  }
+
+  /**
+   * A preset to scaffold: `preset({ kind, name, path }).scaffold().resolve()`
+   * writes `dev/cloud/src/presets/<name>.ts` from the kind's template, and
+   * `preset({ name, path }).userPools().resolve()` reads the pools it contributes.
+   */
+  preset(params: PresetWorkspaceParams): PresetWorkspaceFuture {
+    return new PresetWorkspaceFuture(this.scaffoldPresetInteractor, params, this.readPresetUserPoolsInteractor);
   }
 
   /**

@@ -1,3 +1,4 @@
+import type { WaldeIdentityProviderSpec } from './identity-provider';
 import type { WaldeUserAttributeType } from './user-attribute';
 import type { WaldeUserPoolClass, WaldeUserPoolMfa, WaldeUserPoolPasswordPolicy } from './user-pool';
 
@@ -42,6 +43,8 @@ export interface UserPoolDefinitionParams {
   readonly mfa: WaldeUserPoolMfa;
   readonly default: boolean;
   readonly terminationProtection: boolean;
+  readonly identityProviders?: readonly WaldeIdentityProviderSpec[];
+  readonly oauthCallbackPath?: string;
 }
 
 /**
@@ -59,6 +62,8 @@ export class UserPoolDefinition {
   public readonly mfa: WaldeUserPoolMfa;
   public readonly default: boolean;
   public readonly terminationProtection: boolean;
+  public readonly identityProviders: readonly WaldeIdentityProviderSpec[];
+  public readonly oauthCallbackPath: string;
 
   constructor(params: UserPoolDefinitionParams) {
     this.poolClass = params.poolClass;
@@ -70,5 +75,15 @@ export class UserPoolDefinition {
     this.mfa = params.mfa;
     this.default = params.default;
     this.terminationProtection = params.terminationProtection;
+    this.identityProviders = Object.freeze(
+      (params.identityProviders ?? []).map((provider) =>
+        Object.freeze({
+          kind: provider.kind,
+          clientIdVariable: provider.clientIdVariable,
+          clientSecretSecret: provider.clientSecretSecret,
+        }),
+      ),
+    );
+    this.oauthCallbackPath = params.oauthCallbackPath ?? '/auth/callback';
   }
 }

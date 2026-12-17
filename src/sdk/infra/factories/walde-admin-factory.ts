@@ -21,6 +21,9 @@ import { HttpSessionContextRepository } from '@/sdk/infra/adapters/repositories/
 import { HttpUsageRepository } from '@/sdk/infra/adapters/repositories/http-usage-repo';
 import { HttpStoreAdminRepository } from '@/sdk/infra/adapters/repositories/http-store-admin-repo';
 import { HttpSiteEnvironmentRepository } from '@/sdk/infra/adapters/repositories/http-site-environment-repo';
+import { HttpCloudApiDeploysRepository } from '@/sdk/infra/adapters/repositories/http-cloud-api-deploys-repo';
+import { HttpProjectDeploymentsRepository } from '@/sdk/infra/adapters/repositories/http-project-deployments-repo';
+import { HttpSiteTaskErrorRepository } from '@/sdk/infra/adapters/repositories/http-site-task-error-repo';
 import { HttpSiteUserPoolRepo } from '@/sdk/infra/adapters/repositories/http-site-user-pool-repo';
 import { HttpKnowledgeBaseRepository } from '@/sdk/infra/adapters/repositories/http-knowledge-base-repo';
 import { HttpFormatRepository } from '@/sdk/infra/adapters/repositories/http-format-repo';
@@ -73,6 +76,9 @@ export class WaldeAdminFactory {
     const usageRepo = new HttpUsageRepository(apiClient);
     const storeAdminRepo = new HttpStoreAdminRepository(apiClient);
     const siteEnvironmentRepo = new HttpSiteEnvironmentRepository(apiClient);
+    const cloudApiDeploysRepo = new HttpCloudApiDeploysRepository(apiClient);
+    const projectDeploymentsRepo = new HttpProjectDeploymentsRepository(apiClient);
+    const siteTaskErrorRepo = new HttpSiteTaskErrorRepository(apiClient);
     const siteUserPoolRepo = new HttpSiteUserPoolRepo(apiClient);
     const knowledgeBaseRepo = new HttpKnowledgeBaseRepository(apiClient);
     const formatsRepo = new HttpFormatRepository(apiClient);
@@ -128,6 +134,9 @@ export class WaldeAdminFactory {
       usageRepo,
       storeAdminRepo,
       siteEnvironmentRepo,
+      cloudApiDeploysRepo,
+      projectDeploymentsRepo,
+      siteTaskErrorRepo,
       siteUserPoolRepo,
     });
   }

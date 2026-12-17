@@ -275,7 +275,10 @@ describe('TaskRuntime over the HTTP adapter', () => {
     expect(api.messages()).toEqual(['Task invoked', 'Task misconfigured']);
     const response = (await api.runtime.handle(httpEvent(undefined))) as LambdaProxyResult;
     expect(response.statusCode).toBe(500);
-    expect(String(envelopeOf(response).metadata.error)).toContain('SchemaLess');
+    // The caller reads a generic answer; the task's name stays in the log.
+    expect(envelopeOf(response).metadata).toEqual({ error: 'Internal error (error id req-1)', errorId: 'req-1' });
+    expect(api.logs()[1]).toMatchObject({ reason: 'missing-input-schema', errorId: 'req-1', executionId: 'req-1' });
+    expect(String(api.logs()[1].errorMessage)).toContain('SchemaLess');
   });
 
   it('answers a misconfiguration when a declared entry has no value, before the handler runs', async () => {
@@ -341,7 +344,29 @@ describe('TaskRuntime over the HTTP adapter', () => {
     expect(h.logs()[1]).toMatchObject({ errorName: 'Error', errorMessage: 'boom' });
     const response = (await h.runtime.handle(httpEvent(undefined))) as LambdaProxyResult;
     expect(response.statusCode).toBe(500);
-    expect(envelopeOf(response)).toEqual({ payload: {}, metadata: { error: 'boom' } });
+    expect(envelopeOf(response)).toEqual({ payload: {}, metadata: { error: 'Internal error (error id req-1)', errorId: 'req-1' } });
+  });
+
+  // #1752: the message of a thrown error reached anonymous callers verbatim.
+  it('keeps the message of a handler error out of the response and in the log line found by its error id', async () => {
+    const secret = 'db connect failed: postgres://admin:hunter2@10.0.3.7:5432/prod';
+    class Leaky extends WaldeApi<undefined, never> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<never> {
+        throw new Error(secret);
+      }
+    }
+    const h = harnessOf(new Leaky(), { taskName: 'leaky' });
+
+    const response = (await h.runtime.handle(httpEvent(undefined, 'req-leak'))) as LambdaProxyResult;
+
+    expect(response.statusCode).toBe(500);
+    expect(response.body).not.toContain('hunter2');
+    expect(envelopeOf(response).metadata).toEqual({ error: 'Internal error (error id req-leak)', errorId: 'req-leak' });
+    const failure = h.logs().find((line) => line.errorId === 'req-leak');
+    expect(failure).toMatchObject({ message: 'Task failed', severity: 'ERROR', errorId: 'req-leak', executionId: 'req-leak', taskName: 'leaky', errorName: 'Error', errorMessage: secret });
+    expect(String(failure?.errorStack)).toContain(secret);
   });
 
   it('turns an error a handler throws that is not an Error into one', async () => {

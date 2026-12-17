@@ -4,6 +4,7 @@ import type { WaldePermissionEntry } from '@/sdk/domain/entities/grant/walde-gra
 import type { SiteUserPoolAttribute, SiteUserPoolGroup } from '@/sdk/domain/entities/site-user-pool';
 import type { StoreSchemaManifest } from '@/sdk/domain/entities/store-schema-export';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
+import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-provider';
 import type { WaldeUserPoolMfa, WaldeUserPoolPasswordPolicy } from '@/sdk/domain/entities/user-pool';
 
 /**
@@ -33,6 +34,10 @@ export interface RawCloudUserPoolDescriptor {
   readonly passwordPolicy: WaldeUserPoolPasswordPolicy;
   readonly mfa: WaldeUserPoolMfa;
   readonly terminationProtection: boolean;
+  /** The external identity providers, `[]` for a pool without federation. */
+  readonly identityProviders: readonly WaldeIdentityProviderSpec[];
+  /** The path on every site origin the provider sign-in returns to. */
+  readonly oauthCallbackPath: string;
 }
 
 /**
@@ -47,6 +52,10 @@ export interface CloudUserPoolDescriptor {
   readonly passwordPolicy: WaldeUserPoolPasswordPolicy;
   readonly mfa: WaldeUserPoolMfa;
   readonly terminationProtection: boolean;
+  /** The external identity providers, `[]` for a pool without federation. */
+  readonly identityProviders: readonly WaldeIdentityProviderSpec[];
+  /** The path on every site origin the provider sign-in returns to. */
+  readonly oauthCallbackPath: string;
 }
 
 /**
@@ -103,6 +112,45 @@ export interface CloudDescriptor {
   readonly userPools: readonly CloudUserPoolDescriptor[];
   readonly tasks: readonly CloudTaskDescriptor[];
   readonly warnings: readonly string[];
+  /**
+   * The tasks presets contribute, each with its preset file; sorted by task
+   * name. They stay on the descriptor: the manifest carries them as ordinary
+   * tasks.
+   */
+  readonly presetApis: readonly CloudPresetApiSource[];
+  /** The user pools presets contribute, each with its preset file; sorted by pool name. */
+  readonly presetUserPools: readonly CloudPresetUserPoolSource[];
+}
+
+/**
+ * One API a preset contributes: the task `<preset>-<key>`, built from the
+ * preset file instead of a task file.
+ */
+export interface CloudPresetApiSource {
+  /** The task name, `<preset>-<key>`. */
+  readonly name: string;
+  /** The preset's name: its file name. */
+  readonly preset: string;
+  /** The key of the preset's `apis` member. */
+  readonly key: string;
+  /** The name the preset file exports the preset class under. */
+  readonly presetClassName: string;
+  /** The preset file, as an absolute path. */
+  readonly filePath: string;
+}
+
+/**
+ * One user pool a preset contributes, with what the generated registries
+ * need to name its class: the preset file, the preset class, whether it is
+ * a `WaldeAuthPreset`, and the pool's index in the preset's `userPools`.
+ */
+export interface CloudPresetUserPoolSource {
+  readonly pool: string;
+  readonly preset: string;
+  readonly presetClassName: string;
+  readonly filePath: string;
+  readonly auth: boolean;
+  readonly index: number;
 }
 
 /**
@@ -122,6 +170,11 @@ export interface CloudDescriptorRunInput {
   storeFilePaths: readonly string[];
   /** The user pool files to read, as absolute paths; empty when the user-pools directory is missing. */
   userPoolFilePaths: readonly string[];
+  /**
+   * The preset files to read, as absolute paths: every `.ts` file directly
+   * under the presets directory. Empty, or absent, when it is missing.
+   */
+  presetFilePaths?: readonly string[];
   /**
    * The stores directory, existing or not. Its nearest ancestor that holds a
    * `package.json` is the cloud package, the working directory the
@@ -144,6 +197,12 @@ export interface CloudDescriptorRunOutput {
    * refusal of the default pool rule can name every pool file.
    */
   userPoolFiles: Record<string, string>;
+  /** The file each store descriptor was read from, by store name: its store file, or the preset that contributes it. */
+  storeFiles?: Record<string, string>;
+  /** The APIs presets contribute. */
+  presetApis?: CloudPresetApiSource[];
+  /** The user pools presets contribute. */
+  presetUserPools?: CloudPresetUserPoolSource[];
   failures: CloudDescriptorFailure[];
 }
 

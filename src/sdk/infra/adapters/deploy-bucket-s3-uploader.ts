@@ -1,3 +1,6 @@
+import { promisify } from 'util';
+import { gzip } from 'zlib';
+
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 
 import { UiUploadCredentials } from '@/sdk/domain/entities';
@@ -7,6 +10,41 @@ import { S3ClientFactory } from '@/sdk/domain/ports/out/s3-client-factory';
 import { debugLog } from '@/std';
 import { WaldeSystemError } from '@/sdk/domain/errors';
 import type { DeployManifest, DeployManifestStore, DeployManifestTask } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
+import type { CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
+
+/**
+ * How many bundles are compressed and uploaded at once. It bounds the
+ * uploader's sockets and the memory the gzip copies take.
+ */
+export const UPLOAD_CONCURRENCY = 4;
+
+/** The gzip level of a compressed bundle: 7.5 MB to about 1.2 MB in under 100 ms. */
+export const BUNDLE_GZIP_LEVEL = 6;
+
+const gzipAsync = promisify(gzip);
+
+/**
+ * Runs `work` over `items` with at most `limit` in flight, starting them in
+ * the order of `items`. The first failure rejects the whole run; the items
+ * not started yet are not started.
+ */
+async function forEachBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  let failed = false;
+  const worker = async (): Promise<void> => {
+    while (!failed && next < items.length) {
+      const item = items[next];
+      next += 1;
+      try {
+        await work(item);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
+}
 
 export class DeployBucketS3Uploader implements IDeployBucketUploader {
   constructor(
@@ -16,14 +54,14 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
   async upload(input: UploadDeployArtifactsInput): Promise<UploadDeployArtifactsResult> {
     // The manifest is assembled before anything reaches the bucket, so a
     // push that cannot be described uploads nothing. The manifest of
-    // apiVersion 2026-12-15 carries each store's settings and exported
+    // apiVersion 2026-12-17 carries each store's settings and exported
     // schema (dropping the descriptor-only `exportComplete` flag), the user
-    // pools, and, per task, its kind, its triggers, its merged `permissions`,
+    // pools with their identity providers and OAuth callback path, and, per task, its kind, its triggers, its merged `permissions`,
     // its `auth` rule and its environment entries. The descriptor holds one
     // entry per pushed file, so a bundle without one is a broken push rather
     // than a task without declarations.
     const manifest: DeployManifest = {
-      apiVersion: '2026-12-15',
+      apiVersion: '2026-12-17',
       stores: input.stores.map((store): DeployManifestStore => ({
         name: store.name,
         partitionKey: store.partitionKey,
@@ -46,6 +84,12 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
         passwordPolicy: { ...pool.passwordPolicy },
         mfa: pool.mfa,
         terminationProtection: pool.terminationProtection,
+        identityProviders: pool.identityProviders.map((provider) => ({
+          kind: provider.kind,
+          clientIdVariable: provider.clientIdVariable,
+          clientSecretSecret: provider.clientSecretSecret,
+        })),
+        oauthCallbackPath: pool.oauthCallbackPath,
       })),
       tasks: input.bundles.map((bundle): DeployManifestTask => {
         const descriptor = input.tasks.find((task) => task.name === bundle.name);
@@ -71,7 +115,8 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
 
     const client = this.createS3Client(input.credentials);
 
-    for (const bundle of input.bundles) {
+    const compress = input.credentials.bundleEncodings.includes('gzip');
+    await forEachBounded(input.bundles, UPLOAD_CONCURRENCY, async (bundle: CloudTaskBundle): Promise<void> => {
       // `bundle.bundle` is a single self-contained JavaScript file produced by
       // esbuild (see BundleBuilder), the source artifact for a user task
       // Lambda. It is NOT a ZIP: the SDK only produces the source artifact, the
@@ -81,16 +126,30 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       // for packaging it into the Lambda `ZipFile` shape at deploy time, exactly
       // as CDK's `lambda.Code.fromAsset` packages the directory asset for
       // control-plane Lambdas. Keeping the artifact as raw JS keeps the SDK
-      // decoupled from the Lambda runtime packaging contract.
+      // decoupled from the Lambda runtime packaging contract. When the
+      // platform's deploy inflates gzip, which its upload credentials say,
+      // the bytes travel gzip and the deploy inflates them by their magic
+      // bytes; the manifest's hash stays over the raw bundle either way.
       const key = `lambdas/${bundle.name}/bundle.js`;
+      const body = compress
+        ? await gzipAsync(bundle.bundle, { level: BUNDLE_GZIP_LEVEL })
+        : bundle.bundle;
       await client.send(new PutObjectCommand({
         Bucket: input.credentials.bucketName,
         Key: key,
-        Body: bundle.bundle,
-        ContentType: 'application/javascript',
+        Body: body,
+        ContentType: compress ? 'application/gzip' : 'application/javascript',
       }));
-    }
+      debugLog('Deploy bundle uploaded', {
+        bucketName: input.credentials.bucketName,
+        key,
+        encoding: compress ? 'gzip' : 'raw',
+        bundleBytes: bundle.bundle.length,
+        uploadedBytes: body.length,
+      });
+    });
 
+    // The manifest is the last write, after every bundle's PUT answered.
     const manifestUpload = await client.send(new PutObjectCommand({
       Bucket: input.credentials.bucketName,
       Key: 'deploy-manifest.json',

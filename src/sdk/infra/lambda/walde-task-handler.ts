@@ -5,7 +5,8 @@ import type { ITaskCallerGate } from '@/sdk/domain/ports/out/task-caller-gate';
 import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
 import { WaldeTask } from '@/sdk/domain/entities/task';
 import { DefaultInvocationAdapterRegistryFactory } from '@/sdk/infra/runtime/default-invocation-adapter-registry';
-import { JsonTaskLogger } from '@/sdk/infra/runtime/json-task-logger';
+import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
+import type { TaskLogSite } from '@/sdk/infra/runtime/json-task-logger';
 import { nodeTaskContextProvider } from '@/sdk/infra/runtime/node-task-context-provider';
 import { TaskRuntime } from '@/sdk/infra/runtime/task-runtime';
 import type { RuntimeTaskInstance, TaskCloudFactory, TaskLoggerFactory } from '@/sdk/infra/runtime/task-runtime';
@@ -29,6 +30,12 @@ export interface TaskHandlerOptions<TSource extends BaseTriggerSource<string>> e
   readonly defaultTaskKind: TaskKind;
   /** The project's user pool classes, which the production caller gate verifies callers against; empty when it declares none. */
   readonly userPools: readonly WaldeUserPoolClass[];
+  /**
+   * Whether a `500` carries the error's own message. Only `walde dev` sets it;
+   * a deployed bundle leaves it unset, so its callers read `Internal error`
+   * and a request id while the details go to the Task's log.
+   */
+  readonly exposeErrorDetails?: boolean;
 }
 
 /**
@@ -44,6 +51,11 @@ export class WaldeTaskHandler<TSource extends BaseTriggerSource<string> = BaseTr
   handle(rawEvent: unknown): Promise<unknown> {
     return this.runtime.handle(rawEvent);
   }
+}
+
+/** The production logger factory: JSON lines stamped with the Lambda's site and tenant. */
+function loggerWithSite(site: TaskLogSite): TaskLoggerFactory {
+  return (binding) => new JsonTaskLogger(binding, undefined, site);
 }
 
 /**
@@ -63,10 +75,10 @@ export function createTaskHandler<TSource extends BaseTriggerSource<string> = Ba
       adapters: options.adapters
         // The default registry serves the production trigger kinds; a caller
         // that names another source supplies its own adapters.
-        ?? (new DefaultInvocationAdapterRegistryFactory().create() as unknown as InvocationAdapterRegistry<TSource>),
+        ?? (new DefaultInvocationAdapterRegistryFactory().create({ exposeErrorDetails: options.exposeErrorDetails === true }) as unknown as InvocationAdapterRegistry<TSource>),
       contextProvider: options.contextProvider ?? nodeTaskContextProvider,
       callerGate: options.callerGate ?? new ApiCallerGate(options.userPools),
-      loggerFactory: options.loggerFactory ?? ((binding) => new JsonTaskLogger(binding)),
+      loggerFactory: options.loggerFactory ?? loggerWithSite(taskLogSiteFromEnvironment()),
       cloudFactory: options.cloudFactory ?? (() => MakeWaldeCloud()),
     },
     { taskName: options.taskName, defaultTaskKind: options.defaultTaskKind },

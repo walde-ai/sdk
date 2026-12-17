@@ -34,6 +34,9 @@ import { SessionContextRepository } from '@/sdk/domain/ports/out/session-context
 import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
 import { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
 import { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import type { CloudApiDeploysRepository } from '@/sdk/domain/ports/out/cloud-api-deploys-repository';
+import type { ProjectDeploymentsRepository } from '@/sdk/domain/ports/out/project-deployments-repository';
+import { SiteTaskErrorRepository } from '@/sdk/domain/ports/out/site-task-error-repository';
 import { SiteUserPoolRepository } from '@/sdk/domain/ports/out/site-user-pool-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
@@ -87,6 +90,9 @@ interface WaldeAdminConfig {
   usageRepo: UsageRepository;
   storeAdminRepo: StoreAdminRepository;
   siteEnvironmentRepo: SiteEnvironmentRepository;
+  cloudApiDeploysRepo: CloudApiDeploysRepository;
+  projectDeploymentsRepo: ProjectDeploymentsRepository;
+  siteTaskErrorRepo: SiteTaskErrorRepository;
   siteUserPoolRepo: SiteUserPoolRepository;
 }
 
@@ -119,6 +125,7 @@ export class WaldeAdmin extends Future<never, never> {
       parent: this,
       projectsRepo: this.config.projectsRepo,
       projectId: params.id,
+      deploymentsRepo: this.config.projectDeploymentsRepo,
     });
   }
 
@@ -297,6 +304,14 @@ export class WaldeAdmin extends Future<never, never> {
 
   get siteEnvironmentRepo(): SiteEnvironmentRepository {
     return this.config.siteEnvironmentRepo;
+  }
+
+  get cloudApiDeploysRepo(): CloudApiDeploysRepository {
+    return this.config.cloudApiDeploysRepo;
+  }
+
+  get siteTaskErrorRepo(): SiteTaskErrorRepository {
+    return this.config.siteTaskErrorRepo;
   }
 
   get siteUserPoolRepo(): SiteUserPoolRepository {

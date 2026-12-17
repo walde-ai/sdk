@@ -2,6 +2,7 @@ import * as path from 'path';
 
 import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 import { EnsureApiRegistry } from '@/sdk/domain/interactors/workspace/ensure-api-registry';
+import { ZOD_VERSION_RANGE } from '@/sdk/domain/interactors/workspace/scaffold-task';
 import { Result, ok, err } from '@/std';
 
 const CLOUD_TSCONFIG_CONTENT = JSON.stringify(
@@ -26,10 +27,20 @@ const CLOUD_PACKAGE_JSON_CONTENT = JSON.stringify(
     name: 'cloud',
     version: '0.1.0',
     private: true,
+    // zod is here from the start, not added by the first `walde task create`:
+    // `walde init` installs this package and writes its lockfile, and a later
+    // edit to `dependencies` would leave that lockfile out of sync, which
+    // makes the `npm ci` of `walde push` fail.
     dependencies: {
       '@walde.ai/sdk': 'latest',
+      zod: ZOD_VERSION_RANGE,
     },
+    // Tasks run on the Node.js 22 Lambda runtime, so the type declarations
+    // of its built-ins (`node:crypto`, `node:fs`, `Buffer`, `process`) match
+    // that major. The cloud tsconfig sets no `types` array, so the compiler
+    // includes them automatically.
     devDependencies: {
+      '@types/node': '^22',
       tsx: '^4.20.3',
       typescript: '^5.0.0',
     },

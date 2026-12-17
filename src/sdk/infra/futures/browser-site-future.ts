@@ -14,8 +14,13 @@ import { deserializeResult } from '@/sdk/domain/entities/serialized-result';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import type { CloudApiDeploysRepository } from '@/sdk/domain/ports/out/cloud-api-deploys-repository';
+import { SiteDeploysFuture } from './site-deploys-future';
+import { SiteDeployFuture } from './site-deploy-future';
 import { SiteStoresFuture } from './site-stores-future';
 import { SiteEnvironmentFuture } from './site-environment-future';
+import { SiteTaskErrorsFuture } from './site-task-errors-future';
+import type { SiteTaskErrorRepository } from '@/sdk/domain/ports/out/site-task-error-repository';
 
 const DEFAULT_READY_TIMEOUT_MS = 10 * 60 * 1000;
 const INITIAL_POLL_INTERVAL_MS = 500;
@@ -37,6 +42,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   private readonly mediator?: FutureMediator;
   private readonly storeAdminRepo?: StoreAdminRepository;
   private readonly siteEnvironmentRepo?: SiteEnvironmentRepository;
+  private readonly cloudApiDeploysRepo?: CloudApiDeploysRepository;
+  private readonly siteTaskErrorRepo?: SiteTaskErrorRepository;
   private domain?: string;
   private locale?: Locale;
   private readyTimeoutMs: number = DEFAULT_READY_TIMEOUT_MS;
@@ -47,6 +54,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     mediator?: FutureMediator,
     storeAdminRepo?: StoreAdminRepository,
     siteEnvironmentRepo?: SiteEnvironmentRepository,
+    siteTaskErrorRepo?: SiteTaskErrorRepository,
+    cloudApiDeploysRepo?: CloudApiDeploysRepository,
   ) {
     super({ parent: undefined as never });
     this.sitesRepo = sitesRepo;
@@ -54,6 +63,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     this.mediator = mediator;
     this.storeAdminRepo = storeAdminRepo;
     this.siteEnvironmentRepo = siteEnvironmentRepo;
+    this.cloudApiDeploysRepo = cloudApiDeploysRepo;
+    this.siteTaskErrorRepo = siteTaskErrorRepo;
   }
 
   /**
@@ -81,6 +92,41 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     }
     return new SiteEnvironmentFuture({
       siteEnvironmentRepo: this.siteEnvironmentRepo,
+      siteId: this.siteId,
+    });
+  }
+
+  /**
+   * The site's recent cloud code deploys. Never mediated: deploy state is live.
+   */
+  deploys(): SiteDeploysFuture {
+    return new SiteDeploysFuture({ cloudApiDeploysRepo: this.requireDeploysRepo(), siteId: this.siteId });
+  }
+
+  /**
+   * One cloud code deploy of the site. Never mediated: deploy state is live.
+   */
+  deploy(params: { deployId: string }): SiteDeployFuture {
+    return new SiteDeployFuture({ cloudApiDeploysRepo: this.requireDeploysRepo(), siteId: this.siteId, deployId: params.deployId });
+  }
+
+  private requireDeploysRepo(): CloudApiDeploysRepository {
+    if (!this.cloudApiDeploysRepo) {
+      throw new WaldeConfigurationError('CloudApiDeploysRepository not configured on BrowserSiteFuture');
+    }
+    return this.cloudApiDeploysRepo;
+  }
+
+  /**
+   * The site's cloud-code task error lookup. Never mediated: a failure can
+   * be logged at any moment, so a cached miss would hide it.
+   */
+  taskErrors(): SiteTaskErrorsFuture {
+    if (!this.siteTaskErrorRepo) {
+      throw new WaldeConfigurationError('SiteTaskErrorRepository not configured on BrowserSiteFuture');
+    }
+    return new SiteTaskErrorsFuture({
+      siteTaskErrorRepo: this.siteTaskErrorRepo,
       siteId: this.siteId,
     });
   }

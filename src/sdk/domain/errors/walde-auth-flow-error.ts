@@ -21,7 +21,10 @@ export type WaldeAuthFlowErrorReason =
   | 'mfa-not-enabled'
   | 'too-many-requests'
   | 'code-delivery-failed'
-  | 'invalid-parameter';
+  | 'invalid-parameter'
+  | 'oauth-state-mismatch'
+  | 'oauth-denied'
+  | 'oauth-exchange-failed';
 
 /**
  * User-actionable authentication flow error returned by `walde.auth()` chains.

@@ -7,6 +7,7 @@ import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-de
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import type { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import type { Result } from '@/std';
+import type { AwaitCloudDeployOutcome } from './await-cloud-deploy-outcome';
 import { PushCloudTasks } from './push-cloud-tasks';
 
 export interface PushCloudApisInput {
@@ -38,6 +39,7 @@ export class PushCloudApis {
     credentialsProvider: IDeployBucketCredentialsProvider,
     uploader: IDeployBucketUploader,
     deployTrigger: ICloudApiDeployTrigger,
+    deployOutcome: AwaitCloudDeployOutcome,
     descriptorReader: ReadCloudDescriptor,
     siteEnvironmentRepo?: SiteEnvironmentRepository,
   ) {
@@ -46,6 +48,7 @@ export class PushCloudApis {
       credentialsProvider,
       uploader,
       deployTrigger,
+      deployOutcome,
       descriptorReader,
       siteEnvironmentRepo,
     );

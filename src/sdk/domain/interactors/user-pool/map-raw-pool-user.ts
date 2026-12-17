@@ -1,4 +1,5 @@
 import { type Option, none, some } from '@/std';
+import { linkedProvidersFromIdentities } from '@/sdk/domain/entities/identity-provider';
 import {
   decodeUserPoolAttributes,
   type PoolUser,
@@ -40,6 +41,7 @@ export function mapRawPoolUserSummary<TPool extends WaldeUserPoolClass>(
     attributes,
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
+    linkedProviders: linkedProvidersFromIdentities(raw.identities),
   });
 }
 

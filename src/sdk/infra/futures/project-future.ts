@@ -3,6 +3,12 @@ import type { WaldeAdmin } from './walde-admin-future';
 import { Project, ProjectState } from '@/sdk/domain/entities/project';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { ProjectDeploymentsRepository } from '@/sdk/domain/ports/out/project-deployments-repository';
+
+import { requireText, validateChangeId } from './deploy-history-params';
+import { ProjectChangeFuture } from './project-change-future';
+import { ProjectChangesFuture } from './project-changes-future';
+import { ProjectStageFuture } from './project-stage-future';
 
 const INITIAL_POLL_INTERVAL_MS = 500;
 const MAX_POLL_INTERVAL_MS = 5000;
@@ -16,13 +22,20 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
   private createParams?: { name: string; stages: Array<{ name: string; siteId: string }> };
   private stageData?: Record<string, unknown>;
 
-  constructor({ parent, projectsRepo, projectId }: { parent: WaldeAdmin; projectsRepo: ProjectRepository; projectId?: string }) {
+  constructor({ parent, projectsRepo, projectId, deploymentsRepo }: {
+    parent: WaldeAdmin;
+    projectsRepo: ProjectRepository;
+    projectId?: string;
+    deploymentsRepo?: ProjectDeploymentsRepository;
+  }) {
     super({ parent });
     this.projectsRepo = projectsRepo;
     this.projectId = projectId;
+    this.deploymentsRepo = deploymentsRepo;
   }
 
   private projectsRepo: ProjectRepository;
+  private deploymentsRepo?: ProjectDeploymentsRepository;
 
   setCreateOperation(params: { name: string; stages: Array<{ name: string; siteId: string }> }): void {
     this.operation = 'create';
@@ -48,11 +61,54 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
     return future;
   }
 
-  get stage(): StageController {
+  /**
+   * The project's stages. Called with `{ name }` it navigates to one stage's
+   * deployments; its `add`, `update` and `remove` members edit the stages.
+   */
+  get stage(): ProjectStageAccessor {
     if (!this.projectId) {
       throw new WaldeConfigurationError('Project ID required for stage operations');
     }
-    return new StageController(this.parent, this.projectsRepo, this.projectId);
+    const projectId = this.projectId;
+    const controller = new StageController(this.parent, this.projectsRepo, projectId);
+    const navigate = (params: { name: string }): ProjectStageFuture => new ProjectStageFuture({
+      deploymentsRepo: this.requireDeploymentsRepo(),
+      projectId,
+      stageName: requireText(params?.name, 'name'),
+    });
+    return Object.assign(navigate, {
+      add: controller.add.bind(controller),
+      update: controller.update.bind(controller),
+      remove: controller.remove.bind(controller),
+    });
+  }
+
+  /** The project's recorded changes, newest first. */
+  changes(): ProjectChangesFuture {
+    return new ProjectChangesFuture({ deploymentsRepo: this.requireDeploymentsRepo(), projectId: this.requireProjectId() });
+  }
+
+  /** One recorded change, by its id or a prefix of 4 to 40 hexadecimal characters. */
+  change(params: { changeId: string }): ProjectChangeFuture {
+    return new ProjectChangeFuture({
+      deploymentsRepo: this.requireDeploymentsRepo(),
+      projectId: this.requireProjectId(),
+      changeId: validateChangeId(params?.changeId, 'changeId'),
+    });
+  }
+
+  private requireProjectId(): string {
+    if (!this.projectId) {
+      throw new WaldeConfigurationError('Project ID required for deploy history operations');
+    }
+    return this.projectId;
+  }
+
+  private requireDeploymentsRepo(): ProjectDeploymentsRepository {
+    if (!this.deploymentsRepo) {
+      throw new WaldeConfigurationError('This admin client has no deploy history repository configured.');
+    }
+    return this.deploymentsRepo;
   }
 
   async resolve(): Promise<Result<Project, string>> {
@@ -140,6 +196,13 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
     }
   }
 }
+
+/**
+ * `project({ id }).stage`: callable with `{ name }` to navigate to a stage,
+ * and carrying the stage edits `add`, `update` and `remove`.
+ */
+export type ProjectStageAccessor = ((params: { name: string }) => ProjectStageFuture)
+  & Pick<StageController, 'add' | 'update' | 'remove'>;
 
 class StageController {
   constructor(

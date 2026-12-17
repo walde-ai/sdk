@@ -63,4 +63,25 @@ describe('WaldeDevServer response headers', () => {
     expect(notFound.headers.get('content-type')).toContain('application/json');
     expect(notFound.headers.get('access-control-allow-origin')).toBe('*');
   });
+
+  it('refuses to start when an API task takes a route API Gateway reserves, as the push refuses it (#1763)', async () => {
+    fs.writeFileSync(
+      path.join(rootDir, 'apis', 'ping.ts'),
+      'export class Ping { readonly inputSchema = undefined; async handler() { return { revision: 1 }; } }\n',
+      'utf8',
+    );
+    const port = await getFreePort();
+    server = new WaldeDevServer({
+      apisDirectory: path.join(rootDir, 'apis'),
+      storesDirectory: path.join(rootDir, 'stores'),
+      localStoreRoot: path.join(rootDir, '.walde/stores'),
+      userPoolsDirectory: path.join(rootDir, 'user-pools'),
+      localUserPoolRoot: path.join(rootDir, '.walde/user-pools'),
+      environmentFile: path.join(rootDir, '.env.local'),
+      port,
+    });
+
+    await expect(server.start()).rejects.toThrow(/route name "ping" is reserved/);
+    server = null;
+  });
 });

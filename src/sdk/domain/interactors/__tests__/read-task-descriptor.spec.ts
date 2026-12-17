@@ -75,6 +75,17 @@ describe('readTaskDescriptor', () => {
     fs.rmSync(rootDir, { recursive: true, force: true });
   });
 
+  it('refuses an HTTP task whose route API Gateway reserves, declared or implied by the legacy directory, and reads a plain task of that name (#1763)', () => {
+    for (const name of ['ping', 'sping']) {
+      expect(() => readTaskDescriptor(new ContactForm(), { filePath: fileOf(TASKS_DIR, name), sourceKind: 'tasks', authPools: null }))
+        .toThrow(WaldeConfigurationError);
+      expect(() => readTaskDescriptor(new DuckTyped(), { filePath: fileOf(APIS_DIR, name), sourceKind: 'apis', authPools: null }))
+        .toThrow(/reserved: API Gateway answers \/(s)?ping itself/);
+    }
+    // A task with no HTTP trigger has no route to shadow.
+    expect(readTaskDescriptor(new PlainTask(), { filePath: fileOf(TASKS_DIR, 'ping'), sourceKind: 'tasks', authPools: null }).triggers).toEqual([]);
+  });
+
   it('reads an API task of the tasks directory: its name from the file, its kind, its HTTP trigger and route, its permissions, its auth rule and its environment', () => {
     const descriptor = readTaskDescriptor(new ContactForm(), { filePath: fileOf(TASKS_DIR, 'contact-form'), sourceKind: 'tasks', authPools: null });
 

@@ -1,4 +1,6 @@
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { ENVIRONMENT_NAME_PATTERN, RESERVED_ENVIRONMENT_PREFIXES } from './environment';
+import { isWaldeIdentityProvider, type WaldeIdentityProviderSpec } from './identity-provider';
 import { RESOURCE_NAME_PATTERN, kebabToPascal, pascalToKebab } from './resource-names';
 import { isWaldeUserAttributeDefinition } from './user-attribute';
 import { isWaldeUserGroupDefinition } from './user-group';
@@ -48,6 +50,9 @@ const USER_POOL_FILE_RULES: Readonly<Record<number, string>> = Object.freeze({
   6: 'declare passwordPolicy as an object with exactly minimumLength (integer from 8 to 99), requireUppercase, requireLowercase, requireNumbers and requireSymbols (booleans)',
   7: 'declare mfa as WaldeUserPool.MFA_OFF, WaldeUserPool.MFA_OPTIONAL or WaldeUserPool.MFA_REQUIRED',
   8: 'declare no required custom attribute when selfSignUp is enabled',
+  9: 'declare identityProviders as an array of providers built with WaldeIdentityProvider.google(), at most one per kind, whose clientIdVariable and clientSecretSecret are environment entry names (2 to 64 characters matching /^[A-Z][A-Z0-9_]{1,63}$/, not starting with WALDE_, AWS_ or LAMBDA_) and differ',
+  10: 'declare oauthCallbackPath as a path that starts with "/", contains no "?" or "#", and does not start with "/_walde/"',
+  11: 'enable selfSignUp when it declares an identity provider',
 });
 
 type ReportViolation = (rule: number, detail: string) => WaldeConfigurationError;
@@ -60,6 +65,8 @@ interface UserPoolSettings {
   readonly mfa: WaldeUserPoolMfa;
   readonly default: boolean;
   readonly terminationProtection: boolean;
+  readonly identityProviders: readonly WaldeIdentityProviderSpec[];
+  readonly oauthCallbackPath: string;
 }
 
 export function isWaldeUserPoolClass(value: unknown): value is WaldeUserPoolClass {
@@ -215,6 +222,67 @@ function readPasswordPolicy(raw: unknown, report: ReportViolation): WaldeUserPoo
   };
 }
 
+function isValidEnvironmentName(name: unknown): name is string {
+  return (
+    typeof name === 'string' &&
+    ENVIRONMENT_NAME_PATTERN.test(name) &&
+    !RESERVED_ENVIRONMENT_PREFIXES.some((prefix) => name.startsWith(prefix))
+  );
+}
+
+function readIdentityProviders(
+  raw: unknown,
+  report: ReportViolation,
+): readonly WaldeIdentityProviderSpec[] {
+  if (!Array.isArray(raw)) {
+    throw report(9, `Received ${describeValue(raw)} for identityProviders.`);
+  }
+  const providers: WaldeIdentityProviderSpec[] = [];
+  const kinds = new Set<string>();
+  raw.forEach((provider: unknown, index: number): void => {
+    if (!isWaldeIdentityProvider(provider)) {
+      throw report(
+        9,
+        `identityProviders[${index}] must be built with WaldeIdentityProvider.google() (received ${describeValue(provider)}).`,
+      );
+    }
+    if (kinds.has(provider.kind)) {
+      throw report(9, `identityProviders declares the "${provider.kind}" provider twice.`);
+    }
+    kinds.add(provider.kind);
+    for (const field of ['clientIdVariable', 'clientSecretSecret'] as const) {
+      if (!isValidEnvironmentName(provider[field])) {
+        throw report(
+          9,
+          `identityProviders[${index}].${field} "${String(provider[field])}" is not a valid environment entry name.`,
+        );
+      }
+    }
+    if (provider.clientIdVariable === provider.clientSecretSecret) {
+      throw report(
+        9,
+        `identityProviders[${index}] names "${provider.clientIdVariable}" as both its variable and its secret.`,
+      );
+    }
+    providers.push({
+      kind: provider.kind,
+      clientIdVariable: provider.clientIdVariable,
+      clientSecretSecret: provider.clientSecretSecret,
+    });
+  });
+  return providers;
+}
+
+function readOauthCallbackPath(raw: unknown, report: ReportViolation): string {
+  if (typeof raw !== 'string') {
+    throw report(10, `oauthCallbackPath is ${describeValue(raw)}.`);
+  }
+  if (!raw.startsWith('/') || raw.includes('?') || raw.includes('#') || raw.startsWith('/_walde/')) {
+    throw report(10, `oauthCallbackPath is "${raw}".`);
+  }
+  return raw;
+}
+
 function readSettings(
   poolClass: WaldeUserPoolClass,
   subject: string,
@@ -251,6 +319,15 @@ function readSettings(
     }
   }
 
+  const identityProviders = readIdentityProviders(settings.identityProviders, report);
+  const oauthCallbackPath = readOauthCallbackPath(settings.oauthCallbackPath, report);
+  if (identityProviders.length > 0 && settings.selfSignUp !== true) {
+    throw report(
+      11,
+      `The pool declares the identity provider "${identityProviders[0].kind}" with selfSignUp false; set selfSignUp to true.`,
+    );
+  }
+
   return {
     selfSignUp: settings.selfSignUp,
     groups,
@@ -259,6 +336,8 @@ function readSettings(
     mfa: mfa as WaldeUserPoolMfa,
     default: settings.default,
     terminationProtection: settings.terminationProtection,
+    identityProviders,
+    oauthCallbackPath,
   };
 }
 
@@ -414,6 +493,8 @@ export class UserPoolDefinitionReader {
       mfa: settings.mfa,
       default: settings.default,
       terminationProtection: settings.terminationProtection,
+      identityProviders: settings.identityProviders,
+      oauthCallbackPath: settings.oauthCallbackPath,
     });
   }
 
@@ -435,6 +516,8 @@ export class UserPoolDefinitionReader {
       mfa: settings.mfa,
       default: settings.default,
       terminationProtection: settings.terminationProtection,
+      identityProviders: settings.identityProviders,
+      oauthCallbackPath: settings.oauthCallbackPath,
     });
   }
 }

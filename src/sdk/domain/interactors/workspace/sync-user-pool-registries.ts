@@ -10,10 +10,11 @@ import type {
   ICloudDescriptorRunner,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
-import { writeUserPoolRegistries } from './render-user-pool-registries';
+import { writeUserPoolRegistries, type UserPoolRegistryEntry } from './render-user-pool-registries';
 
 const USER_POOLS_RELATIVE_PATH = 'dev/cloud/src/user-pools';
 const STORES_RELATIVE_PATH = 'dev/cloud/src/stores';
+const PRESETS_RELATIVE_PATH = 'dev/cloud/src/presets';
 const USER_POOL_CLASS_SUFFIX = 'UserPool';
 
 export interface SyncUserPoolRegistriesParams {
@@ -70,14 +71,17 @@ export class SyncUserPoolRegistries {
       const userPoolsDir = path.join(params.targetPath, USER_POOLS_RELATIVE_PATH);
       const listed = await this.scaffoldingRepo.listFiles(userPoolsDir);
       const userPoolFilePaths = directUserPoolFiles(userPoolsDir, listed);
+      const presetsDir = path.join(params.targetPath, PRESETS_RELATIVE_PATH);
+      const presetFilePaths = directUserPoolFiles(presetsDir, await this.scaffoldingRepo.listFiles(presetsDir));
 
-      if (userPoolFilePaths.length === 0) {
+      if (userPoolFilePaths.length === 0 && presetFilePaths.length === 0) {
         if (params.writeRegistries) {
           await writeUserPoolRegistries({
             scaffoldingRepo: this.scaffoldingRepo,
             targetPath: params.targetPath,
             pools: [],
             defaultPool: null,
+            presetApis: [],
           });
         }
         return ok([]);
@@ -87,6 +91,7 @@ export class SyncUserPoolRegistries {
         taskFilePaths: [],
         storeFilePaths: [],
         userPoolFilePaths,
+        presetFilePaths,
         storesDirectoryPath: path.join(params.targetPath, STORES_RELATIVE_PATH),
       });
 
@@ -94,14 +99,34 @@ export class SyncUserPoolRegistries {
 
       if (params.writeRegistries) {
         const defaultEntry = pools.find((pool) => pool.default);
+        const presetPools = descriptor.presetUserPools ?? [];
         await writeUserPoolRegistries({
           scaffoldingRepo: this.scaffoldingRepo,
           targetPath: params.targetPath,
-          pools: pools.map((pool) => ({
-            name: pool.name,
-            className: `${kebabToPascal(pool.name)}${USER_POOL_CLASS_SUFFIX}`,
-          })),
+          pools: pools.map((pool): UserPoolRegistryEntry => {
+            const source = presetPools.find((candidate) => candidate.pool === pool.name);
+            return {
+              name: pool.name,
+              className: `${kebabToPascal(pool.name)}${USER_POOL_CLASS_SUFFIX}`,
+              ...(source === undefined
+                ? {}
+                : {
+                    preset: {
+                      preset: source.preset,
+                      exportName: source.presetClassName,
+                      auth: source.auth,
+                      index: source.index,
+                    },
+                  }),
+            };
+          }),
           defaultPool: defaultEntry ? defaultEntry.name : null,
+          presetApis: (descriptor.presetApis ?? []).map((api) => ({
+            name: api.name,
+            preset: api.preset,
+            exportName: api.presetClassName,
+            key: api.key,
+          })),
         });
       }
 

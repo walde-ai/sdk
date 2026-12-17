@@ -199,7 +199,17 @@ describe('EsbuildCloudDescriptorRunner', () => {
       storesDirectoryPath: path.join(cloud.rootDir, 'src/stores'),
       userPoolFilePaths: [],
     });
-    expect(output).toEqual({ stores: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, failures: [] });
+    expect(output).toEqual({
+      stores: [],
+      userPools: [],
+      tasks: [],
+      taskFiles: {},
+      userPoolFiles: {},
+      storeFiles: {},
+      presetApis: [],
+      presetUserPools: [],
+      failures: [],
+    });
   });
 
   it('works when the stores directory does not exist at all', async () => {
@@ -494,6 +504,8 @@ describe('EsbuildCloudDescriptorRunner', () => {
         },
         mfa: 'off',
         terminationProtection: true,
+        identityProviders: [],
+        oauthCallbackPath: '/auth/callback',
       },
     ]);
     expect(output.userPoolFiles).toEqual({ users: cloud.file('src/user-pools/users.ts') });

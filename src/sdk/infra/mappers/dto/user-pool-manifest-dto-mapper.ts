@@ -3,6 +3,7 @@ import {
   PUBLIC_USER_POOLS_MANIFEST_API_VERSION,
   type UserPoolAttributeConfig,
   type UserPoolConfig,
+  type UserPoolFederationConfig,
   type UserPoolManifest,
 } from '@/sdk/domain/entities/auth/user-pool-config';
 import type { WaldeUserAttributeType } from '@/sdk/domain/entities/user-attribute';
@@ -84,11 +85,71 @@ function parseAttributes(raw: unknown, poolName: string): readonly UserPoolAttri
 }
 
 /**
+ * Reads the optional `federation` member of a pool entry. A manifest written
+ * before the member existed omits it, which reads as no provider; an entry of
+ * a provider this SDK does not know is skipped, so a newer manifest stays
+ * readable.
+ */
+function parseFederation(
+  raw: unknown,
+  poolName: string,
+  siteOrigin: string,
+): readonly UserPoolFederationConfig[] {
+  if (raw === undefined) {
+    return Object.freeze([]);
+  }
+  if (!Array.isArray(raw)) {
+    throw new WaldeConfigurationError(
+      `Invalid user-pools manifest: pool "${poolName}" "federation" must be an array.`,
+      { pool: poolName },
+    );
+  }
+  const entries: UserPoolFederationConfig[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const entry = raw[i];
+    if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new WaldeConfigurationError(
+        `Invalid user-pools manifest: pool "${poolName}" federation[${i}] must be an object.`,
+        { pool: poolName, index: i },
+      );
+    }
+    const record = entry as Record<string, unknown>;
+    if (record['provider'] !== 'google') {
+      continue;
+    }
+    const authorizeUrl = requireNonEmptyString(
+      record['authorizeUrl'],
+      `pools[${poolName}].federation[${i}].authorizeUrl`,
+    );
+    const tokenUrl = requireNonEmptyString(record['tokenUrl'], `pools[${poolName}].federation[${i}].tokenUrl`);
+    const callbackPath = requireNonEmptyString(
+      record['callbackPath'],
+      `pools[${poolName}].federation[${i}].callbackPath`,
+    );
+    if (!callbackPath.startsWith('/')) {
+      throw new WaldeConfigurationError(
+        `Invalid user-pools manifest: pool "${poolName}" callbackPath must start with "/".`,
+        { pool: poolName, callbackPath },
+      );
+    }
+    entries.push(
+      Object.freeze({
+        provider: 'google' as const,
+        authorizeUrl: resolveEndpointUrl(authorizeUrl, siteOrigin),
+        tokenUrl: resolveEndpointUrl(tokenUrl, siteOrigin),
+        callbackPath,
+      }),
+    );
+  }
+  return Object.freeze(entries);
+}
+
+/**
  * Maps the public `/_walde/manifests/user-pools.json` document into a domain
  * `UserPoolManifest`. Accepts only `apiVersion` `'2026-12-12'`, validates all
  * required fields of every pool entry, resolves origin-relative endpoints
- * against the site origin, ignores `selfSignUp`/`mfa`/`passwordPolicy`, and
- * preserves `apis` verbatim for Part 4.
+ * against the site origin, ignores `selfSignUp`/`mfa`/`passwordPolicy`, reads
+ * the optional `federation` member, and preserves `apis` verbatim for Part 4.
  */
 export class UserPoolManifestDtoMapper {
   toDomain(params: {
@@ -137,6 +198,7 @@ export class UserPoolManifestDtoMapper {
       const rawEndpoint = requireNonEmptyString(poolRecord['endpoint'], `pools[${name}].endpoint`);
       const endpoint = resolveEndpointUrl(rawEndpoint, siteOrigin);
       const attributes = parseAttributes(poolRecord['attributes'], name);
+      const federation = parseFederation(poolRecord['federation'], name, siteOrigin);
 
       pools.push(
         Object.freeze({
@@ -147,6 +209,7 @@ export class UserPoolManifestDtoMapper {
           region,
           endpoint,
           attributes,
+          federation,
         }),
       );
     }

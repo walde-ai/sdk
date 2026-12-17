@@ -38,3 +38,24 @@ export const WaldeTrigger: WaldeTriggerBuilder = Object.freeze({
     return Object.freeze(trigger);
   },
 });
+
+/**
+ * The route names an `http-api` task cannot take. API Gateway answers the
+ * root-level paths `/ping` and `/sping` itself, as its health check (`200
+ * Healthy Connection`), before any route is matched, so a task named `Ping`
+ * or `Sping` would deploy and never be invoked. The platform's deploy
+ * refuses the same names (`RESERVED_HTTP_API_ROUTE_NAMES` in the API's
+ * `validate-deploy-manifest.ts`).
+ */
+export const RESERVED_HTTP_API_ROUTE_NAMES: readonly string[] = Object.freeze(['ping', 'sping']);
+
+/**
+ * Why an `http-api` task cannot be named `routeName`, or `null` when it can.
+ * The sentence names the task by its route and says what to do.
+ */
+export function reservedHttpApiRouteReason(routeName: string): string | null {
+  if (!RESERVED_HTTP_API_ROUTE_NAMES.includes(routeName)) {
+    return null;
+  }
+  return `the route name "${routeName}" is reserved: API Gateway answers /${routeName} itself as its health check, so the task would never be invoked. Rename the task (for example "${routeName}-status").`;
+}

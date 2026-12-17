@@ -19,4 +19,8 @@ export { WaldeUserPoolEngineError } from './walde-user-pool-engine-error';
 export { WaldeAuthFlowError } from './walde-auth-flow-error';
 export type { WaldeAuthFlowErrorReason } from './walde-auth-flow-error';
 export { WaldeForbiddenError } from './walde-forbidden-error';
+export { WaldeCloudDeployError } from './walde-cloud-deploy-error';
+export type { WaldeCloudDeployErrorDetails, WaldeCloudDeployOutcome } from './walde-cloud-deploy-error';
 export { toWaldeError } from './to-walde-error';
+export { WaldeDeployError } from './walde-deploy-error';
+export type { WaldeDeployErrorDetails, WaldeDeployOutcome } from './walde-deploy-error';

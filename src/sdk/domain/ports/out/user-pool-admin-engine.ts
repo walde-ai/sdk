@@ -26,6 +26,11 @@ export interface RawPoolUserSummary {
   readonly attributes: Readonly<Record<string, string>>;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /**
+   * The user's `identities` attribute as the engine reads it (Cognito's JSON
+   * string, or the local store's array); absent when the user has none.
+   */
+  readonly identities?: unknown;
 }
 
 /**

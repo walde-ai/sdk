@@ -4,10 +4,12 @@ import type { DefaultUserPoolName } from '@/sdk/domain/entities/user-pool-auth-t
 import type { AuthDependencies } from './auth-dependencies';
 import { AuthSessionFuture } from './auth-session-future';
 import { type AuthUserFuture, createAuthUserFuture } from './auth-user-future';
+import { GoogleAuthFuture } from './google-auth-future';
 
 /**
  * Navigation future returned by `walde.auth()` (default pool) or
- * `walde.auth('staff')` (named pool). Exposes `user({ email })` and `session()`.
+ * `walde.auth('staff')` (named pool). Exposes `user({ email })`, `session()`,
+ * and `google()`.
  */
 export class AuthFuture<P extends string = DefaultUserPoolName> extends Future<never, never> {
   constructor(
@@ -29,10 +31,14 @@ export class AuthFuture<P extends string = DefaultUserPoolName> extends Future<n
     return new AuthSessionFuture<P>(this.deps, this.poolSelector);
   }
 
+  google(): GoogleAuthFuture<P> {
+    return new GoogleAuthFuture<P>(this.deps, this.poolSelector);
+  }
+
   async resolve(): Promise<Result<never, WaldeError>> {
     return err(
       new WaldeUsageError(
-        'AuthFuture is a navigation future and cannot be resolved directly. Call .user({ email }) or .session().',
+        'AuthFuture is a navigation future and cannot be resolved directly. Call .user({ email }), .session(), or .google().',
       ),
     );
   }

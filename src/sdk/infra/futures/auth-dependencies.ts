@@ -3,6 +3,7 @@ import type { AnswerNewPassword } from '@/sdk/domain/interactors/auth/answer-new
 import type { ChangeSessionPassword } from '@/sdk/domain/interactors/auth/change-session-password';
 import type { CompleteMfaSetup } from '@/sdk/domain/interactors/auth/complete-mfa-setup';
 import type { CompletePasswordReset } from '@/sdk/domain/interactors/auth/complete-password-reset';
+import type { CompleteGoogleSignIn } from '@/sdk/domain/interactors/auth/complete-google-sign-in';
 import type { ConfirmSignUp } from '@/sdk/domain/interactors/auth/confirm-sign-up';
 import type { DisableSessionMfa } from '@/sdk/domain/interactors/auth/disable-session-mfa';
 import type { EnableSessionMfa } from '@/sdk/domain/interactors/auth/enable-session-mfa';
@@ -12,6 +13,7 @@ import type { ResolveSessionUser } from '@/sdk/domain/interactors/auth/resolve-s
 import type { SignInUser } from '@/sdk/domain/interactors/auth/sign-in-user';
 import type { SignOutSession } from '@/sdk/domain/interactors/auth/sign-out-session';
 import type { SignUpUser } from '@/sdk/domain/interactors/auth/sign-up-user';
+import type { StartGoogleSignIn } from '@/sdk/domain/interactors/auth/start-google-sign-in';
 import type { StartPasswordReset } from '@/sdk/domain/interactors/auth/start-password-reset';
 import type { StartSessionMfaSetup } from '@/sdk/domain/interactors/auth/start-session-mfa-setup';
 import type { IUserPoolManifestReader } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
@@ -40,4 +42,6 @@ export interface AuthDependencies {
   readonly startSessionMfaSetup: StartSessionMfaSetup;
   readonly enableSessionMfa: EnableSessionMfa;
   readonly disableSessionMfa: DisableSessionMfa;
+  readonly startGoogleSignIn: StartGoogleSignIn;
+  readonly completeGoogleSignIn: CompleteGoogleSignIn;
 }

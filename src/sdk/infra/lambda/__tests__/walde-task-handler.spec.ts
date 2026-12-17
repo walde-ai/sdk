@@ -85,7 +85,63 @@ describe('createTaskHandler', () => {
 
     expect(asApi.statusCode).toBe(200);
     expect(asTask.statusCode).toBe(500);
-    expect(String(JSON.parse(asTask.body).metadata.error)).toContain('does not declare the trigger "http-api"');
+    expect(JSON.parse(asTask.body).metadata.error).toMatch(/^Internal error \(error id invocation-[0-9a-f-]{36}\)$/);
+    const lines = vi.mocked(console.log).mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
+    expect(String(lines.find((line) => line.reason === 'unauthorized-trigger')?.errorMessage)).toContain('does not declare the trigger "http-api"');
+  });
+
+  // #1752: a deployed bundle never sets exposeErrorDetails; `walde dev` does.
+  it('answers a handler error as Internal error with the error id, and with its message only when exposeErrorDetails is set', async () => {
+    class Failing {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<never> {
+        throw new Error('db connect failed: postgres://admin:hunter2@10.0.3.7:5432/prod');
+      }
+    }
+    const event = { body: undefined, routeKey: 'GET /_walde/api/failing', requestContext: { requestId: 'req-9', http: { method: 'GET', path: '/_walde/api/failing' } } };
+
+    const deployed = (await createTaskHandler(new Failing(), { taskName: 'failing', defaultTaskKind: 'api', userPools: [] }).handle(event)) as LambdaProxyResult;
+    const local = (await createTaskHandler(new Failing(), { taskName: 'failing', defaultTaskKind: 'api', userPools: [], exposeErrorDetails: true }).handle(event)) as LambdaProxyResult;
+
+    expect(deployed.statusCode).toBe(500);
+    expect(deployed.body).not.toContain('hunter2');
+    expect(JSON.parse(deployed.body)).toEqual({ payload: {}, metadata: { error: 'Internal error (error id req-9)', errorId: 'req-9' } });
+    expect(local.statusCode).toBe(500);
+    expect(JSON.parse(local.body).metadata).toEqual({ error: 'db connect failed: postgres://admin:hunter2@10.0.3.7:5432/prod', errorId: 'req-9' });
+  });
+
+  it('logs the failure as one line found by its error id alone, naming the task, the site, the tenant, the message and the stack', async () => {
+    class Failing {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<never> {
+        throw new Error('db connect failed');
+      }
+    }
+    vi.stubEnv('WALDE_SITE_ID', 'site-1');
+    vi.stubEnv('WALDE_TENANT_ID', 'tenant-1');
+    try {
+      const event = { body: undefined, requestContext: { requestId: 'req-10', http: { method: 'GET', path: '/_walde/api/failing' } } };
+      await createTaskHandler(new Failing(), { taskName: 'failing', defaultTaskKind: 'api', userPools: [] }).handle(event);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const lines = vi.mocked(console.log).mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
+    const found = lines.filter((line) => line.errorId === 'req-10');
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatchObject({
+      message: 'Task failed',
+      severity: 'ERROR',
+      errorId: 'req-10',
+      taskName: 'failing',
+      siteId: 'site-1',
+      tenantId: 'tenant-1',
+      errorName: 'Error',
+      errorMessage: 'db connect failed',
+    });
+    expect(String(found[0].errorStack)).toContain('db connect failed');
   });
 
   it('gives the handler the outbound surface of MakeWaldeCloud through this.context', async () => {

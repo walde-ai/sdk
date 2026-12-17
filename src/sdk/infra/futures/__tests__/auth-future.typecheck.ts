@@ -204,3 +204,30 @@ function pinRegistryLookups(): void {
 
 void pinCarrierAndIdentityRequirements;
 void pinRegistryLookups;
+
+function pinGoogleSignIn(): void {
+  const google = MakeWalde({ url: 'https://example.com' }).auth().google();
+
+  google.signIn();
+  google.signIn({ redirect: '/account' });
+  // @ts-expect-error — the redirect is a path string
+  google.signIn({ redirect: 42 });
+
+  const pending = async (): Promise<void> => {
+    const completed = await google.completeSignIn().resolve();
+    if (completed.isOk()) {
+      const redirect: string = completed.value.redirect;
+      const id: string = completed.value.user.id;
+      void redirect;
+      void id;
+    }
+    const started = await google.signIn().resolve();
+    if (started.isOk()) {
+      const nothing: undefined = started.value;
+      void nothing;
+    }
+  };
+  void pending;
+}
+
+void pinGoogleSignIn;

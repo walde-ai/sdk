@@ -1,6 +1,6 @@
 import path from 'path';
 
-import { TRIGGER_BRAND } from '@/sdk/domain/entities/task-trigger';
+import { TRIGGER_BRAND, reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import type {
   CloudTaskDescriptor,
@@ -20,6 +20,11 @@ import { readApiPermissions } from './read-api-permissions';
 export interface ReadTaskDescriptorOptions {
   /** The absolute path of the task file; its stem is the task's name. */
   readonly filePath: string;
+  /**
+   * The task's name when it is not the file's stem: a preset API is the task
+   * `<preset>-<key>`, read from the preset file.
+   */
+  readonly name?: string;
   /** The directory the file was read from, which decides the kind of a class that declares none. */
   readonly sourceKind: TaskSourceKind;
   /**
@@ -73,11 +78,25 @@ function kindOf(instance: unknown, sourceKind: TaskSourceKind): TaskKind {
  * `triggers` member at all is a duck-typed API of the legacy directory: it
  * is read as reached over HTTP.
  */
+function taskNameOf(options: ReadTaskDescriptorOptions): string {
+  return options.name ?? path.parse(options.filePath).name;
+}
+
 function triggersOf(instance: unknown, options: ReadTaskDescriptorOptions, kind: TaskKind): CloudTaskTriggerDescriptor[] {
-  const name = path.parse(options.filePath).name;
+  const name = taskNameOf(options);
+  const httpApiTrigger = (): CloudTaskTriggerDescriptor => {
+    const reservedReason = reservedHttpApiRouteReason(name);
+    if (reservedReason !== null) {
+      throw new WaldeConfigurationError(
+        `The task file "${options.filePath}" is reached over HTTP, but ${reservedReason}`,
+        { file: options.filePath, routeName: name },
+      );
+    }
+    return { kind: 'http-api', routeName: name };
+  };
   const declared = isRecord(instance) ? instance.triggers : undefined;
   if (declared === undefined) {
-    return kind === 'api' ? [{ kind: 'http-api', routeName: name }] : [];
+    return kind === 'api' ? [httpApiTrigger()] : [];
   }
   if (!Array.isArray(declared)) {
     throw new WaldeConfigurationError(
@@ -95,7 +114,7 @@ function triggersOf(instance: unknown, options: ReadTaskDescriptorOptions, kind:
       );
     }
     if (trigger.kind === 'http-api') {
-      return { kind: 'http-api', routeName: name };
+      return httpApiTrigger();
     }
     return { kind: trigger.kind };
   });
@@ -127,7 +146,7 @@ export function readTaskDescriptor(instance: unknown, options: ReadTaskDescripto
   const kind = kindOf(instance, options.sourceKind);
 
   return Object.freeze({
-    name: path.parse(options.filePath).name,
+    name: taskNameOf(options),
     kind,
     triggers: Object.freeze(triggersOf(instance, options, kind).map((trigger) => Object.freeze({ ...trigger }))),
     permissions: Object.freeze(readApiPermissions(isRecord(instance) ? instance : {})),

@@ -23,9 +23,12 @@ import { CacheInvalidationFuture } from './cache-invalidation-future';
 import { WaldeConfigurationError, WaldeValidationError } from '@/sdk/domain/errors';
 import { SiteCloudFuture } from './site-cloud-future';
 import { SiteStoresFuture } from './site-stores-future';
+import { SiteTaskErrorsFuture } from './site-task-errors-future';
 import { SiteUserPoolsFuture } from './site-user-pools-future';
 import { SiteUserPoolFuture } from './site-user-pool-future';
 import { SiteEnvironmentFuture } from './site-environment-future';
+import { SiteDeploysFuture } from './site-deploys-future';
+import { SiteDeployFuture } from './site-deploy-future';
 
 const INITIAL_POLL_INTERVAL_MS = 1000;
 const MAX_POLL_INTERVAL_MS = 180 * 1000;
@@ -305,6 +308,17 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
     });
   }
 
+  /** The site's cloud-code task errors: look an error id up with `.find({ errorId })`. */
+  taskErrors(): SiteTaskErrorsFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for task error operations');
+    }
+    return new SiteTaskErrorsFuture({
+      siteTaskErrorRepo: this.parent.siteTaskErrorRepo,
+      siteId: this.siteId,
+    });
+  }
+
   userPools(): SiteUserPoolsFuture {
     if (!this.siteId) {
       throw new WaldeConfigurationError('Site ID required for user pool operations');
@@ -333,6 +347,29 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
     return new SiteEnvironmentFuture({
       siteEnvironmentRepo: this.parent.siteEnvironmentRepo,
       siteId: this.siteId,
+    });
+  }
+
+  /** The site's recent cloud code deploys: `.deploys().list({ limit })`. */
+  deploys(): SiteDeploysFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for deploy operations');
+    }
+    return new SiteDeploysFuture({
+      cloudApiDeploysRepo: this.parent.cloudApiDeploysRepo,
+      siteId: this.siteId,
+    });
+  }
+
+  /** One cloud code deploy of the site: `.deploy({ deployId }).status()`. */
+  deploy(params: { deployId: string }): SiteDeployFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for deploy operations');
+    }
+    return new SiteDeployFuture({
+      cloudApiDeploysRepo: this.parent.cloudApiDeploysRepo,
+      siteId: this.siteId,
+      deployId: params.deployId,
     });
   }
 

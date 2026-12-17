@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { DEFAULT_OAUTH_CALLBACK_PATH, WaldeIdentityProvider } from '../identity-provider';
 import { WaldeUserAttribute } from '../user-attribute';
 import { WaldeUserGroup } from '../user-group';
 import { WaldeUserPool } from '../user-pool';
@@ -283,5 +284,85 @@ describe('resolveDefaultUserPool', () => {
     }));
 
     expect(() => resolveDefaultUserPool(eleven)).toThrow(/11.*10/);
+  });
+});
+
+describe('UserPoolDefinitionReader identity provider rules', () => {
+  const reader = new UserPoolDefinitionReader();
+  const google = (): ReturnType<typeof WaldeIdentityProvider.google> =>
+    WaldeIdentityProvider.google({ clientIdVariable: 'GOOGLE_CLIENT_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' });
+
+  it('reads no provider and the default callback path from a pool that declares neither', () => {
+    class UsersUserPool extends WaldeUserPool {}
+    const definition = reader.fromClass(UsersUserPool);
+    expect(definition.identityProviders).toEqual([]);
+    expect(definition.oauthCallbackPath).toBe(DEFAULT_OAUTH_CALLBACK_PATH);
+  });
+
+  it('reads a Google provider and a declared callback path', () => {
+    class MembersUserPool extends WaldeUserPool {
+      static readonly selfSignUp = true;
+      static readonly identityProviders = [google()];
+      static readonly oauthCallbackPath = '/members/callback';
+    }
+    const definition = reader.fromModule({ MembersUserPool }, 'dev/cloud/src/user-pools/members.ts');
+    expect(definition.identityProviders).toEqual([
+      { kind: 'google', clientIdVariable: 'GOOGLE_CLIENT_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' },
+    ]);
+    expect(definition.oauthCallbackPath).toBe('/members/callback');
+  });
+
+  it('refuses identityProviders that are not built with WaldeIdentityProvider (rule 9)', () => {
+    class UsersUserPool extends WaldeUserPool {
+      static readonly selfSignUp = true;
+      static readonly identityProviders = [
+        { kind: 'google', clientIdVariable: 'GOOGLE_CLIENT_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' },
+      ] as never;
+    }
+    expect(() => reader.fromModule({ UsersUserPool }, 'dev/cloud/src/user-pools/users.ts')).toThrow(/rule 9/);
+  });
+
+  it('refuses two providers of one kind, a reserved name, and equal names (rule 9)', () => {
+    class TwiceUserPool extends WaldeUserPool {
+      static readonly selfSignUp = true;
+      static readonly identityProviders = [google(), google()];
+    }
+    expect(() => reader.fromClass(TwiceUserPool)).toThrow(/rule 9/);
+
+    class ReservedUserPool extends WaldeUserPool {
+      static readonly selfSignUp = true;
+      static readonly identityProviders = [
+        WaldeIdentityProvider.google({ clientIdVariable: 'WALDE_GOOGLE_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' }),
+      ];
+    }
+    expect(() => reader.fromClass(ReservedUserPool)).toThrow(/rule 9/);
+
+    class SameUserPool extends WaldeUserPool {
+      static readonly selfSignUp = true;
+      static readonly identityProviders = [
+        WaldeIdentityProvider.google({ clientIdVariable: 'GOOGLE_ID', clientSecretSecret: 'GOOGLE_ID' }),
+      ];
+    }
+    expect(() => reader.fromClass(SameUserPool)).toThrow(/rule 9/);
+  });
+
+  it.each(['auth/callback', '/auth?x=1', '/auth#top', '/_walde/callback'])(
+    'refuses the oauthCallbackPath %s (rule 10)',
+    (callbackPath) => {
+      class UsersUserPool extends WaldeUserPool {
+        static readonly oauthCallbackPath = callbackPath;
+      }
+      expect(() => reader.fromClass(UsersUserPool)).toThrow(/rule 10/);
+    },
+  );
+
+  it('refuses a provider on a pool without selfSignUp (rule 11)', () => {
+    class UsersUserPool extends WaldeUserPool {
+      static readonly identityProviders = [google()];
+    }
+    expect(() => reader.fromModule({ UsersUserPool }, 'dev/cloud/src/user-pools/users.ts')).toThrow(
+      WaldeConfigurationError,
+    );
+    expect(() => reader.fromModule({ UsersUserPool }, 'dev/cloud/src/user-pools/users.ts')).toThrow(/rule 11/);
   });
 });

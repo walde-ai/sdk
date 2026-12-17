@@ -7,12 +7,28 @@ import type { EnvironmentEntryKind } from '@/sdk/domain/entities/environment';
 import { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
 import { WaldeError, WaldeUnexpectedError } from '@/sdk/domain/errors';
 import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
-import type { CloudTaskDescriptor, CloudTaskSourceFile } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
+import type { BundleTaskInput } from '@/sdk/domain/ports/out/bundle-builder';
+import type {
+  CloudPresetApiSource,
+  CloudTaskDescriptor,
+  CloudTaskSourceFile,
+} from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
-import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
+import { ReadCloudDescriptor, userPoolEnvironmentDeclarations } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
+import { AwaitCloudDeployOutcome } from '@/sdk/domain/interactors/cloud/await-cloud-deploy-outcome';
+import { EMPTY_CLOUD_DEPLOY_CHANGES } from '@/sdk/domain/entities/cloud-deploy-changes';
+
+/**
+ * The warning of a push whose platform cannot report the deploy's outcome
+ * (an API without the deploy status route): the deploy was accepted, and the
+ * push succeeds as it did before the route existed.
+ */
+export const UNCONFIRMED_DEPLOY_WARNING =
+  'The platform accepted the cloud code deploy, but this platform version cannot report its outcome, so this push cannot confirm the code was applied. If the site does not change, check the store and user pool declarations and push again.';
 
 export interface PushCloudTasksInput {
   siteId: string;
@@ -22,11 +38,23 @@ export interface PushCloudTasksInput {
   storeFilePaths: readonly string[];
   /** The user pool files of the user-pools directory; empty when the directory is missing. */
   userPoolFilePaths: readonly string[];
+  /** The preset files of the presets directory; empty, or absent, when the directory is missing. */
+  presetFilePaths?: readonly string[];
   /**
    * The stores directory, existing or not. Its cloud package is where the
    * project's modules are evaluated from.
    */
   storesDirectoryPath: string;
+}
+
+/**
+ * The preset files to pass on, only when the project has some, so a project
+ * without presets reads and bundles exactly as it did.
+ */
+function presetFilePathsOf(input: { presetFilePaths?: readonly string[] }): { presetFilePaths?: string[] } {
+  return input.presetFilePaths !== undefined && input.presetFilePaths.length > 0
+    ? { presetFilePaths: [...input.presetFilePaths] }
+    : {};
 }
 
 /**
@@ -38,9 +66,13 @@ export interface PushCloudTasksInput {
  * push before any bundle is built — then one Lambda bundle is built per
  * task, the bundles are uploaded with the store and user pool lists, each task's
  * kind, triggers, grants, auth rule and environment declarations, and the
- * asynchronous deploy is triggered. After the trigger is accepted the push
- * reads the site's environment once and fills `unconfiguredRequired`, and
- * summarizes every API's auth rule.
+ * asynchronous deploy is triggered. The push then waits for the deploy's
+ * terminal outcome (`AwaitCloudDeployOutcome`): a refused or failed deploy,
+ * or one with no outcome within the wait, is an error of the push, never a
+ * success. On a platform without the deploy status route the push succeeds
+ * with `UNCONFIRMED_DEPLOY_WARNING`, as it did before the route existed.
+ * After the deploy completes the push reads the site's environment
+ * once and fills `unconfiguredRequired`, and summarizes every API's auth rule.
  */
 export class PushCloudTasks {
   constructor(
@@ -48,6 +80,7 @@ export class PushCloudTasks {
     private readonly credentialsProvider: IDeployBucketCredentialsProvider,
     private readonly uploader: IDeployBucketUploader,
     private readonly deployTrigger: ICloudApiDeployTrigger,
+    private readonly deployOutcome: AwaitCloudDeployOutcome,
     private readonly descriptorReader: ReadCloudDescriptor,
     private readonly siteEnvironmentRepo?: SiteEnvironmentRepository,
   ) {}
@@ -58,12 +91,14 @@ export class PushCloudTasks {
         taskFilePaths: input.taskFiles,
         storeFilePaths: [...input.storeFilePaths],
         userPoolFilePaths: [...input.userPoolFilePaths],
+        ...presetFilePathsOf(input),
         storesDirectoryPath: input.storesDirectoryPath,
       });
       const bundles = await this.bundleBuilder.build({
         siteId: input.siteId,
-        tasks: this.bundleTasksOf(descriptor.tasks, input.taskFiles),
+        tasks: this.bundleTasksOf(descriptor.tasks, input.taskFiles, descriptor.presetApis ?? []),
         userPoolFilePaths: [...input.userPoolFilePaths],
+        ...presetFilePathsOf(input),
       });
       const credentials = await this.credentialsProvider.request(input.siteId);
       const uploaded = await this.uploader.upload({
@@ -73,11 +108,16 @@ export class PushCloudTasks {
         userPools: descriptor.userPools,
         tasks: descriptor.tasks,
       });
-      const result = await this.deployTrigger.trigger({
+      const triggered = await this.deployTrigger.trigger({
         siteId: input.siteId,
         manifestEtag: uploaded.manifestEtag,
       });
-      const unconfiguredRequired = await this.readUnconfiguredRequired(input.siteId, descriptor.tasks);
+      const outcome = await this.deployOutcome.execute({ siteId: input.siteId, deployId: triggered.deployId });
+      const outcomeWarnings = outcome.state === 'unconfirmed' ? [UNCONFIRMED_DEPLOY_WARNING] : [];
+      const unconfiguredRequired = await this.readUnconfiguredRequired(input.siteId, [
+        ...descriptor.tasks,
+        ...descriptor.userPools.map((pool) => ({ environment: userPoolEnvironmentDeclarations(pool) })),
+      ]);
       const defaultPool = descriptor.userPools.find((pool) => pool.default)?.name ?? '';
       const authSummary = buildCloudApiAuthSummary({
         defaultPool,
@@ -86,8 +126,15 @@ export class PushCloudTasks {
           .map((task) => ({ name: task.name, auth: task.auth })),
       });
       return ok({
-        ...result,
-        warnings: [...result.warnings, ...descriptor.warnings],
+        deployId: triggered.deployId,
+        deployState: outcome.state === 'completed' ? 'completed' : 'unconfirmed',
+        changes: outcome.state === 'completed' && outcome.changes !== undefined
+          ? { ...outcome.changes }
+          : { ...EMPTY_CLOUD_DEPLOY_CHANGES },
+        created: [],
+        updated: [],
+        deleted: [],
+        warnings: [...outcomeWarnings, ...descriptor.warnings],
         unconfiguredRequired,
         authSummary,
       });
@@ -101,11 +148,25 @@ export class PushCloudTasks {
 
   /**
    * What the bundle builder needs per task: its file beside the name and
-   * the kind the descriptor read. A descriptor entry without its file is a
-   * broken push, not a task without a bundle.
+   * the kind the descriptor read, and for a preset API the preset and the
+   * key it is built from. A descriptor entry without its file is a broken
+   * push, not a task without a bundle.
    */
-  private bundleTasksOf(tasks: readonly CloudTaskDescriptor[], taskFiles: readonly CloudTaskSourceFile[]): readonly { name: string; kind: 'task' | 'api'; filePath: string }[] {
-    return tasks.map((task) => {
+  private bundleTasksOf(
+    tasks: readonly CloudTaskDescriptor[],
+    taskFiles: readonly CloudTaskSourceFile[],
+    presetApis: readonly CloudPresetApiSource[],
+  ): readonly BundleTaskInput[] {
+    return tasks.map((task): BundleTaskInput => {
+      const presetApi = presetApis.find((candidate) => candidate.name === task.name);
+      if (presetApi !== undefined) {
+        return {
+          name: task.name,
+          kind: task.kind,
+          filePath: presetApi.filePath,
+          presetApi: { preset: presetApi.preset, key: presetApi.key },
+        };
+      }
       const file = taskFiles.find((candidate) => path.parse(candidate.filePath).name === task.name);
       if (file === undefined) {
         throw new WaldeUnexpectedError(
@@ -119,7 +180,7 @@ export class PushCloudTasks {
   }
 
   /**
-   * After the trigger is accepted the push reads the site's environment once
+   * After the deploy completes the push reads the site's environment once
    * and names every required declaration without a configured value of the
    * declared kind. A read that fails (for example a deployToken without
    * `home.environment.list`) answers the empty list: a warning must never
@@ -127,7 +188,7 @@ export class PushCloudTasks {
    */
   private async readUnconfiguredRequired(
     siteId: string,
-    tasks: readonly CloudTaskDescriptor[],
+    tasks: readonly { readonly environment?: readonly CloudApiEnvironmentDeclaration[] }[],
   ): Promise<string[]> {
     const requiredByName = new Map<string, EnvironmentEntryKind>();
     for (const task of tasks) {

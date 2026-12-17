@@ -29,7 +29,7 @@ import type {
   SiteUserSummary,
 } from '@/sdk/domain/ports/out/site-user-pool-repository';
 import type { RawPoolUserSummary } from '@/sdk/domain/ports/out/user-pool-admin-engine';
-import { listUserPoolFiles } from '@/sdk/infra/adapters/cloud-source-files';
+import { listPresetFiles, listUserPoolFiles } from '@/sdk/infra/adapters/cloud-source-files';
 import {
   ConsoleUserPoolAdminLog,
   LocalFileUserPoolAdminEngine,
@@ -68,6 +68,8 @@ function descriptorToDefinition(pool: CloudUserPoolDescriptor): UserPoolDefiniti
     mfa: pool.mfa,
     default: pool.default,
     terminationProtection: pool.terminationProtection,
+    identityProviders: pool.identityProviders,
+    oauthCallbackPath: pool.oauthCallbackPath,
   });
 }
 
@@ -189,10 +191,12 @@ async function openLocalPoolEngine(
     const storesDirectory = path.join(cloudDir, 'src', 'stores');
     const userPoolsDirectory = path.join(cloudDir, 'src', 'user-pools');
     const userPoolFilePaths = await listUserPoolFiles(userPoolsDirectory);
+    const presetFilePaths = await listPresetFiles(path.join(cloudDir, 'src', 'presets'));
     const descriptor = await new ReadCloudDescriptor(ctx.runner).execute({
       taskFilePaths: [],
       storeFilePaths: [],
       userPoolFilePaths,
+      presetFilePaths,
       storesDirectoryPath: storesDirectory,
     });
 

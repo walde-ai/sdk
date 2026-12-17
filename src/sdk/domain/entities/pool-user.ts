@@ -1,5 +1,6 @@
 import { type Option, none, some } from '@/std';
 import { WaldeUnexpectedError, WaldeValidationError } from '@/sdk/domain/errors';
+import type { WaldeIdentityProviderKind } from './identity-provider';
 import type { WaldeUserAttributeDefinition, WaldeUserAttributeType } from './user-attribute';
 import type {
   WaldeUserPoolAttributeValues,
@@ -81,6 +82,8 @@ export interface PoolUserSummary<TPool extends WaldeUserPoolClass = WaldeUserPoo
   readonly attributes: WaldeUserPoolAttributeValues<TPool>;
   readonly createdAt: string;
   readonly updatedAt: string;
+  /** The external identity providers linked to the user, sorted; empty for a user who never signed in with one. */
+  readonly linkedProviders: readonly WaldeIdentityProviderKind[];
 }
 
 /**

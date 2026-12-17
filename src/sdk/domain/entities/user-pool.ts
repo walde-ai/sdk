@@ -1,4 +1,8 @@
 import type { Option } from '@/std';
+import {
+  DEFAULT_OAUTH_CALLBACK_PATH,
+  type WaldeIdentityProviderDefinition,
+} from './identity-provider';
 import type { WaldeUserAttributeDefinition, WaldeUserAttributeType } from './user-attribute';
 import type { WaldeUserGroupDefinition } from './user-group';
 import { WaldeUserPoolGrant } from './user-pool-grant';
@@ -91,6 +95,7 @@ const DEFAULT_GROUPS: Readonly<Record<string, WaldeUserGroupDefinition<boolean>>
 const DEFAULT_ATTRIBUTES: Readonly<
   Record<string, WaldeUserAttributeDefinition<WaldeUserAttributeType, boolean>>
 > = Object.freeze({});
+const DEFAULT_IDENTITY_PROVIDERS: readonly WaldeIdentityProviderDefinition[] = Object.freeze([]);
 const DEFAULT_PASSWORD_POLICY: WaldeUserPoolPasswordPolicy = Object.freeze({
   minimumLength: 8,
   requireUppercase: true,
@@ -103,7 +108,7 @@ const DEFAULT_PASSWORD_POLICY: WaldeUserPoolPasswordPolicy = Object.freeze({
  * `WaldeUserPool`, the base class of every user pool a project declares.
  *
  * A user pool is one file under `dev/cloud/src/user-pools/<name>.ts` exporting
- * one named class that extends this one. All seven settings are static readonly
+ * one named class that extends this one. All nine settings are static readonly
  * members typed widely and initialized with safe defaults so subclasses that
  * redeclare a setting with a literal keep its literal type.
  */
@@ -127,6 +132,18 @@ export class WaldeUserPool {
   static readonly mfa: WaldeUserPoolMfa = WaldeUserPool.MFA_OFF;
   static readonly default: boolean = false;
   static readonly terminationProtection: boolean = WaldeUserPool.TERMINATION_PROTECTION_ENABLED;
+  /**
+   * External identity providers users may sign in with, built with
+   * `WaldeIdentityProvider.google(...)`. A pool with a provider must enable
+   * `selfSignUp`, and always links a provider identity to the user of the same
+   * email.
+   */
+  static readonly identityProviders: readonly WaldeIdentityProviderDefinition[] = DEFAULT_IDENTITY_PROVIDERS;
+  /**
+   * The path on every site origin the provider sign-in returns to. Starts with
+   * `/`, contains no `?` or `#`, and never starts with `/_walde/`.
+   */
+  static readonly oauthCallbackPath: string = DEFAULT_OAUTH_CALLBACK_PATH;
 
   /**
    * Start a permission grant for this user pool class. Chain the capability

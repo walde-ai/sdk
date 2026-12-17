@@ -1,9 +1,10 @@
+import { gunzipSync } from 'zlib';
 import { describe, expect, it } from 'vitest';
 
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import { DeployBucketCredentials } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
-import { DeployBucketS3Uploader } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
+import { DeployBucketS3Uploader, UPLOAD_CONCURRENCY } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
 import type { DeployManifest } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import { WaldeSystemError } from '@/sdk/domain/errors';
 
@@ -31,10 +32,52 @@ const CREDENTIALS: DeployBucketCredentials = {
   sessionToken: 'st',
   bucketName: 'site-1-deploy',
   region: 'eu-central-1',
+  bundleEncodings: ['raw'],
 };
+
+const GZIP_CREDENTIALS: DeployBucketCredentials = { ...CREDENTIALS, bundleEncodings: ['raw', 'gzip'] };
 
 function bundle(name: string, lambdaName: string): CloudTaskBundle {
   return { name, lambdaName, hash: `sha256:${name}`, bundle: new TextEncoder().encode(`// ${name}`) };
+}
+
+/** A bundle whose bytes compress, as an esbuild output does. */
+function largeBundle(name: string): CloudTaskBundle {
+  const code = `// ${name}\n${'module.exports.answer = function answer() { return 42; };\n'.repeat(200)}`;
+  return { name, lambdaName: `site-1-${name}`, hash: `sha256:${name}`, bundle: new TextEncoder().encode(code) };
+}
+
+function apiDescriptor(name: string) {
+  return { name, kind: 'api' as const, triggers: [{ kind: 'http-api' as const, routeName: name }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE };
+}
+
+/**
+ * A client whose PUTs answer after a delay, recording when each starts and
+ * resolves and how many are in flight at once.
+ */
+function delayedS3ClientFactory(): {
+  factory: { createS3Client: () => unknown };
+  events: string[];
+  maxInFlight: () => number;
+} {
+  const events: string[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let calls = 0;
+  const client = {
+    send: async (command: { input: CapturedPut }): Promise<{ ETag: string }> => {
+      calls += 1;
+      const call = calls;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      events.push(`start:${command.input.Key}`);
+      await new Promise((resolve) => setTimeout(resolve, 5 + ((call * 7) % 11)));
+      inFlight -= 1;
+      events.push(`resolved:${command.input.Key}`);
+      return { ETag: `etag-${call}` };
+    },
+  };
+  return { factory: { createS3Client: (): unknown => client }, events, maxInFlight: () => maxInFlight };
 }
 
 function manifestOf(puts: CapturedPut[]): DeployManifest {
@@ -46,7 +89,7 @@ function manifestOf(puts: CapturedPut[]): DeployManifest {
 }
 
 describe('DeployBucketS3Uploader', () => {
-  it('writes the bundles unchanged and the manifest in the 2026-12-15 shape carrying kind, triggers, permissions and auth without read/write or exportComplete', async () => {
+  it('writes the bundles unchanged and the manifest in the 2026-12-17 shape carrying kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
     const captured = capturingS3ClientFactory();
     const uploader = new DeployBucketS3Uploader(captured.factory as never);
     const leadSchema = {
@@ -89,6 +132,10 @@ describe('DeployBucketS3Uploader', () => {
           },
           mfa: 'optional',
           terminationProtection: true,
+          identityProviders: [
+            { kind: 'google', clientIdVariable: 'GOOGLE_CLIENT_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' },
+          ],
+          oauthCallbackPath: '/members/callback',
         },
       ],
       tasks: [
@@ -127,7 +174,7 @@ describe('DeployBucketS3Uploader', () => {
 
     const manifest = manifestOf(captured.puts);
     expect(manifest).toEqual({
-      apiVersion: '2026-12-15',
+      apiVersion: '2026-12-17',
       stores: [
         {
           name: 'leads',
@@ -152,6 +199,10 @@ describe('DeployBucketS3Uploader', () => {
           },
           mfa: 'optional',
           terminationProtection: true,
+          identityProviders: [
+            { kind: 'google', clientIdVariable: 'GOOGLE_CLIENT_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' },
+          ],
+          oauthCallbackPath: '/members/callback',
         },
       ],
       tasks: [
@@ -199,7 +250,7 @@ describe('DeployBucketS3Uploader', () => {
       tasks: [{ name: 'greet-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'greet-api' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE }],
     });
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2026-12-15');
+    expect(manifest.apiVersion).toBe('2026-12-17');
     expect(manifest.stores).toEqual([]);
     expect(manifest.userPools).toEqual([]);
     expect(manifest.tasks).toEqual([
@@ -228,5 +279,71 @@ describe('DeployBucketS3Uploader', () => {
     await expect(attempt).rejects.toBeInstanceOf(WaldeSystemError);
     await expect(attempt).rejects.toThrow(/orphan-api/);
     expect(captured.puts).toEqual([]);
+  });
+
+  it('gzips every bundle when the credentials list gzip, keeping the key and the manifest hash of the raw bundle', async () => {
+    const captured = capturingS3ClientFactory();
+    const bundles = [largeBundle('contact-form'), largeBundle('greet-api')];
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles,
+      credentials: GZIP_CREDENTIALS,
+      stores: [],
+      userPools: [],
+      tasks: [apiDescriptor('contact-form'), apiDescriptor('greet-api')],
+    });
+
+    const bundlePuts = captured.puts.filter((put) => put.Key !== 'deploy-manifest.json');
+    expect(bundlePuts.map((put) => put.Key)).toEqual(['lambdas/contact-form/bundle.js', 'lambdas/greet-api/bundle.js']);
+    bundlePuts.forEach((put, index) => {
+      const body = Buffer.from(put.Body as Uint8Array);
+      expect([body[0], body[1]]).toEqual([0x1f, 0x8b]);
+      expect(body.length).toBeLessThan(bundles[index].bundle.length);
+      expect(gunzipSync(body).equals(Buffer.from(bundles[index].bundle))).toBe(true);
+      expect(put.ContentType).toBe('application/gzip');
+    });
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.tasks.map((task) => task.hash)).toEqual(['sha256:contact-form', 'sha256:greet-api']);
+    expect(captured.puts[captured.puts.length - 1].Key).toBe('deploy-manifest.json');
+  });
+
+  it('writes the raw bytes as application/javascript when the credentials list raw alone', async () => {
+    const captured = capturingS3ClientFactory();
+    const bundles = [largeBundle('contact-form')];
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles,
+      credentials: CREDENTIALS,
+      stores: [],
+      userPools: [],
+      tasks: [apiDescriptor('contact-form')],
+    });
+    expect(captured.puts[0].Key).toBe('lambdas/contact-form/bundle.js');
+    expect(captured.puts[0].Body).toBe(bundles[0].bundle);
+    expect(captured.puts[0].ContentType).toBe('application/javascript');
+  });
+
+  it('writes the manifest only after every bundle PUT resolved, with at most UPLOAD_CONCURRENCY bundles in flight', async () => {
+    expect(UPLOAD_CONCURRENCY).toBe(4);
+    const delayed = delayedS3ClientFactory();
+    const names = Array.from({ length: 10 }, (_unused, index) => `task-${index}`);
+    await new DeployBucketS3Uploader(delayed.factory as never).upload({
+      bundles: names.map((name) => largeBundle(name)),
+      // Raw, so each PUT starts as soon as its slot does and the start order
+      // is the order the uploader takes the bundles in.
+      credentials: CREDENTIALS,
+      stores: [],
+      userPools: [],
+      tasks: names.map((name) => apiDescriptor(name)),
+    });
+
+    expect(delayed.maxInFlight()).toBeLessThanOrEqual(UPLOAD_CONCURRENCY);
+    expect(delayed.maxInFlight()).toBeGreaterThan(1);
+    const manifestStart = delayed.events.indexOf('start:deploy-manifest.json');
+    expect(manifestStart).toBe(delayed.events.length - 2);
+    for (const name of names) {
+      expect(delayed.events.indexOf(`resolved:lambdas/${name}/bundle.js`)).toBeLessThan(manifestStart);
+    }
+    // Started in the order of the input.
+    const starts = delayed.events.filter((event) => event.startsWith('start:lambdas/'));
+    expect(starts).toEqual(names.map((name) => `start:lambdas/${name}/bundle.js`));
   });
 });

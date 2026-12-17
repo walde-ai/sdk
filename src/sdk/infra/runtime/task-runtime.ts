@@ -233,6 +233,7 @@ export class TaskRuntime<
         { task: this.options.taskName, triggerKind: adapter.triggerKind },
       );
       logger.warn('Task misconfigured', {
+        errorId: matched.event.id,
         reason: 'unauthorized-trigger',
         triggerKind: adapter.triggerKind,
         errorMessage: error.message,
@@ -254,7 +255,7 @@ export class TaskRuntime<
     // 4 to 6 run inside the bound context, so `this.context` answers from
     // the first line of user code on.
     const outcome = (await this.deps.contextProvider.run(context, async () =>
-      await this.executeBound(logger, admission, decoded.invocation.input),
+      await this.executeBound(logger, matched.event.id, admission, decoded.invocation.input),
     )) as TaskExecutionOutcome<TOutput>;
     return { outcome, matched };
   }
@@ -262,6 +263,7 @@ export class TaskRuntime<
   /** The input validation, the environment and the handler, for an invocation the Task declared. */
   private async executeBound(
     logger: ITaskLogger,
+    errorId: string,
     admission: Extract<TaskCallerAdmission, { kind: 'admitted' }>,
     rawInput: unknown,
   ): Promise<TaskExecutionOutcome<TOutput>> {
@@ -272,7 +274,7 @@ export class TaskRuntime<
       || typeof inputSchema.safeParse !== 'function') {
       const message = `${this.label()} is misconfigured: an input schema is required.`;
       const error = new WaldeConfigurationError(message, { task: this.options.taskName });
-      logger.warn('Task misconfigured', { reason: 'missing-input-schema', errorMessage: message });
+      logger.warn('Task misconfigured', { errorId, reason: 'missing-input-schema', errorMessage: message });
       return { kind: 'misconfigured', reason: 'missing-input-schema', message, error };
     }
 
@@ -280,7 +282,7 @@ export class TaskRuntime<
     try {
       parsed = (inputSchema as WaldeInputSchema<TInput>).safeParse(rawInput);
     } catch (error) {
-      return this.failed(logger, error, 0);
+      return this.failed(logger, errorId, error, 0);
     }
     if (parsed.success !== true) {
       const issues = parsed.error?.issues ?? [];
@@ -296,10 +298,10 @@ export class TaskRuntime<
         await (loadEnvironment as () => Promise<void>).call(this.task);
       } catch (error) {
         if (error instanceof WaldeConfigurationError) {
-          logger.warn('Task misconfigured', { reason: 'invalid-environment', errorMessage: error.message });
+          logger.warn('Task misconfigured', { errorId, reason: 'invalid-environment', errorMessage: error.message });
           return { kind: 'misconfigured', reason: 'invalid-environment', message: error.message, error };
         }
-        return this.failed(logger, error, 0);
+        return this.failed(logger, errorId, error, 0);
       }
     }
 
@@ -319,13 +321,21 @@ export class TaskRuntime<
         logger.warn('Task caller refused', { reason: 'forbidden', authOutcome: 'forbidden:handler', ...admission.logFields });
         return { kind: 'forbidden', message: `Forbidden: ${error.message}` };
       }
-      return this.failed(logger, error, Date.now() - startedAt);
+      return this.failed(logger, errorId, error, Date.now() - startedAt);
     }
   }
 
-  private failed(logger: ITaskLogger, error: unknown, durationMs: number): TaskExecutionOutcome<TOutput> & { kind: 'failed' } {
+  private failed(logger: ITaskLogger, errorId: string, error: unknown, durationMs: number): TaskExecutionOutcome<TOutput> & { kind: 'failed' } {
     const failure = toError(error);
-    logger.error('Task failed', { errorName: failure.name, errorMessage: failure.message, durationMs });
+    // The only place the failure's details are kept: a deployed Task answers
+    // `Internal error` with the error id, and `errorId` finds this line alone.
+    logger.error('Task failed', {
+      errorId,
+      errorName: failure.name,
+      errorMessage: failure.message,
+      errorStack: failure.stack,
+      durationMs,
+    });
     return { kind: 'failed', error: failure, message: failure.message, durationMs };
   }
 

@@ -7,6 +7,9 @@ import { EstimateRepository } from '@/sdk/domain/ports/out/estimate-repository';
 import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
 import { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
 import { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import type { CloudApiDeploysRepository } from '@/sdk/domain/ports/out/cloud-api-deploys-repository';
+import type { ProjectDeploymentsRepository } from '@/sdk/domain/ports/out/project-deployments-repository';
+import { SiteTaskErrorRepository } from '@/sdk/domain/ports/out/site-task-error-repository';
 import { KnowledgeBaseRepository } from '@/sdk/domain/ports/out/knowledge-base-repository';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
@@ -53,6 +56,9 @@ export interface WaldeAdminBrowserConfig {
   usageRepo: UsageRepository;
   storeAdminRepo: StoreAdminRepository;
   siteEnvironmentRepo: SiteEnvironmentRepository;
+  cloudApiDeploysRepo: CloudApiDeploysRepository;
+  projectDeploymentsRepo: ProjectDeploymentsRepository;
+  siteTaskErrorRepo: SiteTaskErrorRepository;
   knowledgeBaseRepo: KnowledgeBaseRepository;
   formatsRepo: FormatRepository;
   contentRepo: ContentRepo;
@@ -85,6 +91,8 @@ export class WaldeAdminBrowser extends Future<never, never> {
       this.config.mediator,
       this.config.storeAdminRepo,
       this.config.siteEnvironmentRepo,
+      this.config.siteTaskErrorRepo,
+      this.config.cloudApiDeploysRepo,
     );
   }
 
@@ -97,7 +105,12 @@ export class WaldeAdminBrowser extends Future<never, never> {
   }
 
   project(params: { id: string }): ProjectFuture {
-    return new ProjectFuture({ parent: this as never, projectsRepo: this.config.projectsRepo, projectId: params.id });
+    return new ProjectFuture({
+      parent: this as never,
+      projectsRepo: this.config.projectsRepo,
+      projectId: params.id,
+      deploymentsRepo: this.config.projectDeploymentsRepo,
+    });
   }
 
   briefs(): BriefsFuture {

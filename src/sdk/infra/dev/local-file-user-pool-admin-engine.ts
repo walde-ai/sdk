@@ -159,6 +159,9 @@ function recordToRawSummary(record: LocalUserPoolUserRecord): RawPoolUserSummary
     attributes: customAttributes,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    // A local link is written as Cognito writes it: the `identities`
+    // attribute, a JSON array string.
+    identities: record.attributes.identities,
   };
 }
 

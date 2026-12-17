@@ -111,6 +111,53 @@ export type {
 export { WaldeApi } from './domain/entities/api';
 export type { WaldeApiRegistry } from './domain/entities/api';
 export type { CloudDeployResult, CloudApiDeployResult } from './domain/entities/cloud-api-deploy-result';
+export type {
+  CloudDeployState,
+  CloudDeployPlatformState,
+  CloudDeployStatus,
+  CloudDeploySummary,
+} from './domain/entities/cloud-deploy-status';
+export type { CloudDeployChanges } from './domain/entities/cloud-deploy-changes';
+export { EMPTY_CLOUD_DEPLOY_CHANGES, renderCloudDeployChanges } from './domain/entities/cloud-deploy-changes';
+export type { CloudApiDeploysRepository } from './domain/ports/out/cloud-api-deploys-repository';
+export { SiteDeploysFuture } from './infra/futures/site-deploys-future';
+export { SiteDeploysListFuture } from './infra/futures/site-deploys-list-future';
+export { SiteDeployFuture } from './infra/futures/site-deploy-future';
+export { SiteDeployStatusFuture } from './infra/futures/site-deploy-status-future';
+export { WaldeCloudDeployError } from './domain/errors/walde-cloud-deploy-error';
+export { UNCONFIRMED_DEPLOY_WARNING } from './domain/interactors/cloud/push-cloud-tasks';
+export type { WaldeCloudDeployErrorDetails, WaldeCloudDeployOutcome } from './domain/errors/walde-cloud-deploy-error';
+
+// Deploy history — a project's changes and its stages' deployments (spec issues/2026-12-17-deploy-history)
+export type {
+  ProjectChange,
+  ProjectChangesPage,
+  ChangeDeployment,
+  ChangeDeploymentInProgress,
+  ChangeDeploymentCompleted,
+  ChangeDeploymentFailed,
+} from './domain/entities/project-change';
+export type {
+  StageDeployment,
+  StageDeploymentState,
+  StageDeploymentInProgress,
+  StageDeploymentCompleted,
+  StageDeploymentFailed,
+  StageDeploymentsPage,
+  StageDeploymentTrigger,
+  StageDeploymentUi,
+  StageDeploymentFailureReason,
+} from './domain/entities/stage-deployment';
+export { ProjectChangesFuture, ProjectChangesListFuture } from './infra/futures/project-changes-future';
+export { ProjectChangeFuture, ProjectChangeGetFuture } from './infra/futures/project-change-future';
+export { ProjectStageFuture } from './infra/futures/project-stage-future';
+export { StageDeployFuture } from './infra/futures/stage-deploy-future';
+export { StageDeploymentFuture, StageDeploymentStatusFuture } from './infra/futures/stage-deployment-future';
+export { StageDeploymentsFuture, StageDeploymentsListFuture } from './infra/futures/stage-deployments-future';
+export type { ProjectStageAccessor } from './infra/futures/project-future';
+export { WaldeDeployError } from './domain/errors/walde-deploy-error';
+export type { WaldeDeployErrorDetails, WaldeDeployOutcome } from './domain/errors/walde-deploy-error';
+export type { ProjectDeploymentsRepository } from './domain/ports/out/project-deployments-repository';
 
 // Environment variables and secrets — authoring surface and management types
 // (spec issues/2026-12-11-env-vars-secrets)
@@ -300,6 +347,15 @@ export type {
   SessionMfaCodeFuture,
 } from './infra/futures/auth-session-future';
 export { WaldeUserGroup } from './domain/entities/user-group';
+export { WaldeIdentityProvider } from './domain/entities/identity-provider';
+export type {
+  WaldeGoogleIdentityProvider,
+  WaldeGoogleIdentityProviderOptions,
+  WaldeIdentityProviderDefinition,
+  WaldeIdentityProviderKind,
+  WaldeIdentityProviderSpec,
+} from './domain/entities/identity-provider';
+export { cognitoDomainPrefix, cognitoRedirectUri } from './domain/entities/resource-names';
 export type { WaldeUserGroupDefinition } from './domain/entities/user-group';
 export { WaldeUserAttribute } from './domain/entities/user-attribute';
 export type {
@@ -357,6 +413,13 @@ export type { SiteUserPoolProfileInput } from './infra/futures/site-user-pool-fu
 // child process for every task file; it rides the same surface.
 export { readTaskDescriptor } from './domain/interactors/cloud/read-task-descriptor';
 export type { ReadTaskDescriptorOptions } from './domain/interactors/cloud/read-task-descriptor';
+
+// Task error lookup (admin SDK, spec issues/2026-12-16-task-error-lookup)
+export type { SiteTaskError } from './domain/entities/site-task-error';
+export { TASK_ERROR_ID_PATTERN } from './domain/entities/site-task-error';
+export type { SiteTaskErrorRepository } from './domain/ports/out/site-task-error-repository';
+export { SiteTaskErrorsFuture } from './infra/futures/site-task-errors-future';
+export { SiteTaskErrorFindFuture } from './infra/futures/site-task-error-find-future';
 
 // Store browser (admin SDK, spec issues/2026-12-12-store-browser)
 export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './domain/entities/site-store';
@@ -522,3 +585,49 @@ export { BrowserCognitoTokenRefreshProvider } from './infra/adapters/browser-cog
 // MakeWaldeAdmin backfills its refresh provider with.
 export { RunTokenRefreshProvider } from './infra/adapters/run-token-refresh-provider';
 export { AutoTokenRefreshProvider } from './infra/adapters/auto-token-refresh-provider';
+
+// Google sign-in of a federated user pool
+export type {
+  GoogleAuthFuture,
+  GoogleSignInFuture,
+  GoogleCompleteSignInFuture,
+  GoogleAvailableFuture,
+  GoogleSignInOptions,
+} from './infra/futures/google-auth-future';
+export type { CompletedGoogleSignIn } from './domain/interactors/auth/complete-google-sign-in';
+export type { UserPoolFederationConfig } from './domain/entities/auth/user-pool-config';
+
+// Presets: the preset base and reader the
+// push's generated descriptor entry and bundle entries call, the native auth
+// preset, and the helpers those entries share with the readers.
+export { WaldePreset, WALDE_PRESET_CHECK } from './domain/entities/preset';
+export type { WaldePresetClass, WaldePresetApiClass, WaldePresetApi } from './domain/entities/preset';
+export {
+  PresetDefinition,
+  PresetDefinitionReader,
+  readPresetModule,
+  presetApiClass,
+  collectProjectUserPools,
+} from './domain/entities/preset-definition-reader';
+export type { PresetApiDefinition } from './domain/entities/preset-definition-reader';
+export {
+  WaldeAuthPreset,
+  WALDE_AUTH_PRESET_DEFAULT_POOL_NAME,
+  WaldeAuthMeApi,
+} from './presets/auth';
+export type {
+  WaldeAuthMe,
+  WaldeAuthMeApiClass,
+  WaldeAuthPresetBuiltUserPool,
+  WaldeAuthPresetPoolSettingName,
+  WaldeAuthPresetUserPool,
+} from './presets/auth';
+export { linkedProvidersFromIdentities } from './domain/entities/identity-provider';
+export { claimCloudName } from './domain/interactors/cloud/claim-cloud-name';
+export {
+  readStoreModuleWithClass,
+  readPresetStore,
+} from './domain/interactors/cloud/read-store-module';
+export { readPresetUserPool, userPoolDescriptorOf } from './domain/interactors/cloud/read-user-pool-module';
+export type { PresetApiRegistryEntry, UserPoolRegistryPresetSource } from './domain/interactors/workspace/render-user-pool-registries';
+export type { CloudPresetApiSource, CloudPresetUserPoolSource } from './domain/ports/out/cloud-descriptor-runner';

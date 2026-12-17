@@ -105,3 +105,21 @@ export async function listUserPoolFiles(userPoolsDirectoryPath: string): Promise
     throw error;
   }
 }
+
+/**
+ * The preset files of the presets directory: every `.ts` file directly under
+ * it, `index.ts` excluded, enumerated with the rule `listStoreFiles` uses.
+ * Subdirectories hold a preset's helper modules and are not read. A missing
+ * directory means no presets.
+ */
+export async function listPresetFiles(presetsDirectoryPath: string): Promise<string[]> {
+  return await listUserPoolFiles(presetsDirectoryPath);
+}
+
+/**
+ * The presets directory of a project: `presets`, the sibling of its
+ * user-pools directory under `dev/cloud/src`.
+ */
+export function presetsDirectoryBeside(userPoolsDirectoryPath: string): string {
+  return path.join(path.dirname(userPoolsDirectoryPath), 'presets');
+}

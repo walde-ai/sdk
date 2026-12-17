@@ -1,11 +1,12 @@
 import { spawn } from 'child_process';
-import { existsSync, promises as fs, readFileSync } from 'fs';
+import { promises as fs, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import os from 'os';
 import path from 'path';
 
 import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
 import { kebabToPascal } from '@/sdk/domain/entities/store-definition-reader';
+import { findCloudPackageDirectory } from '@/sdk/infra/adapters/cloud-package-directory';
 import type {
   CloudDescriptorRunInput,
   CloudDescriptorRunOutput,
@@ -53,26 +54,35 @@ function quote(value: string): string {
 }
 
 /**
- * The generated entry. Every store file is imported as a module namespace
- * and every task file by the name of its class, and each is loaded on its
- * own so a module that fails to load is reported against its file instead
- * of taking the whole descriptor down. The two SDK calls are the validators
- * the push and the run time share. The descriptor is written to the output
- * file the child receives, and nothing else is printed.
+ * The generated entry. Every store, user pool and preset file is imported as
+ * a module namespace and every task file by the name of its class, and each
+ * is loaded on its own so a module that fails to load is reported against
+ * its file instead of taking the whole descriptor down. The SDK calls are
+ * the validators the push and the run time share. Presets load after the
+ * user pool files and before the default pool resolves, so a preset's pool
+ * counts toward the project's pools and its API can name it in `auth`; a
+ * class a preset lists that a file already declared is counted once, by
+ * identity, and keeps that file. Each store, user pool and task name belongs
+ * to one file. The descriptor is written to the output file the child
+ * receives, and nothing else is printed.
  */
 function buildEntrySource(input: {
   sdkEntryPath: string;
   outputPath: string;
   storeFilePaths: readonly string[];
   userPoolFilePaths: readonly string[];
+  presetFilePaths: readonly string[];
   taskFilePaths: readonly CloudTaskSourceFile[];
 }): string {
   const loaders: string[] = [];
   const lines: string[] = [
     `const sdk = require(${quote(input.sdkEntryPath)});`,
     "const fs = require('node:fs');",
-    'const output = { stores: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, failures: [] };',
+    'const output = { stores: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
     'const loadedUserPoolDefs = [];',
+    'const seenStoreClasses = new Set();',
+    'const seenUserPoolClasses = new Set();',
+    'const loadedPresets = [];',
     'let resolvedAuthPools = null;',
     'function report(file, error) {',
     "  output.failures.push({ file, message: error instanceof Error ? error.message : String(error) });",
@@ -86,7 +96,10 @@ function buildEntrySource(input: {
       `function ${loader}() {`,
       '  try {',
       `    const namespace = require(${quote(filePath)});`,
-      `    output.stores.push(sdk.readStoreModule(namespace, ${quote(filePath)}));`,
+      `    const { descriptor, storeClass } = sdk.readStoreModuleWithClass(namespace, ${quote(filePath)});`,
+      `    sdk.claimCloudName(output.storeFiles, 'store', descriptor.name, ${quote(filePath)});`,
+      '    seenStoreClasses.add(storeClass);',
+      '    output.stores.push(descriptor);',
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
       '  }',
@@ -103,11 +116,50 @@ function buildEntrySource(input: {
       `    const namespace = require(${quote(filePath)});`,
       `    const definition = new sdk.UserPoolDefinitionReader().fromModule(namespace, ${quote(filePath)});`,
       `    const descriptor = sdk.readUserPoolModule(namespace, ${quote(filePath)});`,
+      `    sdk.claimCloudName(output.userPoolFiles, 'user pool', descriptor.name, ${quote(filePath)});`,
+      '    seenUserPoolClasses.add(definition.poolClass);',
       '    loadedUserPoolDefs.push(definition);',
       '    output.userPools.push(descriptor);',
-      `    output.userPoolFiles[descriptor.name] = ${quote(filePath)};`,
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  input.presetFilePaths.forEach((filePath, index): void => {
+    const loader = `loadPreset${index}`;
+    const file = quote(filePath);
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${file});`,
+      `    const preset = sdk.readPresetModule(namespace, ${file});`,
+      '    const auth = preset.presetClass.prototype instanceof sdk.WaldeAuthPreset;',
+      '    preset.stores.forEach((storeClass) => {',
+      '      if (seenStoreClasses.has(storeClass)) {',
+      '        return;',
+      '      }',
+      `      const descriptor = sdk.readPresetStore(storeClass, ${file});`,
+      `      sdk.claimCloudName(output.storeFiles, 'store', descriptor.name, ${file});`,
+      '      seenStoreClasses.add(storeClass);',
+      '      output.stores.push(descriptor);',
+      '    });',
+      '    preset.userPools.forEach((poolClass, poolIndex) => {',
+      '      if (seenUserPoolClasses.has(poolClass)) {',
+      '        return;',
+      '      }',
+      `      const definition = sdk.readPresetUserPool(poolClass, ${file});`,
+      `      sdk.claimCloudName(output.userPoolFiles, 'user pool', definition.name, ${file});`,
+      '      seenUserPoolClasses.add(poolClass);',
+      '      loadedUserPoolDefs.push(definition);',
+      '      output.userPools.push(sdk.userPoolDescriptorOf(definition));',
+      `      output.presetUserPools.push({ pool: definition.name, preset: preset.name, presetClassName: preset.exportName, filePath: ${file}, auth, index: poolIndex });`,
+      '    });',
+      `    loadedPresets.push({ file: ${file}, preset });`,
+      '  } catch (error) {',
+      `    report(${file}, error);`,
       '  }',
       '}',
     );
@@ -155,14 +207,36 @@ function buildEntrySource(input: {
       `      throw new Error(${quote(missing)});`,
       '    }',
       `    const instance = new TaskClass();`,
-      `    output.tasks.push(sdk.readTaskDescriptor(instance, { filePath: ${quote(filePath)}, sourceKind: ${quote(taskFile.sourceKind)}, authPools: resolvedAuthPools }));`,
-      `    output.taskFiles[${quote(name)}] = ${quote(filePath)};`,
+      `    const descriptor = sdk.readTaskDescriptor(instance, { filePath: ${quote(filePath)}, sourceKind: ${quote(taskFile.sourceKind)}, authPools: resolvedAuthPools });`,
+      `    sdk.claimCloudName(output.taskFiles, 'task', ${quote(name)}, ${quote(filePath)});`,
+      '    output.tasks.push(descriptor);',
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
       '  }',
       '}',
     );
   });
+
+  // A preset's APIs are tasks named `<preset>-<key>`, read from the preset
+  // file with the reader the task files use.
+  loaders.push('loadPresetApis');
+  lines.push(
+    'function loadPresetApis() {',
+    '  for (const { file, preset } of loadedPresets) {',
+    '    for (const api of preset.apis) {',
+    '      try {',
+    '        const instance = new api.apiClass();',
+    "        const descriptor = sdk.readTaskDescriptor(instance, { filePath: file, name: api.name, sourceKind: 'tasks', authPools: resolvedAuthPools });",
+    "        sdk.claimCloudName(output.taskFiles, 'task', api.name, file);",
+    '        output.tasks.push(descriptor);',
+    '        output.presetApis.push({ name: api.name, preset: preset.name, key: api.key, presetClassName: preset.exportName, filePath: file });',
+    '      } catch (error) {',
+    '        report(file, error);',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+  );
 
   for (const loader of loaders) {
     lines.push(`${loader}();`);
@@ -188,21 +262,15 @@ function tailLines(text: string): string[] {
  * is built in, so the project's modules resolve their dependencies the way
  * their own build does.
  */
-function findCloudPackageDirectory(storesDirectoryPath: string): string {
-  let current = path.resolve(storesDirectoryPath);
-  while (true) {
-    if (existsSync(path.join(current, 'package.json'))) {
-      return current;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) {
-      throw new WaldeConfigurationError(
-        `No package.json was found in ${storesDirectoryPath} or in any of its ancestors. The stores directory must live inside the cloud package.`,
-        { storesDirectoryPath },
-      );
-    }
-    current = parent;
+function requireCloudPackageDirectory(storesDirectoryPath: string): string {
+  const directory = findCloudPackageDirectory(storesDirectoryPath);
+  if (directory === null) {
+    throw new WaldeConfigurationError(
+      `No package.json was found in ${storesDirectoryPath} or in any of its ancestors. The stores directory must live inside the cloud package.`,
+      { storesDirectoryPath },
+    );
   }
+  return directory;
 }
 
 function resolveSdkEntryPath(cloudPackageDirectory: string): string {
@@ -280,6 +348,9 @@ function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDesc
     tasks: candidate.tasks,
     taskFiles: candidate.taskFiles as Record<string, string>,
     userPoolFiles: candidate.userPoolFiles as Record<string, string>,
+    storeFiles: (candidate.storeFiles ?? {}) as Record<string, string>,
+    presetApis: Array.isArray(candidate.presetApis) ? candidate.presetApis : [],
+    presetUserPools: Array.isArray(candidate.presetUserPools) ? candidate.presetUserPools : [],
     failures: candidate.failures,
   };
 }
@@ -302,7 +373,7 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
   constructor(private readonly params: EsbuildCloudDescriptorRunnerParams) {}
 
   async run(input: CloudDescriptorRunInput): Promise<CloudDescriptorRunOutput> {
-    const cloudPackageDirectory = findCloudPackageDirectory(input.storesDirectoryPath);
+    const cloudPackageDirectory = requireCloudPackageDirectory(input.storesDirectoryPath);
     const sdkEntryPath = resolveSdkEntryPath(cloudPackageDirectory);
     const tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_DIRECTORY_PREFIX));
     try {
@@ -314,6 +385,7 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         outputPath,
         storeFilePaths: input.storeFilePaths,
         userPoolFilePaths: input.userPoolFilePaths,
+        presetFilePaths: input.presetFilePaths ?? [],
         taskFilePaths: input.taskFilePaths,
       }), 'utf8');
 

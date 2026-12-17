@@ -18,6 +18,7 @@ import type {
 } from '../local-user-pool-store';
 import type { LocalAuthConsole } from './local-auth-console';
 import type { LocalAuthStateStore } from './local-auth-state-store';
+import { LocalOAuthEndpoints } from './local-oauth-endpoints';
 import type { LocalSigningKeys } from './local-signing-keys';
 import type { LocalTokenIssuer } from './local-token-issuer';
 import type { LocalTotp } from './local-totp';
@@ -145,13 +146,16 @@ function deriveDeterministicFakeSrpMaterial(userPoolId: string, normalizedUserna
  * Local Cognito-compatible identity provider served by `WaldeDevServer` under
  * `/_walde/auth/<pool>`. Reads users directly from Part 2's `LocalUserPoolStore`
  * on every request with no in-memory user cache so CLI writes are visible
- * immediately. Never stores or logs passwords, tokens, or SRP secrets.
+ * immediately. A pool with an identity provider also gets the OAuth endpoints
+ * of `LocalOAuthEndpoints`. Never stores or logs passwords, tokens, or SRP secrets.
  */
 export class LocalAuthServer {
   private readonly poolsByName: ReadonlyMap<string, LocalAuthPoolEntry>;
+  private readonly oauthEndpoints: LocalOAuthEndpoints;
 
   constructor(private readonly deps: LocalAuthServerDeps) {
     this.poolsByName = new Map(deps.pools.map((entry) => [entry.definition.name, entry]));
+    this.oauthEndpoints = new LocalOAuthEndpoints(deps);
   }
 
   async initialize(): Promise<void> {
@@ -186,6 +190,18 @@ export class LocalAuthServer {
       const document = await this.deps.signingKeys.jwks(pool.definition.name);
       this.writeJson(response, 200, 'application/json', document);
       this.deps.authConsole.logRequest({ pathname, operation: 'JWKS', statusCode: 200 });
+      return true;
+    }
+
+    // The OAuth endpoints exist only for a pool with an identity provider, as Cognito's domain does.
+    const oauthMatch = pathname.match(/^\/_walde\/auth\/([a-z0-9-]+)\/oauth2\/(authorize|token)$/);
+    if (oauthMatch !== null) {
+      const pool = this.poolsByName.get(oauthMatch[1]);
+      if (pool === undefined || pool.definition.identityProviders.length === 0) {
+        this.writeJson(response, 404, 'application/json', { message: 'Not found' });
+        return true;
+      }
+      await this.oauthEndpoints.handle(pool, oauthMatch[2] as 'authorize' | 'token', request, response);
       return true;
     }
 

@@ -24,7 +24,7 @@ export interface DeployManifestStore {
   schema: StoreSchemaManifest;
 }
 
-/** One user pool of the deploy manifest, with the project's default resolved. */
+/** One user pool of the deploy manifest, with the project's default resolved and its federation settings. */
 export type DeployManifestUserPool = CloudUserPoolDescriptor;
 
 /** One merged grant a task declares on a store or a user pool. */
@@ -57,14 +57,15 @@ export interface DeployManifestTask {
 export type DeployManifestFunction = DeployManifestTask;
 
 /**
- * The deploy manifest. The `2026-12-15` version carries a `tasks` list where
+ * The deploy manifest. The `2026-12-17` version carries a `tasks` list where
  * every entry names its `kind`, its `triggers`, its `permissions` and its
- * `auth`, beside the `stores` (without access modes) and the `userPools`.
+ * `auth`, beside the `stores` (without access modes) and the `userPools`,
+ * each with its `identityProviders` and `oauthCallbackPath`.
  * The platform also reads the older versions, whose `functions` it reads as
  * API tasks reached over HTTP, as long as they declare no store.
  */
 export interface DeployManifest {
-  apiVersion: '2026-12-15';
+  apiVersion: '2026-12-17';
   readonly tasks: readonly DeployManifestTask[];
   /** The store list of the descriptor without `exportComplete`, an array that may be empty. */
   readonly stores: readonly DeployManifestStore[];

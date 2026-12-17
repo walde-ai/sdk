@@ -75,6 +75,7 @@ describe('UserPoolManifestDtoMapper & FrontendUserPoolManifestReader', () => {
       attributes: [
         { name: 'companyName', claim: 'custom:companyName', type: 'string', required: false },
       ],
+      federation: [],
     });
     expect(manifest.pools[1].endpoint).toBe('https://cognito-idp.eu-central-1.amazonaws.com/');
     expect(manifest.apis).toEqual({
