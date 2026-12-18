@@ -20,6 +20,10 @@ import { CognitoSrpClient } from '@/sdk/domain/entities/auth/srp-client';
 import { CognitoSrpServer } from '@/sdk/domain/entities/auth/srp-server';
 import { SrpVerifierFactory } from '@/sdk/domain/entities/auth/srp-verifier-factory';
 import { StoreDefinitionReader } from '@/sdk/domain/entities/store-definition-reader';
+import { ChartDefinitionReader } from '@/sdk/domain/entities/chart-definition-reader';
+import type { ChartDefinition } from '@/sdk/domain/entities/chart-definition';
+import { LedgerDefinitionReader } from '@/sdk/domain/entities/ledger-definition-reader';
+import type { LedgerDefinition } from '@/sdk/domain/entities/ledger-definition';
 import type { StoreDefinition } from '@/sdk/domain/entities/store-definition';
 import type { UserPoolDefinition } from '@/sdk/domain/entities/user-pool-definition';
 import {
@@ -44,6 +48,8 @@ import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import { reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
 import { kebabToPascal } from '@/sdk/domain/entities/store-definition-reader';
 import {
+  listChartFiles,
+  listLedgerFiles,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
@@ -196,6 +202,8 @@ export class WaldeDevServer {
     await this.configureLocalEnvironment();
     this.presets = await this.loadPresets();
     const storeDefinitions = await this.loadStores();
+    const chartDefinitions = await this.loadCharts();
+    const ledgerDefinitions = await this.loadLedgers(chartDefinitions);
     this.localUserPools = await this.loadUserPools();
     const signingKeys = new LocalSigningKeys({
       localUserPoolRoot: this.params.localUserPoolRoot,
@@ -204,7 +212,7 @@ export class WaldeDevServer {
     this.localAuthServer = this.buildLocalAuthServer(this.localUserPools, signingKeys);
     await this.localAuthServer.initialize();
     await this.loadTasks();
-    this.validateRoutePermissions(storeDefinitions);
+    this.validateRoutePermissions(storeDefinitions, chartDefinitions, ledgerDefinitions);
     this.validateAndSummarizeRouteAuth();
 
     const server = http.createServer(async (request, response) => {
@@ -318,6 +326,50 @@ export class WaldeDevServer {
     }
 
     setDefaultWaldeStoreEngineFactory(new LocalFileStoreEngineFactory({ root: this.params.localStoreRoot, definitions }));
+    return definitions;
+  }
+
+  /**
+   * Load every chart file of `dev/cloud/src/charts`, beside the stores
+   * directory, with the reader the push uses. A chart's accounts live in the
+   * local engine under `<localStoreRoot>/.chart/<name>`, which the local
+   * factory already serves for any resource kind other than `store`.
+   */
+  private async loadCharts(): Promise<ChartDefinition[]> {
+    const reader = new ChartDefinitionReader();
+    const definitions: ChartDefinition[] = [];
+    const chartsDirectory = path.join(path.dirname(this.params.storesDirectory), 'charts');
+    for (const filePath of await listChartFiles(chartsDirectory)) {
+      const loadedModule: unknown = await import(pathToFileURL(filePath).href);
+      const definition = reader.fromModule(loadedModule as object, filePath);
+      definitions.push(definition);
+      console.log(`Local chart: ${definition.name} (${this.displayPath(path.join(this.params.localStoreRoot, '.chart', definition.name))})`);
+    }
+    return definitions;
+  }
+
+  /**
+   * Load every ledger file of `dev/cloud/src/ledgers`, beside the stores
+   * directory, with the reader the push uses, and refuse a ledger whose
+   * chart is not one of the loaded chart classes. A ledger's journal and
+   * balances live in the local engine under `<localStoreRoot>/.ledger/`.
+   */
+  private async loadLedgers(chartDefinitions: readonly ChartDefinition[]): Promise<LedgerDefinition[]> {
+    const reader = new LedgerDefinitionReader();
+    const definitions: LedgerDefinition[] = [];
+    const ledgersDirectory = path.join(path.dirname(this.params.storesDirectory), 'ledgers');
+    for (const filePath of await listLedgerFiles(ledgersDirectory)) {
+      const loadedModule: unknown = await import(pathToFileURL(filePath).href);
+      const definition = reader.fromModule(loadedModule as object, filePath);
+      if (!chartDefinitions.some((chart) => chart.chartClass === definition.chart.chartClass)) {
+        throw new WaldeConfigurationError(
+          `Ledger file "${filePath}" names the chart class "${definition.chart.chartClass.name}", which is not a chart of the project: a ledger's chart must be the class exported by a file under dev/cloud/src/charts, imported from that file.`,
+          { filePath, chartClass: definition.chart.chartClass.name },
+        );
+      }
+      definitions.push(definition);
+      console.log(`Local ledger: ${definition.name} on chart ${definition.chart.name} (${this.displayPath(path.join(this.params.localStoreRoot, '.ledger', `${definition.name}-journal`))})`);
+    }
     return definitions;
   }
 
@@ -647,7 +699,11 @@ export class WaldeDevServer {
    * push runs. Any refusal throws `WaldeConfigurationError` before the server
    * starts listening.
    */
-  private validateRoutePermissions(storeDefinitions: readonly StoreDefinition[]): void {
+  private validateRoutePermissions(
+    storeDefinitions: readonly StoreDefinition[],
+    chartDefinitions: readonly ChartDefinition[] = [],
+    ledgerDefinitions: readonly LedgerDefinition[] = [],
+  ): void {
     const apis = [...this.servedTasks.values()].map((servedTask) => {
       const instance = new servedTask.taskConstructor();
       const permissions = readApiPermissions(instance);
@@ -661,6 +717,8 @@ export class WaldeDevServer {
       storeDefinitions,
       apis,
       this.localUserPools.map((entry) => entry.definition),
+      chartDefinitions,
+      ledgerDefinitions,
     );
   }
 

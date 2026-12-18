@@ -9,7 +9,9 @@ import { resolveDefaultUserPool } from '@/sdk/domain/entities/user-pool-definiti
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
 import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-provider';
 import type {
+  CloudChartDescriptor,
   CloudDescriptor,
+  CloudLedgerDescriptor,
   CloudDescriptorRunInput,
   CloudDescriptorRunOutput,
   CloudTaskDescriptor,
@@ -120,6 +122,10 @@ export class ReadCloudDescriptor {
       })),
     );
 
+    const rawCharts = output.charts ?? [];
+    this.assertUniqueChartNames(rawCharts);
+    const rawLedgers = output.ledgers ?? [];
+    this.assertLedgers(rawLedgers, rawCharts);
     validateCloudPermissions(
       output.stores,
       output.tasks.map((task) => ({
@@ -128,10 +134,22 @@ export class ReadCloudDescriptor {
         permissions: task.permissions,
       })),
       rawPools,
+      rawCharts,
+      rawLedgers,
     );
     this.assertEnvironmentKinds(output);
 
     const stores = Object.freeze([...output.stores].sort(byName).map((store) => Object.freeze({ ...store })));
+    const charts: readonly CloudChartDescriptor[] = Object.freeze([...rawCharts].sort(byName).map((chart) => Object.freeze({
+      name: chart.name,
+      terminationProtection: chart.terminationProtection,
+      properties: Object.freeze({ ...chart.properties }),
+    })));
+    const ledgers: readonly CloudLedgerDescriptor[] = Object.freeze([...rawLedgers].sort(byName).map((ledger) => Object.freeze({
+      name: ledger.name,
+      chart: ledger.chart,
+      terminationProtection: ledger.terminationProtection,
+    })));
     const userPools: readonly CloudUserPoolDescriptor[] = Object.freeze(
       [...rawPools]
         .sort(byName)
@@ -173,14 +191,20 @@ export class ReadCloudDescriptor {
           environment: Object.freeze((task.environment ?? []).map((declaration) => Object.freeze({ ...declaration }))),
         })),
     );
-    const warnings = Object.freeze(
-      stores
+    const warnings = Object.freeze([
+      ...stores
         .filter((store): boolean => !store.exportComplete)
         .map(
           (store): string =>
             `Store '${store.name}': part of schema ${store.schema.currentVersion} cannot be checked by the platform. Edits from the hub, the CLI and the admin SDK skip those rules; your handlers still enforce them.`,
         ),
-    );
+      ...charts
+        .filter((chart): boolean => !chart.properties.complete)
+        .map(
+          (chart): string =>
+            `Chart '${chart.name}': part of properties version ${chart.properties.version} cannot be checked by the platform. Edits from the CLI and the admin SDK skip those rules; your handlers still enforce them.`,
+        ),
+    ]);
     const presetApis = Object.freeze(
       [...(output.presetApis ?? [])].sort(byName).map((api) => Object.freeze({ ...api })),
     );
@@ -189,7 +213,50 @@ export class ReadCloudDescriptor {
         .sort((left, right) => byName({ name: left.pool }, { name: right.pool }))
         .map((pool) => Object.freeze({ ...pool })),
     );
-    return Object.freeze({ stores, userPools, tasks, warnings, presetApis, presetUserPools });
+    return Object.freeze({ stores, charts, ledgers, userPools, tasks, warnings, presetApis, presetUserPools });
+  }
+
+  /**
+   * Two chart files cannot name one chart: a chart is one table named after
+   * it. Files of one directory never collide, so this guards runners that
+   * return descriptors directly.
+   */
+  private assertUniqueChartNames(charts: readonly CloudChartDescriptor[]): void {
+    const seen = new Set<string>();
+    for (const chart of charts) {
+      if (seen.has(chart.name)) {
+        throw new WaldeConfigurationError(
+          `Two chart files declare the chart "${chart.name}"; a chart name is the name of its file under dev/cloud/src/charts and belongs to one file.`,
+          { name: chart.name },
+        );
+      }
+      seen.add(chart.name);
+    }
+  }
+
+  /**
+   * Two ledger files cannot name one ledger, and every ledger's chart must
+   * be a chart of the project: its tables and its checks name the chart's
+   * table, which the same push declares.
+   */
+  private assertLedgers(ledgers: readonly CloudLedgerDescriptor[], charts: readonly CloudChartDescriptor[]): void {
+    const seen = new Set<string>();
+    const chartNames = new Set(charts.map((chart): string => chart.name));
+    for (const ledger of ledgers) {
+      if (seen.has(ledger.name)) {
+        throw new WaldeConfigurationError(
+          `Two ledger files declare the ledger "${ledger.name}"; a ledger name is the name of its file under dev/cloud/src/ledgers and belongs to one file.`,
+          { name: ledger.name },
+        );
+      }
+      seen.add(ledger.name);
+      if (!chartNames.has(ledger.chart)) {
+        throw new WaldeConfigurationError(
+          `The ledger "${ledger.name}" posts against the chart "${ledger.chart}", which the charts directory does not define. Create dev/cloud/src/charts/${ledger.chart}.ts or point the ledger's chart at a chart of the project.`,
+          { ledger: ledger.name, chart: ledger.chart },
+        );
+      }
+    }
   }
 
   private fileOf(output: CloudDescriptorRunOutput, task: { name: string }): string {

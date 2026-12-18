@@ -1,7 +1,11 @@
 import type { WaldeStoreClass } from '@/sdk/domain/entities/store';
 import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
+import type { WaldeChartOfAccountsClass } from '@/sdk/domain/entities/chart-of-accounts';
+import type { WaldeChartOperations } from '@/sdk/domain/ports/in/chart-operations';
+import type { WaldeLedgerClass } from '@/sdk/domain/entities/ledger';
+import type { WaldeLedgerOperations } from '@/sdk/domain/ports/in/ledger-operations';
 import type { WaldeGrantSet } from '@/sdk/domain/entities/grant/walde-grant-set';
-import type { WaldeStoreOperations } from '@/sdk/domain/ports/in/store-operations';
+import type { WaldeStoreOperations, WaldeStoreTransactionFuture } from '@/sdk/domain/ports/in/store-operations';
 import type { WaldeUserPoolOperations } from '@/sdk/domain/ports/in/user-pool-operations';
 
 /**
@@ -9,6 +13,9 @@ import type { WaldeUserPoolOperations } from '@/sdk/domain/ports/in/user-pool-op
  */
 export interface IWaldeHandlerCloud {
   store<TStoreClass extends WaldeStoreClass>(storeClass: TStoreClass): WaldeStoreOperations<TStoreClass>;
+  transaction(build: (tx: unknown) => unknown): WaldeStoreTransactionFuture;
+  chart<TChartClass extends WaldeChartOfAccountsClass>(chartClass: TChartClass): WaldeChartOperations<TChartClass>;
+  ledger<TLedgerClass extends WaldeLedgerClass>(ledgerClass: TLedgerClass): WaldeLedgerOperations;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     poolClass: TPoolClass,
   ): WaldeUserPoolOperations<TPoolClass>;

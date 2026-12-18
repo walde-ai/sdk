@@ -662,8 +662,11 @@ describe('StoreDefinition.validateWrite in isolation', () => {
     const circular: Record<string, unknown> = { id: 'loop' };
     circular.self = circular;
     expect(definition.validateWrite(circular).unwrapErr()).toBeInstanceOf(WaldeValidationError);
-    const withBigInt = { id: 'big', n: 1n };
-    expect(definition.validateWrite(withBigInt).unwrapErr()).toBeInstanceOf(WaldeValidationError);
+  });
+
+  it('accepts bigint attributes, which DynamoDB stores as Numbers exact to 38 digits', () => {
+    const definition = definitionOf(NotesStore);
+    expect(definition.validateWrite({ id: 'big', n: 10n ** 30n }).unwrap()).toEqual({ id: 'big', n: 10n ** 30n });
   });
 
   it('a document of exactly the limit is accepted and one byte more is refused', () => {

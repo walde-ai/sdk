@@ -2,7 +2,8 @@ import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { RESOURCE_NAME_PATTERN, kebabToPascal, pascalToKebab } from './resource-names';
 import { WaldeStore } from './store';
 import { SCHEMA_VERSION_ATTRIBUTE, StoreDefinition } from './store-definition';
-import type { StoreVersions } from './store-definition';
+import type { StoreIndexDefinition, StoreVersions } from './store-definition';
+import { STORE_INDEX_NAME_PATTERN, STORE_MAX_INDEXES, STORE_NO_SORT_KEY, WaldeStoreIndex } from './store-index';
 import { WaldeStoreVersion } from './store-version';
 import { assertWaldeStoreVersionChain } from './store-version';
 
@@ -24,7 +25,7 @@ const STORE_FILE_EXTENSION = '.ts';
 const STORE_CLASS_SUFFIX = 'Store';
 
 /**
- * The six rules the push enforces on a store file, in the words its refusal
+ * The eight rules the push enforces on a store file, in the words its refusal
  * messages quote. Rule 4 forbids the removed `read` and `write` settings.
  */
 const STORE_FILE_RULES: Readonly<Record<number, string>> = Object.freeze({
@@ -34,6 +35,8 @@ const STORE_FILE_RULES: Readonly<Record<number, string>> = Object.freeze({
   4: 'declare no read or write setting: a handler grants itself access with <StoreClass>.grant() in its readonly permissions',
   5: 'declare terminationProtection as WaldeStore.TERMINATION_PROTECTION_ENABLED or WaldeStore.TERMINATION_PROTECTION_DISABLED',
   6: 'declare schema as WaldeStore.ANY or as the list WaldeStore.versions(...) builds: version classes, latest first, each with a unique schemaVersion and a schema exposing safeParse, and an upgrade on every class but the first',
+  7: 'declare sortKey as WaldeStore.NO_SORT_KEY or as an attribute name following the partitionKey rule, different from partitionKey',
+  8: `declare indexes as an object of at most ${STORE_MAX_INDEXES} indexes built with WaldeStore.index(...), each named by one to thirty-two letters or digits starting with a lowercase letter, with key attributes following the partitionKey rule and a sortKey (or WaldeStore.NO_SORT_KEY) different from its partitionKey`,
 });
 
 /**
@@ -44,6 +47,8 @@ type ReportViolation = (rule: number, detail: string) => WaldeConfigurationError
 
 interface StoreSettings {
   readonly partitionKey: string;
+  readonly sortKey: string | null;
+  readonly indexes: readonly StoreIndexDefinition[];
   readonly terminationProtection: boolean;
   readonly versions: StoreVersions;
 }
@@ -131,6 +136,52 @@ function readSchemaSetting(raw: unknown, report: ReportViolation): StoreVersions
   return raw as readonly (typeof WaldeStoreVersion)[];
 }
 
+function isKeyAttributeName(value: unknown, declaresSchemas: boolean): value is string {
+  return typeof value === 'string' && PARTITION_KEY_PATTERN.test(value) && !(declaresSchemas && value === SCHEMA_VERSION_ATTRIBUTE);
+}
+
+function readSortKeySetting(raw: unknown, partitionKey: string, declaresSchemas: boolean, report: ReportViolation): string | null {
+  if (raw === STORE_NO_SORT_KEY) {
+    return null;
+  }
+  if (!isKeyAttributeName(raw, declaresSchemas)) {
+    throw report(7, `sortKey ${typeof raw === 'string' ? `"${raw}"` : describeValue(raw)} does not match the pattern${declaresSchemas ? ` or is "${SCHEMA_VERSION_ATTRIBUTE}"` : ''}.`);
+  }
+  if (raw === partitionKey) {
+    throw report(7, `sortKey "${raw}" is also the partitionKey.`);
+  }
+  return raw;
+}
+
+function readIndexesSetting(raw: unknown, declaresSchemas: boolean, report: ReportViolation): StoreIndexDefinition[] {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw report(8, `Received ${describeValue(raw)} where an object of indexes was expected.`);
+  }
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > STORE_MAX_INDEXES) {
+    throw report(8, `The store declares ${entries.length} indexes.`);
+  }
+  return entries.map(([name, index]): StoreIndexDefinition => {
+    if (!STORE_INDEX_NAME_PATTERN.test(name)) {
+      throw report(8, `The index name "${name}" does not match the pattern.`);
+    }
+    if (!(index instanceof WaldeStoreIndex)) {
+      throw report(8, `The index "${name}" is ${describeValue(index)}; build it with WaldeStore.index({ partitionKey, sortKey }).`);
+    }
+    if (!isKeyAttributeName(index.partitionKey, declaresSchemas)) {
+      throw report(8, `The partitionKey of the index "${name}" does not match the pattern.`);
+    }
+    const sortKey = index.sortKey === STORE_NO_SORT_KEY ? null : index.sortKey;
+    if (sortKey !== null && !isKeyAttributeName(sortKey, declaresSchemas)) {
+      throw report(8, `The sortKey of the index "${name}" does not match the pattern.`);
+    }
+    if (sortKey === index.partitionKey) {
+      throw report(8, `The index "${name}" uses "${sortKey}" as both its partitionKey and its sortKey.`);
+    }
+    return Object.freeze({ name, partitionKey: index.partitionKey, sortKey });
+  });
+}
+
 function readSettings(storeClass: typeof WaldeStore, report: ReportViolation): StoreSettings {
   const settings = storeClass as unknown as Record<string, unknown>;
 
@@ -158,10 +209,13 @@ function readSettings(storeClass: typeof WaldeStore, report: ReportViolation): S
     throw report(5, `terminationProtection is ${describeValue(terminationProtection)}.`);
   }
 
+  const versions = readSchemaSetting(settings.schema, report);
   return {
     partitionKey,
+    sortKey: readSortKeySetting(settings.sortKey, partitionKey, declaresSchemas, report),
+    indexes: readIndexesSetting(settings.indexes, declaresSchemas, report),
     terminationProtection: terminationProtection as boolean,
-    versions: readSchemaSetting(settings.schema, report),
+    versions,
   };
 }
 
@@ -199,7 +253,7 @@ function storeNameFromClassName(storeClass: typeof WaldeStore): string {
  * `StoreDefinitionReader` is the single place that turns a store into data.
  * `fromModule` reads a store module at push time, where the file's name is
  * the store's name; `fromClass` reads a store class at run time, where the
- * name comes from the class. Both check the six rules of a store file and
+ * name comes from the class. Both check the eight rules of a store file and
  * throw `WaldeConfigurationError` naming the file or the class and the rule.
  */
 export class StoreDefinitionReader {
@@ -231,6 +285,8 @@ export class StoreDefinitionReader {
       storeClass,
       name: storeName,
       partitionKey: settings.partitionKey,
+      sortKey: settings.sortKey,
+      indexes: settings.indexes,
       terminationProtection: settings.terminationProtection,
       versions: settings.versions,
     });
@@ -248,6 +304,8 @@ export class StoreDefinitionReader {
       storeClass,
       name: storeName,
       partitionKey: settings.partitionKey,
+      sortKey: settings.sortKey,
+      indexes: settings.indexes,
       terminationProtection: settings.terminationProtection,
       versions: settings.versions,
     });

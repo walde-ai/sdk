@@ -298,3 +298,127 @@ describe('StoreDefinition.validateKey', () => {
     expect(definition.validateKey({ id: 'é'.repeat(512) }).value).toHaveLength(512);
   });
 });
+
+describe('the sortKey and indexes settings', () => {
+  const reader = new StoreDefinitionReader();
+
+  class InvoicesStore extends WaldeStore {
+    static readonly partitionKey = 'customerId';
+    static readonly sortKey = 'invoiceId';
+    static readonly indexes = {
+      byStatus: WaldeStore.index({ partitionKey: 'status', sortKey: 'issuedAt' }),
+      byNumber: WaldeStore.index({ partitionKey: 'number', sortKey: WaldeStore.NO_SORT_KEY }),
+      byTotal: WaldeStore.index({ partitionKey: 'currency' }),
+    };
+  }
+
+  it('defaults to no sort key and no index, the store of today', () => {
+    const definition = reader.fromClass(LeadsStore);
+    expect(definition.sortKey).toBeNull();
+    expect(definition.indexes).toEqual([]);
+    expect(definition.keyAttributes).toEqual(['id']);
+  });
+
+  it('reads the sort key and the indexes in declaration order, NO_SORT_KEY and an omitted sort key as null', () => {
+    const definition = reader.fromModule({ InvoicesStore }, `${STORES}/invoices.ts`);
+    expect(definition.sortKey).toBe('invoiceId');
+    expect(definition.keyAttributes).toEqual(['customerId', 'invoiceId']);
+    expect(definition.indexes).toEqual([
+      { name: 'byStatus', partitionKey: 'status', sortKey: 'issuedAt' },
+      { name: 'byNumber', partitionKey: 'number', sortKey: null },
+      { name: 'byTotal', partitionKey: 'currency', sortKey: null },
+    ]);
+    expect(definition.table).toEqual({
+      resourceKind: 'store',
+      name: 'invoices',
+      partitionKey: 'customerId',
+      sortKey: 'invoiceId',
+      indexes: definition.indexes,
+    });
+    expect(Object.isFrozen(WaldeStore.index({ partitionKey: 'a' }))).toBe(true);
+  });
+
+  it('refuses a sort key outside the pattern or equal to the partition key, naming rule 7', () => {
+    for (const sortKey of ['', '1abc', 'a-b', 42, null, 'customerId']) {
+      class BrokenStore extends WaldeStore {
+        static readonly partitionKey = 'customerId';
+        static readonly sortKey = sortKey as unknown as string;
+      }
+      const attempt = (): unknown => reader.fromClass(BrokenStore);
+      expect(attempt, String(sortKey)).toThrow(WaldeConfigurationError);
+      expect(attempt, String(sortKey)).toThrow(/rule 7/);
+    }
+  });
+
+  it('refuses schemaVersion as the sort key of a store that declares schemas', () => {
+    class VersionedSortedStore extends WaldeStore {
+      static readonly sortKey = 'schemaVersion';
+      static readonly schema = WaldeStore.versions(Lead20261205);
+    }
+    expect((): unknown => reader.fromClass(VersionedSortedStore)).toThrow(/rule 7/);
+  });
+
+  it('refuses more than five indexes, a bad name, a value not built with WaldeStore.index, and equal keys, naming rule 8', () => {
+    const index = WaldeStore.index({ partitionKey: 'a', sortKey: 'b' });
+    const cases: unknown[] = [
+      { i1: index, i2: index, i3: index, i4: index, i5: index, i6: index },
+      { ByStatus: index },
+      { 'by-status': index },
+      { [`a${'b'.repeat(32)}`]: index },
+      { byStatus: { partitionKey: 'a', sortKey: 'b' } },
+      { byStatus: WaldeStore.index({ partitionKey: 'a', sortKey: 'a' }) },
+      { byStatus: WaldeStore.index({ partitionKey: 'a-b' }) },
+      { byStatus: WaldeStore.index({ partitionKey: 'a', sortKey: '' }) },
+      [index],
+      null,
+    ];
+    for (const indexes of cases) {
+      class BrokenStore extends WaldeStore {
+        static readonly indexes = indexes as never;
+      }
+      const attempt = (): unknown => reader.fromClass(BrokenStore);
+      expect(attempt, JSON.stringify(indexes)).toThrow(WaldeConfigurationError);
+      expect(attempt, JSON.stringify(indexes)).toThrow(/rule 8/);
+    }
+  });
+
+  it('accepts exactly five indexes', () => {
+    const index = WaldeStore.index({ partitionKey: 'a', sortKey: 'b' });
+    class FiveStore extends WaldeStore {
+      static readonly indexes = { i1: index, i2: index, i3: index, i4: index, i5: index };
+    }
+    expect(reader.fromClass(FiveStore).indexes).toHaveLength(5);
+  });
+
+  it('validates a composite key: exactly both attributes, each a non-empty string within 1,024 bytes', () => {
+    const definition = reader.fromClass(InvoicesStore);
+    expect(definition.validateKey({ customerId: 'c', invoiceId: 'i' })).toEqual({ name: 'customerId', value: 'c', sort: { name: 'invoiceId', value: 'i' } });
+    for (const key of [
+      { customerId: 'c' },
+      { invoiceId: 'i' },
+      { customerId: 'c', invoiceId: '' },
+      { customerId: 'c', invoiceId: 7 },
+      { customerId: 'c', invoiceId: 'i', extra: 'x' },
+      { customerId: 'c', invoiceId: 'é'.repeat(513) },
+    ]) {
+      const attempt = (): unknown => definition.validateKey(key);
+      expect(attempt, JSON.stringify(key)).toThrow(WaldeValidationError);
+      expect(attempt, JSON.stringify(key)).toThrow(/Store "invoices"/);
+    }
+  });
+
+  it('reads the key a document carries, refusing a document without its sort key before any AWS call', () => {
+    const definition = reader.fromClass(InvoicesStore);
+    expect(definition.keyOfDocument({ customerId: 'c', invoiceId: 'i', total: 1 }).sort).toEqual({ name: 'invoiceId', value: 'i' });
+    expect((): unknown => definition.keyOfDocument({ customerId: 'c', total: 1 })).toThrow(/"invoiceId" to be a non-empty string/);
+  });
+
+  it('refuses a write whose index key attribute is present but not a non-empty string; a missing one is simply absent from the index', () => {
+    const definition = reader.fromClass(InvoicesStore);
+    expect(definition.validateWrite({ customerId: 'c', invoiceId: 'i' }).isOk()).toBe(true);
+    const refused = definition.validateWrite({ customerId: 'c', invoiceId: 'i', status: 3 }).unwrapErr();
+    expect(refused).toBeInstanceOf(WaldeValidationError);
+    expect(refused.message).toContain('index "byStatus"');
+    expect(definition.validateWrite({ customerId: 'c', invoiceId: 'i', number: '' }).isErr()).toBe(true);
+  });
+});

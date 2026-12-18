@@ -103,7 +103,25 @@ export type {
   RequiredUserPoolAttributeKeys,
 } from './sdk/domain/entities/pool-user';
 export type { WaldeCloud, WaldeGrantedCloud, WaldeGrantedStore, WaldeMissingPermission } from './sdk/domain/entities/grant/walde-cloud-types';
-export type { WaldeStoreOperations, WaldeStoreScanOperation } from './sdk/domain/ports/in/store-operations';
+export type {
+  WaldeStoreOperations,
+  WaldeStoreScanOperation,
+  WaldeStoreQueryOperation,
+  WaldeStoreUpdateOperation,
+  WaldeStoreIndexOperations,
+  WaldeStoreTransactionOperation,
+  WaldeStoreTransactionOperations,
+  WaldeStoreTransactionUpdate,
+  WaldeStoreTransactionCheck,
+  WaldeStoreTransactionFuture,
+  StoreCreateOutcome,
+  StoreUpdateOutcome,
+  StoreTransactionOutcome,
+  StoreTransactionReason,
+} from './sdk/domain/ports/in/store-operations';
+export type { WaldeStoreIndex } from './sdk/domain/entities/store-index';
+export type { WaldeStoreCondition, WaldeStoreConditionBuilder, WaldeStoreSortKeyRange } from './sdk/domain/entities/store-condition';
+export type { WaldeGrantedTransaction, WaldeGrantedTransactionStore } from './sdk/domain/entities/grant/walde-cloud-types';
 export type {
   WaldeUserPoolOperations,
   WaldeGrantedUserPool,
@@ -114,6 +132,72 @@ export type {
   WaldeUserPoolListOperation,
   WaldeUserPoolResolvable,
 } from './sdk/domain/ports/in/user-pool-operations';
+// Charts of accounts — the authoring surface (spec issues/2026-12-17-walde-ledger
+// spec-02): a chart is a class extending `WaldeChartOfAccounts` under
+// dev/cloud/src/charts, its properties versions are `WaldeStoreVersion`
+// classes, and a handler reaches it through `this.cloud().chart(Chart)`.
+export { WaldeChartOfAccounts } from './sdk/domain/entities/chart-of-accounts';
+export type { WaldeChartOfAccountsClass, WaldeChartPropertiesSetting, ChartProperties } from './sdk/domain/entities/chart-of-accounts';
+export type { WaldeChartGrant, WaldeChartCapability } from './sdk/domain/entities/grant/chart-grant';
+export type {
+  WaldeAccount,
+  WaldeAccountInput,
+  WaldeAccountCreateResult,
+  WaldeAccountPage,
+  WaldeAccountType,
+  WaldeAccountStatus,
+  WaldeNormalBalance,
+  WaldeChartSummary,
+} from './sdk/domain/entities/chart/account';
+export { applyJsonMergePatch } from './sdk/domain/entities/chart/json-merge-patch';
+export type { WaldeJsonMergePatch } from './sdk/domain/entities/chart/json-merge-patch';
+export type {
+  WaldeChartOperations,
+  WaldeChartBookOperations,
+  WaldeAccountOperations,
+  WaldeAccountPropertiesOperations,
+  WaldeAccountListOperation,
+  WaldeChartResolvable,
+} from './sdk/domain/ports/in/chart-operations';
+export type { WaldeGrantedChart, WaldeGrantedChartBook, WaldeGrantedAccount } from './sdk/domain/entities/grant/walde-cloud-types';
+export { WaldeChartError } from './sdk/domain/errors/walde-chart-error';
+export type { WaldeChartErrorReason } from './sdk/domain/errors/walde-chart-error';
+export { WaldeChartAccessError } from './sdk/domain/errors/walde-chart-access-error';
+// Ledgers — the authoring surface (spec issues/2026-12-17-walde-ledger
+// spec-03): a ledger is a class extending `WaldeLedger` under
+// dev/cloud/src/ledgers that names its chart.
+export { WaldeLedger } from './sdk/domain/entities/ledger';
+export type { WaldeLedgerClass } from './sdk/domain/entities/ledger';
+export type { WaldeLedgerGrant, WaldeLedgerCapability } from './sdk/domain/entities/grant/ledger-grant';
+export type {
+  WaldeLedgerLine,
+  WaldeLedgerEntry,
+  WaldeLedgerLineInput,
+  WaldeLedgerEntryInput,
+  WaldeLedgerReverseInput,
+  WaldeLedgerPostResult,
+  WaldeLedgerEntryPage,
+  WaldeLedgerBook,
+  WaldeLedgerBookPage,
+  WaldeLedgerLineRecord,
+  WaldeLedgerLinePage,
+  WaldeLedgerSummary,
+} from './sdk/domain/entities/ledger/ledger-entry';
+export type { WaldeLedgerBalance, WaldeTrialBalance, WaldeTrialBalanceGroup, WaldeTrialBalanceGroupTotals } from './sdk/domain/entities/ledger/signed-balance';
+export type { WaldeLedgerAudit, WaldeLedgerAuditDiscrepancy } from './sdk/domain/entities/ledger/ledger-wire';
+export { WaldeLedgerError, WALDE_LEDGER_ERROR_REASONS } from './sdk/domain/errors/walde-ledger-error';
+export type { WaldeLedgerErrorReason } from './sdk/domain/errors/walde-ledger-error';
+export type {
+  WaldeLedgerOperations,
+  WaldeLedgerBookOperations,
+  WaldeLedgerBooksOperations,
+  WaldeLedgerEntriesOperations,
+  WaldeLedgerPageOperation,
+  WaldeLedgerRangeOperation,
+  WaldeLedgerResolvable,
+} from './sdk/domain/ports/in/ledger-operations';
+export type { WaldeGrantedLedger, WaldeGrantedLedgerBook, WaldeGrantedLedgerEntries } from './sdk/domain/entities/grant/walde-cloud-types';
+export { WaldeLedgerAccessError } from './sdk/domain/errors/walde-ledger-access-error';
 export type { WaldeApiRegistry } from './sdk/domain/entities/api';
 export { WaldeInput } from './sdk/domain/entities/task-input';
 export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './sdk/domain/entities/task-input';
@@ -243,7 +327,7 @@ export type {
 export type { SiteTaskError } from './sdk/domain/entities/site-task-error';
 
 // Store browser types (spec issues/2026-12-12-store-browser)
-export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
+export type { SiteStoreSummary, SiteStoreIndexSummary, SiteStoreIndexStatus, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
 
 // Site environment types (spec issues/2026-12-11-env-vars-secrets)
 export type {

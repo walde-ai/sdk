@@ -157,6 +157,8 @@ describe('PushCloudTasks', () => {
       taskFilePaths: [{ filePath: '/project/src/tasks/contact-form.ts', sourceKind: 'tasks' }],
       storeFilePaths: ['/project/src/stores/leads.ts'],
       userPoolFilePaths: [],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
     });
     expect(h.bundleInput()).toEqual({
@@ -185,6 +187,8 @@ describe('PushCloudApis', () => {
       taskFilePaths: [{ filePath: '/project/src/apis/contact-form.ts', sourceKind: 'apis' }],
       storeFilePaths: ['/project/src/stores/leads.ts'],
       userPoolFilePaths: ['/project/src/user-pools/users.ts'],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
     });
     expect(h.bundleInput()).toEqual({

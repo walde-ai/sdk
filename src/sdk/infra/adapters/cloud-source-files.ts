@@ -107,6 +107,20 @@ export async function listUserPoolFiles(userPoolsDirectoryPath: string): Promise
 }
 
 /**
+ * The chart files of the charts directory (`dev/cloud/src/charts`, beside
+ * the stores directory), enumerated with the rule `listStoreFiles` uses. A
+ * missing directory means no charts.
+ */
+export const listChartFiles: (chartsDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The ledger files of the ledgers directory (`dev/cloud/src/ledgers`,
+ * beside the stores directory), enumerated with the rule `listStoreFiles`
+ * uses. A missing directory means no ledgers.
+ */
+export const listLedgerFiles: (ledgersDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
  * The preset files of the presets directory: every `.ts` file directly under
  * it, `index.ts` excluded, enumerated with the rule `listStoreFiles` uses.
  * Subdirectories hold a preset's helper modules and are not read. A missing

@@ -33,7 +33,7 @@ export class PutStoreDocument {
 
     let key: StoreKey;
     try {
-      key = input.definition.validateKey({ [input.definition.partitionKey]: attributes.value[input.definition.partitionKey] });
+      key = input.definition.keyOfDocument(attributes.value);
     } catch (error) {
       if (error instanceof WaldeValidationError) {
         return err(error);

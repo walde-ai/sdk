@@ -4,7 +4,17 @@ import {
   USER_POOL_CAPABILITIES,
   USER_POOL_GRANT_KIND_NAME,
 } from '@/sdk/domain/entities/user-pool-grant';
+import { CHART_CAPABILITIES, CHART_GRANT_KIND_NAME } from '@/sdk/domain/entities/grant/chart-grant';
+import { LEDGER_CAPABILITIES, LEDGER_GRANT_KIND_NAME } from '@/sdk/domain/entities/grant/ledger-grant';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+
+export interface ValidateCloudPermissionsChart {
+  readonly name: string;
+}
+
+export interface ValidateCloudPermissionsLedger {
+  readonly name: string;
+}
 
 export interface ValidateCloudPermissionsStore {
   readonly name: string;
@@ -22,7 +32,7 @@ export interface ValidateCloudPermissionsApi {
 
 /**
  * Pure cross-validation of every handler's declared permissions against the
- * project's defined stores and user pools. Shared by `ReadCloudDescriptor`
+ * project's defined stores, user pools, charts and ledgers. Shared by `ReadCloudDescriptor`
  * (on push) and `WaldeDevServer` (on startup) so both apply one rule set.
  *
  * A store or user pool granted twice in one handler is not refused, because
@@ -32,8 +42,12 @@ export function validateCloudPermissions(
   stores: readonly ValidateCloudPermissionsStore[],
   apis: readonly ValidateCloudPermissionsApi[],
   userPools: readonly ValidateCloudPermissionsUserPool[],
+  charts: readonly ValidateCloudPermissionsChart[] = [],
+  ledgers: readonly ValidateCloudPermissionsLedger[] = [],
 ): void {
   const definedStores = new Set(stores.map((store): string => store.name));
+  const definedCharts = new Set(charts.map((chart): string => chart.name));
+  const definedLedgers = new Set(ledgers.map((ledger): string => ledger.name));
   const definedUserPools = new Set(userPools.map((pool): string => pool.name));
 
   for (const api of apis) {
@@ -57,6 +71,48 @@ export function validateCloudPermissions(
           throw new WaldeConfigurationError(
             `The Cloud API file "${api.file}" grants the store "${entry.name}", which the stores directory does not define. Create dev/cloud/src/stores/${entry.name}.ts or remove the grant.`,
             { file: api.file, storeName: entry.name },
+          );
+        }
+      } else if (entry.kind === CHART_GRANT_KIND_NAME) {
+        if (!Array.isArray(entry.capabilities) || entry.capabilities.length === 0) {
+          throw new WaldeConfigurationError(
+            `The Cloud API file "${api.file}" grants the chart "${entry.name}" with no capability.`,
+            { file: api.file, chartName: entry.name },
+          );
+        }
+        for (const capability of entry.capabilities) {
+          if (!(CHART_CAPABILITIES as readonly string[]).includes(capability)) {
+            throw new WaldeConfigurationError(
+              `The Cloud API file "${api.file}" grants unknown capability "${String(capability)}" on the chart "${entry.name}"; available capabilities are ${CHART_CAPABILITIES.join(', ')}.`,
+              { file: api.file, chartName: entry.name, capability },
+            );
+          }
+        }
+        if (!definedCharts.has(entry.name)) {
+          throw new WaldeConfigurationError(
+            `The Cloud API file "${api.file}" grants the chart "${entry.name}", which the charts directory does not define. Create dev/cloud/src/charts/${entry.name}.ts or remove the grant.`,
+            { file: api.file, chartName: entry.name },
+          );
+        }
+      } else if (entry.kind === LEDGER_GRANT_KIND_NAME) {
+        if (!Array.isArray(entry.capabilities) || entry.capabilities.length === 0) {
+          throw new WaldeConfigurationError(
+            `The Cloud API file "${api.file}" grants the ledger "${entry.name}" with no capability.`,
+            { file: api.file, ledgerName: entry.name },
+          );
+        }
+        for (const capability of entry.capabilities) {
+          if (!(LEDGER_CAPABILITIES as readonly string[]).includes(capability)) {
+            throw new WaldeConfigurationError(
+              `The Cloud API file "${api.file}" grants unknown capability "${String(capability)}" on the ledger "${entry.name}"; available capabilities are ${LEDGER_CAPABILITIES.join(', ')}.`,
+              { file: api.file, ledgerName: entry.name, capability },
+            );
+          }
+        }
+        if (!definedLedgers.has(entry.name)) {
+          throw new WaldeConfigurationError(
+            `The Cloud API file "${api.file}" grants the ledger "${entry.name}", which the ledgers directory does not define. Create dev/cloud/src/ledgers/${entry.name}.ts or remove the grant.`,
+            { file: api.file, ledgerName: entry.name },
           );
         }
       } else if (entry.kind === USER_POOL_GRANT_KIND_NAME) {

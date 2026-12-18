@@ -33,6 +33,8 @@ import { ProfileRepository } from '@/sdk/domain/ports/out/profile-repository';
 import { SessionContextRepository } from '@/sdk/domain/ports/out/session-context-repository';
 import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
 import { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
+import type { ChartAdminRepository } from '@/sdk/domain/ports/out/chart-admin-repository';
+import type { LedgerAdminRepository } from '@/sdk/domain/ports/out/ledger-admin-repository';
 import { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import type { CloudApiDeploysRepository } from '@/sdk/domain/ports/out/cloud-api-deploys-repository';
 import type { ProjectDeploymentsRepository } from '@/sdk/domain/ports/out/project-deployments-repository';
@@ -89,6 +91,10 @@ interface WaldeAdminConfig {
   sessionContextRepo: SessionContextRepository;
   usageRepo: UsageRepository;
   storeAdminRepo: StoreAdminRepository;
+  /** The chart admin API; built from the API client when absent. */
+  chartAdminRepo?: ChartAdminRepository;
+  /** The ledger admin API; built from the API client when absent. */
+  ledgerAdminRepo?: LedgerAdminRepository;
   siteEnvironmentRepo: SiteEnvironmentRepository;
   cloudApiDeploysRepo: CloudApiDeploysRepository;
   projectDeploymentsRepo: ProjectDeploymentsRepository;
@@ -300,6 +306,20 @@ export class WaldeAdmin extends Future<never, never> {
 
   get storeAdminRepo(): StoreAdminRepository {
     return this.config.storeAdminRepo;
+  }
+
+  get ledgerAdminRepo(): LedgerAdminRepository {
+    if (!this.config.ledgerAdminRepo) {
+      throw new WaldeConfigurationError('LedgerAdminRepository not configured on WaldeAdmin');
+    }
+    return this.config.ledgerAdminRepo;
+  }
+
+  get chartAdminRepo(): ChartAdminRepository {
+    if (!this.config.chartAdminRepo) {
+      throw new WaldeConfigurationError('ChartAdminRepository not configured on WaldeAdmin');
+    }
+    return this.config.chartAdminRepo;
   }
 
   get siteEnvironmentRepo(): SiteEnvironmentRepository {

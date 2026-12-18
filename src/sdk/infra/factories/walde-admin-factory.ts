@@ -20,6 +20,8 @@ import { HttpProfileRepository } from '@/sdk/infra/adapters/repositories/http-pr
 import { HttpSessionContextRepository } from '@/sdk/infra/adapters/repositories/http-session-context-repo';
 import { HttpUsageRepository } from '@/sdk/infra/adapters/repositories/http-usage-repo';
 import { HttpStoreAdminRepository } from '@/sdk/infra/adapters/repositories/http-store-admin-repo';
+import { HttpChartAdminRepository } from '@/sdk/infra/adapters/repositories/http-chart-admin-repo';
+import { HttpLedgerAdminRepository } from '@/sdk/infra/adapters/repositories/http-ledger-admin-repo';
 import { HttpSiteEnvironmentRepository } from '@/sdk/infra/adapters/repositories/http-site-environment-repo';
 import { HttpCloudApiDeploysRepository } from '@/sdk/infra/adapters/repositories/http-cloud-api-deploys-repo';
 import { HttpProjectDeploymentsRepository } from '@/sdk/infra/adapters/repositories/http-project-deployments-repo';
@@ -75,6 +77,8 @@ export class WaldeAdminFactory {
     const sessionContextRepo = new HttpSessionContextRepository(apiClient);
     const usageRepo = new HttpUsageRepository(apiClient);
     const storeAdminRepo = new HttpStoreAdminRepository(apiClient);
+    const chartAdminRepo = new HttpChartAdminRepository(apiClient);
+    const ledgerAdminRepo = new HttpLedgerAdminRepository(apiClient);
     const siteEnvironmentRepo = new HttpSiteEnvironmentRepository(apiClient);
     const cloudApiDeploysRepo = new HttpCloudApiDeploysRepository(apiClient);
     const projectDeploymentsRepo = new HttpProjectDeploymentsRepository(apiClient);
@@ -133,6 +137,8 @@ export class WaldeAdminFactory {
       sessionContextRepo,
       usageRepo,
       storeAdminRepo,
+      chartAdminRepo,
+      ledgerAdminRepo,
       siteEnvironmentRepo,
       cloudApiDeploysRepo,
       projectDeploymentsRepo,

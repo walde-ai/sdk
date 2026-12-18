@@ -13,12 +13,49 @@ import type { WaldeUserPoolMfa, WaldeUserPoolPasswordPolicy } from '@/sdk/domain
  * the export was complete (which stays on the descriptor and never enters the
  * manifest).
  */
+/** One index of a store as the descriptor and the manifest carry it: `sortKey` is the empty string for none. */
+export interface CloudStoreIndexDescriptor {
+  readonly name: string;
+  readonly partitionKey: string;
+  readonly sortKey: string;
+}
+
 export interface CloudStoreDescriptor {
   name: string;
   partitionKey: string;
+  /** The sort key attribute, or the empty string for none. */
+  sortKey: string;
+  /** The store's indexes, in declaration order. */
+  indexes: readonly CloudStoreIndexDescriptor[];
   terminationProtection: boolean;
   schema: StoreSchemaManifest;
   exportComplete: boolean;
+}
+
+/**
+ * One chart of accounts of the descriptor and the deploy manifest: its name,
+ * its termination protection, and the current version of its accounts'
+ * properties exported to JSON Schema (`version` `''`, `jsonSchema` `{}` and
+ * `complete` true for `ANY`).
+ */
+export interface CloudChartDescriptor {
+  readonly name: string;
+  readonly terminationProtection: boolean;
+  readonly properties: {
+    readonly version: string;
+    readonly jsonSchema: Readonly<Record<string, unknown>>;
+    readonly complete: boolean;
+  };
+}
+
+/**
+ * One ledger of the descriptor and the deploy manifest: its name, the name
+ * of the chart of accounts it posts against, and its termination protection.
+ */
+export interface CloudLedgerDescriptor {
+  readonly name: string;
+  readonly chart: string;
+  readonly terminationProtection: boolean;
 }
 
 /**
@@ -109,6 +146,8 @@ export type CloudApiDescriptor = CloudTaskDescriptor;
  */
 export interface CloudDescriptor {
   readonly stores: readonly CloudStoreDescriptor[];
+  readonly charts: readonly CloudChartDescriptor[];
+  readonly ledgers: readonly CloudLedgerDescriptor[];
   readonly userPools: readonly CloudUserPoolDescriptor[];
   readonly tasks: readonly CloudTaskDescriptor[];
   readonly warnings: readonly string[];
@@ -170,6 +209,10 @@ export interface CloudDescriptorRunInput {
   storeFilePaths: readonly string[];
   /** The user pool files to read, as absolute paths; empty when the user-pools directory is missing. */
   userPoolFilePaths: readonly string[];
+  /** The chart files to read, as absolute paths; absent or empty when the charts directory is missing. */
+  chartFilePaths?: readonly string[];
+  /** The ledger files to read, as absolute paths; absent or empty when the ledgers directory is missing. */
+  ledgerFilePaths?: readonly string[];
   /**
    * The preset files to read, as absolute paths: every `.ts` file directly
    * under the presets directory. Empty, or absent, when it is missing.
@@ -185,6 +228,10 @@ export interface CloudDescriptorRunInput {
 
 export interface CloudDescriptorRunOutput {
   stores: CloudStoreDescriptor[];
+  /** The charts read; a runner that predates charts may omit the list. */
+  charts?: CloudChartDescriptor[];
+  /** The ledgers read; a runner that predates ledgers may omit the list. */
+  ledgers?: CloudLedgerDescriptor[];
   userPools: RawCloudUserPoolDescriptor[];
   tasks: CloudTaskDescriptor[];
   /**

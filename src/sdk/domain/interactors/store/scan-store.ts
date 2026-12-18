@@ -35,7 +35,7 @@ export class ScanStore {
 
     const items: unknown[] = [];
     for (const attributes of page.value.items) {
-      const key = keyOf(input.definition, attributes);
+      const key = keyOfStoredItem(input.definition, attributes);
       if (key.isErr()) {
         return err(key.unwrapErr());
       }
@@ -51,18 +51,21 @@ export class ScanStore {
 }
 
 /**
- * The key of one stored item, read from its key attribute for the document's
- * read and for the errors that name it. An item without a string key
- * attribute is a schema error naming what it carries: no engine should ever
- * answer one.
+ * The key of one stored item, read from its key attributes for the
+ * document's read and for the errors that name it. An item without string
+ * key attributes is a schema error naming what it carries: no engine should
+ * ever answer one.
  */
-function keyOf(definition: StoreDefinition, attributes: StoreAttributes): Result<StoreKey, WaldeStoreSchemaError> {
+export function keyOfStoredItem(definition: StoreDefinition, attributes: StoreAttributes): Result<StoreKey, WaldeStoreSchemaError> {
   const value = attributes[definition.partitionKey];
-  if (typeof value === 'string') {
-    return ok({ name: definition.partitionKey, value });
+  const sortValue = definition.sortKey === null ? undefined : attributes[definition.sortKey];
+  if (typeof value === 'string' && (definition.sortKey === null || typeof sortValue === 'string')) {
+    return ok(definition.sortKey === null
+      ? { name: definition.partitionKey, value }
+      : { name: definition.partitionKey, value, sort: { name: definition.sortKey, value: sortValue as string } });
   }
   return err(new WaldeStoreSchemaError(
-    `Store "${definition.name}" read an item whose key attribute "${definition.partitionKey}" is not a string: ${JSON.stringify(value) ?? String(value)}.`,
+    `Store "${definition.name}" read an item whose key attributes ${definition.keyAttributes.map((name) => `"${name}"`).join(' and ')} are not strings: ${JSON.stringify(definition.keyAttributes.map((name) => attributes[name])) ?? 'undefined'}.`,
     { store: definition.name, key: value },
   ));
 }

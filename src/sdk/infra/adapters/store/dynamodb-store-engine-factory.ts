@@ -3,9 +3,10 @@ import type { Result } from '@/std';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { WaldeError } from '@/sdk/domain/errors';
 import { storeTableName } from '@/sdk/domain/entities/store-table-name';
-import type { StoreDefinition } from '@/sdk/domain/entities/store-definition';
-import type { IStoreEngine, IStoreEngineFactory } from '@/sdk/domain/ports/out/store-engine';
-import { DynamoDBStoreEngine } from './dynamodb-store-engine';
+import type { StoreTable } from '@/sdk/domain/entities/store-definition';
+import { STORE_TABLE_RESOURCE_KIND } from '@/sdk/domain/entities/store-definition';
+import type { IStoreEngine, IStoreEngineFactory, IStoreTransactionEngine } from '@/sdk/domain/ports/out/store-engine';
+import { DynamoDBStoreEngine, DynamoDBStoreTransactionEngine } from './dynamodb-store-engine';
 import type { DynamoDBStoreClient, DynamoDBStoreCommands } from './dynamodb-store-engine';
 
 /**
@@ -49,6 +50,10 @@ export const loadDynamoDBStoreClientModule: LoadDynamoDBStoreClientModule = (): 
         GetCommand: document.GetCommand as unknown as DynamoDBStoreCommands['GetCommand'],
         DeleteCommand: document.DeleteCommand as unknown as DynamoDBStoreCommands['DeleteCommand'],
         ScanCommand: document.ScanCommand as unknown as DynamoDBStoreCommands['ScanCommand'],
+        UpdateCommand: document.UpdateCommand as unknown as DynamoDBStoreCommands['UpdateCommand'],
+        QueryCommand: document.QueryCommand as unknown as DynamoDBStoreCommands['QueryCommand'],
+        TransactWriteCommand: document.TransactWriteCommand as unknown as DynamoDBStoreCommands['TransactWriteCommand'],
+        TransactGetCommand: document.TransactGetCommand as unknown as DynamoDBStoreCommands['TransactGetCommand'],
       };
     })();
   }
@@ -56,14 +61,40 @@ export const loadDynamoDBStoreClientModule: LoadDynamoDBStoreClientModule = (): 
 };
 
 /**
+ * How a stored Number reads back: an integer beyond 2^53 as a `bigint`, so
+ * no digit of the 38 DynamoDB keeps is lost, and any other number as a
+ * JavaScript number.
+ */
+export function readStoredNumber(value: string): number | bigint {
+  const number = Number(value);
+  if (/^-?\d+$/.test(value) && !Number.isSafeInteger(number)) {
+    return BigInt(value);
+  }
+  return number;
+}
+
+/**
  * How the document client marshals a document, so it reaches the table as
- * its JSON shape: `undefined` values are dropped and empty strings are kept.
+ * its JSON shape: `undefined` values are dropped, empty strings are kept,
+ * bigints are written as Numbers, and Numbers read back through
+ * `readStoredNumber`.
  */
 export function documentClientOptions(): Record<string, unknown> {
   return {
     marshallOptions: { removeUndefinedValues: true, convertEmptyValues: false },
-    unmarshallOptions: { convertEmptyValues: false },
+    unmarshallOptions: { convertEmptyValues: false, wrapNumbers: readStoredNumber },
   };
+}
+
+/**
+ * The full name of a table of a site: a store's is `storeTableName`, and a
+ * table of another resource kind built on stores follows the same pattern,
+ * `<siteId>-<resourceKind>-<name>`.
+ */
+export function siteTableName(siteId: string, table: Pick<StoreTable, 'resourceKind' | 'name'>): string {
+  return table.resourceKind === STORE_TABLE_RESOURCE_KIND
+    ? storeTableName(siteId, table.name)
+    : `${siteId}-${table.resourceKind}-${table.name}`;
 }
 
 export interface DynamoDBStoreEngineFactoryParams {
@@ -96,27 +127,51 @@ export class DynamoDBStoreEngineFactory implements IStoreEngineFactory {
     this.commands = null;
   }
 
-  async engineOf(definition: StoreDefinition): Promise<Result<IStoreEngine, WaldeError>> {
-    const siteId = this.params.readSiteId()?.trim();
-    if (siteId === undefined || siteId === '') {
-      return err(new WaldeConfigurationError(
-        `${SITE_ID_ENVIRONMENT_VARIABLE} is not configured. A store derives the name of its table from the site id, which the deploy path injects into every user Cloud Lambda.`,
-        { environmentVariable: SITE_ID_ENVIRONMENT_VARIABLE, store: definition.name },
-      ));
+  async engineOf(table: StoreTable): Promise<Result<IStoreEngine, WaldeError>> {
+    const siteId = this.siteId(table.name);
+    if (siteId.isErr()) {
+      return err(siteId.unwrapErr());
     }
 
-    let engine = this.enginesByStore.get(definition.name);
+    const engineKey = `${table.resourceKind}:${table.name}`;
+    let engine = this.enginesByStore.get(engineKey);
     if (engine === undefined) {
       const client = await this.client();
       engine = new DynamoDBStoreEngine({
         client,
         commands: this.commands as DynamoDBStoreCommands,
-        tableName: storeTableName(siteId, definition.name),
-        storeName: definition.name,
+        tableName: siteTableName(siteId.unwrap(), table),
+        storeName: table.name,
+        table,
       });
-      this.enginesByStore.set(definition.name, engine);
+      this.enginesByStore.set(engineKey, engine);
     }
     return ok(engine);
+  }
+
+  async transactionEngine(): Promise<Result<IStoreTransactionEngine, WaldeError>> {
+    const siteId = this.siteId('');
+    if (siteId.isErr()) {
+      return err(siteId.unwrapErr());
+    }
+    const client = await this.client();
+    const id = siteId.unwrap();
+    return ok(new DynamoDBStoreTransactionEngine({
+      client,
+      commands: this.commands as DynamoDBStoreCommands,
+      tableNameOf: (table): string => siteTableName(id, table),
+    }));
+  }
+
+  private siteId(store: string): Result<string, WaldeConfigurationError> {
+    const siteId = this.params.readSiteId()?.trim();
+    if (siteId === undefined || siteId === '') {
+      return err(new WaldeConfigurationError(
+        `${SITE_ID_ENVIRONMENT_VARIABLE} is not configured. A store derives the name of its table from the site id, which the deploy path injects into every user Cloud Lambda.`,
+        store === '' ? { environmentVariable: SITE_ID_ENVIRONMENT_VARIABLE } : { environmentVariable: SITE_ID_ENVIRONMENT_VARIABLE, store },
+      ));
+    }
+    return ok(siteId);
   }
 
   /**
@@ -133,6 +188,10 @@ export class DynamoDBStoreEngineFactory implements IStoreEngineFactory {
           GetCommand: module.GetCommand,
           DeleteCommand: module.DeleteCommand,
           ScanCommand: module.ScanCommand,
+          UpdateCommand: module.UpdateCommand,
+          QueryCommand: module.QueryCommand,
+          TransactWriteCommand: module.TransactWriteCommand,
+          TransactGetCommand: module.TransactGetCommand,
         };
         const table = new module.DynamoDBClient();
         return module.DynamoDBDocumentClient.from(table, documentClientOptions());

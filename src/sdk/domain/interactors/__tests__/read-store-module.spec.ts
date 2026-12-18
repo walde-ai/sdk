@@ -14,6 +14,8 @@ describe('readStoreModule', () => {
     expect(descriptor).toEqual({
       name: 'notes',
       partitionKey: 'id',
+      sortKey: '',
+      indexes: [],
       terminationProtection: true,
       schema: {
         currentVersion: '',

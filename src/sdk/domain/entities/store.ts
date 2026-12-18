@@ -2,6 +2,15 @@ import type { WaldeStoreVersionClass, WaldeStoreVersionDocument } from './store-
 import { WaldeStoreVersion } from './store-version';
 import { assertWaldeStoreVersionChain } from './store-version';
 import { WaldeStoreGrant } from './store-grant';
+import { STORE_NO_SORT_KEY, WaldeStoreIndex } from './store-index';
+import type { WaldeStoreIndexParams, WaldeStoreSortKeySetting } from './store-index';
+import {
+  WaldeStoreConditionBuilder,
+  sortKeyBeginsWith,
+  sortKeyBetween,
+  sortKeyCompare,
+} from './store-condition';
+import type { WaldeStoreSortKeyRange } from './store-condition';
 
 /**
  * The static side of any store class, typed widely: the constructor type
@@ -60,9 +69,10 @@ type WaldeStoreVersionChain<T extends readonly WaldeStoreVersionClass[]> = {
  * `WaldeStore`, the base class of every store a project declares.
  *
  * A store is one file under `dev/cloud/src/stores` exporting one class that
- * extends this one. The three settings are static readonly members typed
+ * extends this one. The five settings are static readonly members typed
  * widely and initialized with safe defaults: an empty subclass keeps
- * termination protection, keys documents by `id` and accepts any document. A
+ * termination protection, keys documents by `id` alone, declares no index
+ * and accepts any document. A
  * subclass overrides a setting by declaring it again; a literal initializer
  * keeps its literal type, which is what lets a key be typed by the partition
  * key's name.
@@ -81,9 +91,72 @@ export class WaldeStore {
    */
   static readonly ANY: unique symbol = Symbol('WaldeStore.ANY');
 
+  /**
+   * The marker a store's `sortKey`, or an index's, carries when it has none:
+   * the default of both.
+   */
+  static readonly NO_SORT_KEY: typeof STORE_NO_SORT_KEY = STORE_NO_SORT_KEY;
+
   static readonly partitionKey: string = 'id';
+  /**
+   * The attribute that sorts the documents of one partition, chosen when the
+   * store is created and never changed afterwards. With a sort key, a key
+   * carries both attributes and `query` reads ranges of a partition.
+   */
+  static readonly sortKey: WaldeStoreSortKeySetting = WaldeStore.NO_SORT_KEY;
+  /**
+   * The global secondary indexes, by name: at most five, each built with
+   * `WaldeStore.index(...)`. An index is queried eventually consistently.
+   */
+  static readonly indexes: Readonly<Record<string, WaldeStoreIndex>> = Object.freeze({});
   static readonly terminationProtection: boolean = WaldeStore.TERMINATION_PROTECTION_ENABLED;
   static readonly schema: WaldeStoreSchemaSetting = WaldeStore.ANY;
+
+  /**
+   * Declare one index for the `indexes` setting: the attribute it partitions
+   * documents by and the attribute it sorts them by, or `NO_SORT_KEY`.
+   */
+  static index<TPartitionKey extends string, TSortKey extends WaldeStoreSortKeySetting = typeof STORE_NO_SORT_KEY>(
+    params: WaldeStoreIndexParams<TPartitionKey, TSortKey>,
+  ): WaldeStoreIndex<TPartitionKey, TSortKey> {
+    return new WaldeStoreIndex<TPartitionKey, TSortKey>(params);
+  }
+
+  /** Start a condition on a top-level attribute of the stored document. */
+  static where(attribute: string): WaldeStoreConditionBuilder {
+    return new WaldeStoreConditionBuilder(attribute);
+  }
+
+  /** The sort-key range of exactly one value. */
+  static eq(value: string): WaldeStoreSortKeyRange {
+    return sortKeyCompare('eq', value);
+  }
+
+  /** The sort-key range from `low` to `high`, both included. */
+  static between(low: string, high: string): WaldeStoreSortKeyRange {
+    return sortKeyBetween(low, high);
+  }
+
+  /** The sort-key range of the values starting with `prefix`. */
+  static beginsWith(prefix: string): WaldeStoreSortKeyRange {
+    return sortKeyBeginsWith(prefix);
+  }
+
+  static gt(value: string): WaldeStoreSortKeyRange {
+    return sortKeyCompare('gt', value);
+  }
+
+  static gte(value: string): WaldeStoreSortKeyRange {
+    return sortKeyCompare('gte', value);
+  }
+
+  static lt(value: string): WaldeStoreSortKeyRange {
+    return sortKeyCompare('lt', value);
+  }
+
+  static lte(value: string): WaldeStoreSortKeyRange {
+    return sortKeyCompare('lte', value);
+  }
 
   /**
    * Start a permission grant for this store class. Chain `.read()`, `.write()`

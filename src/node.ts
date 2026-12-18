@@ -12,6 +12,10 @@ export {
   ScaffoldUserPoolFuture,
 } from './sdk/infra/futures/user-pool-workspace-future';
 export type { UserPoolWorkspaceParams } from './sdk/infra/futures/user-pool-workspace-future';
+export { ChartWorkspaceFuture, ScaffoldChartFuture } from './sdk/infra/futures/chart-workspace-future';
+export type { ChartWorkspaceParams } from './sdk/infra/futures/chart-workspace-future';
+export { LedgerWorkspaceFuture, ScaffoldLedgerFuture } from './sdk/infra/futures/ledger-workspace-future';
+export type { LedgerWorkspaceParams } from './sdk/infra/futures/ledger-workspace-future';
 export {
   UserPoolsWorkspaceFuture,
   SyncUserPoolRegistriesFuture,
@@ -90,6 +94,12 @@ export { StorePutFuture } from './sdk/infra/futures/store-put-future';
 export { StoreGetFuture } from './sdk/infra/futures/store-get-future';
 export { StoreDeleteFuture } from './sdk/infra/futures/store-delete-future';
 export { StoreScanFuture } from './sdk/infra/futures/store-scan-future';
+export { StoreCreateFuture } from './sdk/infra/futures/store-create-future';
+export { StoreUpdateFuture } from './sdk/infra/futures/store-update-future';
+export { StoreQueryFuture } from './sdk/infra/futures/store-query-future';
+export { StoreIndexFuture } from './sdk/infra/futures/store-index-future';
+export { StoreTransactionFuture } from './sdk/infra/futures/store-transaction-future';
+export { ChartFuture, ChartBookFuture, AccountFuture, AccountListFuture, AccountPropertiesFuture, ChartOperationFuture } from './sdk/infra/futures/chart-future';
 export { UserPoolFuture } from './sdk/infra/futures/user-pool-future';
 export { UserPoolUserFuture } from './sdk/infra/futures/user-pool-user-future';
 export { UserPoolUserDraftFuture } from './sdk/infra/futures/user-pool-user-draft-future';
@@ -214,7 +224,7 @@ export type {
 } from './sdk/domain/entities/usage';
 
 // Store browser (admin SDK, spec issues/2026-12-12-store-browser)
-export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
+export type { SiteStoreSummary, SiteStoreIndexSummary, SiteStoreIndexStatus, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
 
 // Environment variables and secrets (spec issues/2026-12-11-env-vars-secrets)
 export {

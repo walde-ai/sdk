@@ -357,6 +357,95 @@ describe('ReadCloudDescriptor', () => {
   });
 });
 
+describe('ReadCloudDescriptor charts', () => {
+  const ITALIAN_GAAP = { name: 'italian-gaap', terminationProtection: true, properties: { version: '', jsonSchema: {}, complete: true } };
+  const US_GAAP = { name: 'us-gaap', terminationProtection: false, properties: { version: '2026-12-19', jsonSchema: {}, complete: false } };
+
+  function chartOutput(tasks: CloudTaskDescriptor[], charts: CloudDescriptorRunOutput['charts']): CloudDescriptorRunOutput {
+    return { ...outputWith(tasks), charts };
+  }
+
+  it('returns the charts sorted by name and lets a task grant one', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(chartOutput(
+      [apiTask('alpha-api', { permissions: [{ kind: 'chart', name: 'italian-gaap', capabilities: ['read', 'manage'] }] })],
+      [US_GAAP, ITALIAN_GAAP],
+    )));
+    const descriptor = await reader.execute(INPUT);
+    expect(descriptor.charts.map((chart) => chart.name)).toEqual(['italian-gaap', 'us-gaap']);
+  });
+
+  it('warns when part of a chart properties version cannot be exported', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(chartOutput([], [US_GAAP])));
+    const descriptor = await reader.execute(INPUT);
+    expect(descriptor.warnings.join('\n')).toContain("Chart 'us-gaap'");
+  });
+
+  it('refuses a grant of a chart the charts directory does not define', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(chartOutput(
+      [apiTask('alpha-api', { permissions: [{ kind: 'chart', name: 'us-gaap', capabilities: ['read'] }] })],
+      [ITALIAN_GAAP],
+    )));
+    await expect(reader.execute(INPUT)).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(reader.execute(INPUT)).rejects.toThrow('dev/cloud/src/charts/us-gaap.ts');
+  });
+
+  it('refuses two chart files that name one chart', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(chartOutput([], [ITALIAN_GAAP, ITALIAN_GAAP])));
+    await expect(reader.execute(INPUT)).rejects.toThrow(/Two chart files declare the chart "italian-gaap"/);
+  });
+});
+
+describe('ReadCloudDescriptor ledgers', () => {
+  const ITALIAN_GAAP = { name: 'italian-gaap', terminationProtection: true, properties: { version: '', jsonSchema: {}, complete: true } };
+  const BOOKS = { name: 'books', chart: 'italian-gaap', terminationProtection: true };
+  const BUDGET = { name: 'budget', chart: 'italian-gaap', terminationProtection: false };
+
+  function ledgerOutput(tasks: CloudTaskDescriptor[], ledgers: CloudDescriptorRunOutput['ledgers']): CloudDescriptorRunOutput {
+    return { ...outputWith(tasks), charts: [ITALIAN_GAAP], ledgers };
+  }
+
+  it('returns the ledgers sorted by name and lets a task grant one', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(ledgerOutput(
+      [apiTask('alpha-api', { permissions: [{ kind: 'ledger', name: 'books', capabilities: ['read', 'post'] }] })],
+      [BUDGET, BOOKS],
+    )));
+    const descriptor = await reader.execute(INPUT);
+    expect(descriptor.ledgers).toEqual([BOOKS, BUDGET]);
+  });
+
+  it('answers no ledgers when the runner predates them', async () => {
+    const descriptor = await new ReadCloudDescriptor(new CapturingRunner(outputWith([]))).execute(INPUT);
+    expect(descriptor.ledgers).toEqual([]);
+  });
+
+  it('refuses two ledger files that name one ledger', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(ledgerOutput([], [BOOKS, BOOKS])));
+    await expect(reader.execute(INPUT)).rejects.toThrow(/Two ledger files declare the ledger "books"/);
+  });
+
+  it('refuses a ledger whose chart the charts directory does not define', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(ledgerOutput([], [{ name: 'us-books', chart: 'us-gaap', terminationProtection: true }])));
+    await expect(reader.execute(INPUT)).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(reader.execute(INPUT)).rejects.toThrow('dev/cloud/src/charts/us-gaap.ts');
+  });
+
+  it('refuses a grant of a ledger the ledgers directory does not define', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(ledgerOutput(
+      [apiTask('alpha-api', { permissions: [{ kind: 'ledger', name: 'us-books', capabilities: ['post'] }] })],
+      [BOOKS],
+    )));
+    await expect(reader.execute(INPUT)).rejects.toThrow('dev/cloud/src/ledgers/us-books.ts');
+  });
+
+  it('refuses an unknown ledger capability', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(ledgerOutput(
+      [apiTask('alpha-api', { permissions: [{ kind: 'ledger', name: 'books', capabilities: ['write'] }] })],
+      [BOOKS],
+    )));
+    await expect(reader.execute(INPUT)).rejects.toThrow(/unknown capability "write" on the ledger "books"; available capabilities are read, post/);
+  });
+});
+
 describe('ReadCloudDescriptor, pool federation settings and presets', () => {
   const GOOGLE = { kind: 'google' as const, clientIdVariable: 'GOOGLE_CLIENT_ID', clientSecretSecret: 'GOOGLE_CLIENT_SECRET' };
   const USERS = {

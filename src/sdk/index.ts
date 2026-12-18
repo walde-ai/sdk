@@ -242,7 +242,25 @@ export type {
   RequiredUserPoolAttributeKeys,
 } from './domain/entities/pool-user';
 export type { WaldeCloud, WaldeGrantedCloud, WaldeGrantedStore, WaldeMissingPermission } from './domain/entities/grant/walde-cloud-types';
-export type { WaldeStoreOperations, WaldeStoreScanOperation } from './domain/ports/in/store-operations';
+export type {
+  WaldeStoreOperations,
+  WaldeStoreScanOperation,
+  WaldeStoreQueryOperation,
+  WaldeStoreUpdateOperation,
+  WaldeStoreIndexOperations,
+  WaldeStoreTransactionOperation,
+  WaldeStoreTransactionOperations,
+  WaldeStoreTransactionUpdate,
+  WaldeStoreTransactionCheck,
+  WaldeStoreTransactionFuture,
+  StoreCreateOutcome,
+  StoreUpdateOutcome,
+  StoreTransactionOutcome,
+  StoreTransactionReason,
+} from './domain/ports/in/store-operations';
+export type { WaldeStoreIndex } from './domain/entities/store-index';
+export type { WaldeStoreCondition, WaldeStoreConditionBuilder, WaldeStoreSortKeyRange } from './domain/entities/store-condition';
+export type { WaldeGrantedTransaction, WaldeGrantedTransactionStore } from './domain/entities/grant/walde-cloud-types';
 export type {
   WaldeUserPoolOperations,
   WaldeGrantedUserPool,
@@ -260,11 +278,84 @@ export type { LegacyStoreAccessFinding } from './domain/interactors/workspace/fi
 // node-only and ride `@walde.ai/sdk/node`.
 export { WaldeStoreAccessError } from './domain/errors/walde-store-access-error';
 export { WaldeStoreSchemaError } from './domain/errors/walde-store-schema-error';
+export { WaldeStoreContentionError } from './domain/errors/walde-store-contention-error';
+export { WaldeStoreIndexNotReadyError } from './domain/errors/walde-store-index-not-ready-error';
 export { WaldeUserPoolAccessError } from './domain/errors/walde-user-pool-access-error';
 export type { WaldeUserPoolAccessErrorDetails } from './domain/errors/walde-user-pool-access-error';
 export { WaldeUserPoolUserError } from './domain/errors/walde-user-pool-user-error';
 export type { WaldeUserPoolUserErrorReason } from './domain/errors/walde-user-pool-user-error';
 export { readStoreModule } from './domain/interactors/cloud/read-store-module';
+export { readChartModule } from './domain/interactors/cloud/read-chart-module';
+// Charts of accounts — the authoring surface (spec issues/2026-12-17-walde-ledger
+// spec-02): a chart is a class extending `WaldeChartOfAccounts` under
+// dev/cloud/src/charts, its properties versions are `WaldeStoreVersion`
+// classes, and a handler reaches it through `this.cloud().chart(Chart)`.
+export { WaldeChartOfAccounts } from './domain/entities/chart-of-accounts';
+export type { WaldeChartOfAccountsClass, WaldeChartPropertiesSetting, ChartProperties } from './domain/entities/chart-of-accounts';
+export type { WaldeChartGrant, WaldeChartCapability } from './domain/entities/grant/chart-grant';
+export type {
+  WaldeAccount,
+  WaldeAccountInput,
+  WaldeAccountCreateResult,
+  WaldeAccountPage,
+  WaldeAccountType,
+  WaldeAccountStatus,
+  WaldeNormalBalance,
+  WaldeChartSummary,
+} from './domain/entities/chart/account';
+export { applyJsonMergePatch } from './domain/entities/chart/json-merge-patch';
+export type { WaldeJsonMergePatch } from './domain/entities/chart/json-merge-patch';
+export type {
+  WaldeChartOperations,
+  WaldeChartBookOperations,
+  WaldeAccountOperations,
+  WaldeAccountPropertiesOperations,
+  WaldeAccountListOperation,
+  WaldeChartResolvable,
+} from './domain/ports/in/chart-operations';
+export type { WaldeGrantedChart, WaldeGrantedChartBook, WaldeGrantedAccount } from './domain/entities/grant/walde-cloud-types';
+export { WaldeChartError } from './domain/errors/walde-chart-error';
+export type { WaldeChartErrorReason } from './domain/errors/walde-chart-error';
+export { WaldeChartAccessError } from './domain/errors/walde-chart-access-error';
+export { readLedgerModule } from './domain/interactors/cloud/read-ledger-module';
+// Ledgers — the authoring surface (spec issues/2026-12-17-walde-ledger
+// spec-03): a ledger is a class extending `WaldeLedger` under
+// dev/cloud/src/ledgers that names its chart, and a handler reaches it
+// through `this.cloud().ledger(Ledger)`.
+export { WaldeLedger } from './domain/entities/ledger';
+export type { WaldeLedgerClass } from './domain/entities/ledger';
+export type { WaldeLedgerGrant, WaldeLedgerCapability } from './domain/entities/grant/ledger-grant';
+export type {
+  WaldeLedgerLine,
+  WaldeLedgerEntry,
+  WaldeLedgerLineInput,
+  WaldeLedgerEntryInput,
+  WaldeLedgerReverseInput,
+  WaldeLedgerPostResult,
+  WaldeLedgerEntryPage,
+  WaldeLedgerBook,
+  WaldeLedgerBookPage,
+  WaldeLedgerLineRecord,
+  WaldeLedgerLinePage,
+  WaldeLedgerSummary,
+} from './domain/entities/ledger/ledger-entry';
+export type { WaldeLedgerBalance, WaldeTrialBalance, WaldeTrialBalanceGroup, WaldeTrialBalanceGroupTotals } from './domain/entities/ledger/signed-balance';
+export type { WaldeLedgerAudit, WaldeLedgerAuditDiscrepancy } from './domain/entities/ledger/ledger-wire';
+export { WaldeLedgerError, WALDE_LEDGER_ERROR_REASONS } from './domain/errors/walde-ledger-error';
+export type { WaldeLedgerErrorReason } from './domain/errors/walde-ledger-error';
+export type {
+  WaldeLedgerOperations,
+  WaldeLedgerBookOperations,
+  WaldeLedgerBooksOperations,
+  WaldeLedgerEntriesOperations,
+  WaldeLedgerPageOperation,
+  WaldeLedgerRangeOperation,
+  WaldeLedgerResolvable,
+} from './domain/ports/in/ledger-operations';
+export type { WaldeGrantedLedger, WaldeGrantedLedgerBook, WaldeGrantedLedgerEntries } from './domain/entities/grant/walde-cloud-types';
+export { WaldeLedgerAccessError } from './domain/errors/walde-ledger-access-error';
+export { LedgerDefinitionReader } from './domain/entities/ledger-definition-reader';
+
 export { readApiPermissions } from './domain/interactors/cloud/read-api-permissions';
 
 // User pools — the authoring surface (spec issues/2026-12-12-walde-user-pools, part 2)
@@ -422,9 +513,26 @@ export { SiteTaskErrorsFuture } from './infra/futures/site-task-errors-future';
 export { SiteTaskErrorFindFuture } from './infra/futures/site-task-error-find-future';
 
 // Store browser (admin SDK, spec issues/2026-12-12-store-browser)
-export type { SiteStoreSummary, SiteStorePage, SiteStoreDocument } from './domain/entities/site-store';
+export type { SiteStoreSummary, SiteStoreIndexSummary, SiteStoreIndexStatus, SiteStorePage, SiteStoreDocument } from './domain/entities/site-store';
 export type { StoreAdminRepository } from './domain/ports/out/store-admin-repository';
 export { SiteStoresFuture } from './infra/futures/site-stores-future';
+export {
+  SiteChartsFuture,
+  SiteChartFuture,
+  SiteChartBookFuture,
+  SiteAccountFuture,
+  SiteAccountPropertiesFuture,
+  SiteAccountListFuture,
+  SiteChartOperationFuture,
+} from './infra/futures/site-charts-future';
+export {
+  SiteLedgersFuture,
+  SiteLedgerFuture,
+  SiteLedgerBookFuture,
+  SiteLedgerBooksFuture,
+  SiteLedgerAuditFuture,
+} from './infra/futures/site-ledgers-future';
+export { LedgerFuture, LedgerBookFuture, LedgerEntriesFuture, LedgerBooksFuture, LedgerOperationFuture, LedgerPageFuture, LedgerRangeFuture } from './infra/futures/ledger-future';
 export { SiteStoresListFuture } from './infra/futures/site-stores-list-future';
 export { SiteStoreFuture } from './infra/futures/site-store-future';
 export { SiteStoreScanFuture } from './infra/futures/site-store-scan-future';

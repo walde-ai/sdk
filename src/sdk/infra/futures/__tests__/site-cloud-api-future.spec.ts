@@ -85,6 +85,8 @@ describe('SiteCloudTasksFuture', () => {
       ],
       storeFilePaths: [project.pathOf('stores/leads.ts')],
       userPoolFilePaths: [],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     }]);
   });
@@ -106,6 +108,8 @@ describe('SiteCloudTasksFuture', () => {
       taskFiles: [{ filePath: project.pathOf('tasks/contact-form.ts'), sourceKind: 'tasks' }],
       storeFilePaths: [project.pathOf('stores/leads.ts')],
       userPoolFilePaths: [],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     }]);
   });
@@ -153,6 +157,8 @@ describe('SiteCloudApiFuture.directory', () => {
       ],
       storeFilePaths: [project.pathOf('stores/contacts.ts'), project.pathOf('stores/leads.ts')],
       userPoolFilePaths: [project.pathOf('user-pools/users.ts')],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: stores,
     }]);
   });
@@ -172,6 +178,8 @@ describe('SiteCloudApiFuture.directory', () => {
       taskFiles: [{ filePath: project.pathOf('apis/alpha-api.ts'), sourceKind: 'apis' }],
       storeFilePaths: [],
       userPoolFilePaths: [],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: stores,
     });
   });
@@ -189,6 +197,8 @@ describe('SiteCloudApiFuture.directory', () => {
       taskFiles: [],
       storeFilePaths: [project.pathOf('stores/leads.ts')],
       userPoolFilePaths: [],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     });
   });
@@ -227,6 +237,8 @@ describe('SiteCloudApiFuture.file', () => {
       taskFiles: [{ filePath: project.pathOf('apis/contact-form.ts'), sourceKind: 'apis' }],
       storeFilePaths: [project.pathOf('stores/leads.ts')],
       userPoolFilePaths: [project.pathOf('user-pools/users.ts')],
+      chartFilePaths: [],
+      ledgerFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     }]);
   });

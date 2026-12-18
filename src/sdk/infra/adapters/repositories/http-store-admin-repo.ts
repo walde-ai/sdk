@@ -1,6 +1,6 @@
 import { Option, none, some } from '@/std';
 
-import type { SiteStoreDocument, SiteStorePage, SiteStoreSummary } from '@/sdk/domain/entities/site-store';
+import type { SiteStoreDocument, SiteStoreIndexSummary, SiteStorePage, SiteStoreSummary } from '@/sdk/domain/entities/site-store';
 import type {
   DeleteSiteStoreItemRepoInput,
   GetSiteStoreItemRepoInput,
@@ -10,8 +10,10 @@ import type {
 } from '@/sdk/domain/ports/out/store-admin-repository';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 
-interface SiteStoreSummaryApiData extends SiteStoreSummary {
+interface SiteStoreSummaryApiData extends Omit<SiteStoreSummary, 'sortKey' | 'indexes'> {
   readonly apiVersion?: string;
+  readonly sortKey?: string;
+  readonly indexes?: SiteStoreIndexSummary[];
 }
 
 interface SiteStorePageApiData extends SiteStorePage {
@@ -42,9 +44,11 @@ export class HttpStoreAdminRepository implements StoreAdminRepository {
     );
     return data
       .map((entry): SiteStoreSummary => {
-        const { apiVersion: _apiVersion, ...summary } = entry;
+        const { apiVersion: _apiVersion, sortKey, indexes, ...summary } = entry;
         void _apiVersion;
-        return summary;
+        // An API that predates sort keys and indexes answers neither: the
+        // store then has no sort key and no index.
+        return { ...summary, sortKey: sortKey ?? '', indexes: indexes ?? [] };
       })
       .sort(byName);
   }

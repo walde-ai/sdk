@@ -19,6 +19,8 @@ import { HttpConversationsRepository } from './infra/adapters/repositories/http-
 import { HttpConversationResourcesRepository } from './infra/adapters/repositories/http-conversation-resources-repo';
 import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
 import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
+import { HttpChartAdminRepository } from './infra/adapters/repositories/http-chart-admin-repo';
+import { HttpLedgerAdminRepository } from './infra/adapters/repositories/http-ledger-admin-repo';
 import { HttpSiteEnvironmentRepository } from './infra/adapters/repositories/http-site-environment-repo';
 import { HttpCloudApiDeploysRepository } from './infra/adapters/repositories/http-cloud-api-deploys-repo';
 import { HttpProjectDeploymentsRepository } from './infra/adapters/repositories/http-project-deployments-repo';
@@ -94,6 +96,8 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     conversationResourcesRepo: new HttpConversationResourcesRepository(apiClient),
     usageRepo: new HttpUsageRepository(apiClient),
     storeAdminRepo: new HttpStoreAdminRepository(apiClient),
+    chartAdminRepo: new HttpChartAdminRepository(apiClient),
+    ledgerAdminRepo: new HttpLedgerAdminRepository(apiClient),
     siteEnvironmentRepo: new HttpSiteEnvironmentRepository(apiClient),
     cloudApiDeploysRepo: new HttpCloudApiDeploysRepository(apiClient),
     projectDeploymentsRepo: new HttpProjectDeploymentsRepository(apiClient),

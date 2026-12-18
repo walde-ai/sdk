@@ -6,6 +6,10 @@ import type { ScaffoldTaskDirectory } from '@/sdk/domain/interactors/workspace/t
 import type { ScaffoldTaskResult } from '@/sdk/domain/interactors/workspace/scaffold-task';
 import { ScaffoldTask } from '@/sdk/domain/interactors/workspace/scaffold-task';
 import { ScaffoldStore } from '@/sdk/domain/interactors/workspace/scaffold-store';
+import { ScaffoldChart } from '@/sdk/domain/interactors/workspace/scaffold-chart';
+import { ChartWorkspaceFuture, type ChartWorkspaceParams } from './chart-workspace-future';
+import { ScaffoldLedger } from '@/sdk/domain/interactors/workspace/scaffold-ledger';
+import { LedgerWorkspaceFuture, type LedgerWorkspaceParams } from './ledger-workspace-future';
 import { ScaffoldUserPool } from '@/sdk/domain/interactors/workspace/scaffold-user-pool';
 import { ScaffoldPreset } from '@/sdk/domain/interactors/workspace/scaffold-preset';
 import { ReadPresetUserPools } from '@/sdk/domain/interactors/workspace/read-preset-user-pools';
@@ -64,6 +68,8 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   private readonly scaffoldApiInteractor: ScaffoldApi;
   private readonly scaffoldTaskInteractor: ScaffoldTask;
   private readonly scaffoldStoreInteractor: ScaffoldStore;
+  private readonly scaffoldChartInteractor: ScaffoldChart;
+  private readonly scaffoldLedgerInteractor: ScaffoldLedger;
   private readonly scaffoldUserPoolInteractor: ScaffoldUserPool;
   private readonly scaffoldPresetInteractor: ScaffoldPreset;
   private readonly readPresetUserPoolsInteractor: ReadPresetUserPools;
@@ -77,6 +83,8 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
     this.scaffoldApiInteractor = new ScaffoldApi(scaffoldingRepo);
     this.scaffoldTaskInteractor = new ScaffoldTask(scaffoldingRepo);
     this.scaffoldStoreInteractor = new ScaffoldStore(scaffoldingRepo);
+    this.scaffoldChartInteractor = new ScaffoldChart(scaffoldingRepo);
+    this.scaffoldLedgerInteractor = new ScaffoldLedger(scaffoldingRepo);
     this.scaffoldUserPoolInteractor = new ScaffoldUserPool(scaffoldingRepo);
     this.scaffoldPresetInteractor = new ScaffoldPreset(scaffoldingRepo);
     this.descriptorRunner = descriptorRunner ?? new EsbuildCloudDescriptorRunner({
@@ -114,6 +122,22 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
    */
   store(params: StoreWorkspaceParams): StoreWorkspaceFuture {
     return new StoreWorkspaceFuture(this.scaffoldStoreInteractor, params);
+  }
+
+  /**
+   * A chart of accounts to scaffold: `chart({ name, path }).scaffold().resolve()`
+   * writes `dev/cloud/src/charts/<name>.ts` with the default chart.
+   */
+  chart(params: ChartWorkspaceParams): ChartWorkspaceFuture {
+    return new ChartWorkspaceFuture(this.scaffoldChartInteractor, params);
+  }
+
+  /**
+   * A ledger to scaffold: `ledger({ name, chart, path }).scaffold().resolve()`
+   * writes `dev/cloud/src/ledgers/<name>.ts` naming the chart's class.
+   */
+  ledger(params: LedgerWorkspaceParams): LedgerWorkspaceFuture {
+    return new LedgerWorkspaceFuture(this.scaffoldLedgerInteractor, params);
   }
 
   /**

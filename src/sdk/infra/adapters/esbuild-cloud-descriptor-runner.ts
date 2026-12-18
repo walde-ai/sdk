@@ -70,6 +70,8 @@ function buildEntrySource(input: {
   sdkEntryPath: string;
   outputPath: string;
   storeFilePaths: readonly string[];
+  chartFilePaths: readonly string[];
+  ledgerFilePaths: readonly string[];
   userPoolFilePaths: readonly string[];
   presetFilePaths: readonly string[];
   taskFilePaths: readonly CloudTaskSourceFile[];
@@ -78,7 +80,8 @@ function buildEntrySource(input: {
   const lines: string[] = [
     `const sdk = require(${quote(input.sdkEntryPath)});`,
     "const fs = require('node:fs');",
-    'const output = { stores: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
+    'const output = { stores: [], charts: [], ledgers: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
+    'const loadedChartClasses = [];',
     'const loadedUserPoolDefs = [];',
     'const seenStoreClasses = new Set();',
     'const seenUserPoolClasses = new Set();',
@@ -100,6 +103,39 @@ function buildEntrySource(input: {
       `    sdk.claimCloudName(output.storeFiles, 'store', descriptor.name, ${quote(filePath)});`,
       '    seenStoreClasses.add(storeClass);',
       '    output.stores.push(descriptor);',
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  input.chartFilePaths.forEach((filePath, index): void => {
+    const loader = `loadChart${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    output.charts.push(sdk.readChartModule(namespace, ${quote(filePath)}));`,
+      "    loadedChartClasses.push(...Object.values(namespace).filter((value) => typeof value === 'function' && value.prototype instanceof sdk.WaldeChartOfAccounts));",
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  // Ledgers load after charts: a ledger's chart must be one of the chart
+  // classes the project's chart files exported, compared by identity.
+  input.ledgerFilePaths.forEach((filePath, index): void => {
+    const loader = `loadLedger${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    output.ledgers.push(sdk.readLedgerModule(namespace, ${quote(filePath)}, loadedChartClasses));`,
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
       '  }',
@@ -344,6 +380,8 @@ function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDesc
   }
   return {
     stores: candidate.stores,
+    charts: Array.isArray(candidate.charts) ? candidate.charts : [],
+    ledgers: Array.isArray(candidate.ledgers) ? candidate.ledgers : [],
     userPools: candidate.userPools,
     tasks: candidate.tasks,
     taskFiles: candidate.taskFiles as Record<string, string>,
@@ -384,6 +422,8 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         sdkEntryPath,
         outputPath,
         storeFilePaths: input.storeFilePaths,
+        chartFilePaths: input.chartFilePaths ?? [],
+        ledgerFilePaths: input.ledgerFilePaths ?? [],
         userPoolFilePaths: input.userPoolFilePaths,
         presetFilePaths: input.presetFilePaths ?? [],
         taskFilePaths: input.taskFilePaths,

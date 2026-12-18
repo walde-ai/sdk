@@ -13,6 +13,8 @@ const SUMMARY: SiteStoreSummary = {
   name: 'leads',
   tableName: 'site-1-store-leads',
   partitionKey: 'email',
+  sortKey: '',
+  indexes: [],
   terminationProtection: true,
   schemaVersion: '2026-12-05',
   schemaVersionCount: 2,
@@ -59,13 +61,17 @@ describe('Site stores admin futures', () => {
     expect(() => store.item(null as never)).toThrow(WaldeValidationError);
     expect(() => store.item([] as never)).toThrow(WaldeValidationError);
     expect(() => store.item({})).toThrow(WaldeValidationError);
-    expect(() => store.item({ email: 'a', id: 'b' })).toThrow(WaldeValidationError);
+    expect(() => store.item({ email: 'a', id: 'b', other: 'c' })).toThrow(WaldeValidationError);
+    expect(() => store.item({ email: 'a', id: '' })).toThrow(WaldeValidationError);
+    expect(() => store.item({ email: 'a', id: 'b'.repeat(1025) })).toThrow(WaldeValidationError);
     expect(() => store.item({ email: '' })).toThrow(WaldeValidationError);
     expect(() => store.item({ email: 42 as never })).toThrow(WaldeValidationError);
     expect(() => store.item({ email: 'a'.repeat(1025) })).toThrow(WaldeValidationError);
     // 257 4-byte emoji = 1028 UTF-8 bytes > 1024
     expect(() => store.item({ email: '🚀'.repeat(257) })).toThrow(WaldeValidationError);
     expect(() => store.item({ email: 'a'.repeat(1024) })).not.toThrow();
+    // A store with a sort key is addressed by both attributes.
+    expect(() => store.item({ email: 'a', createdAt: '2026-12-17' })).not.toThrow();
   });
 
   it('put(document) validates that the document is a plain object with WaldeValidationError', () => {

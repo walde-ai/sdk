@@ -62,41 +62,50 @@ export class SiteStoreFuture extends Future<never, never> {
     });
   }
 
+  /**
+   * Address one document by its key: an object of one attribute (the
+   * partition key) for a store without a sort key, or of two (the partition
+   * and the sort key) for a store with one. The server checks the attribute
+   * names against the store; this checks the shape and each value's bound.
+   */
   item(key: Record<string, string>): SiteStoreItemFuture {
     if (!isPlainObject(key)) {
       throw new WaldeValidationError(
-        `Store "${this.storeName}" item() requires a key object with exactly one property.`,
+        `Store "${this.storeName}" item() requires a key object with one property, or two for a store with a sort key.`,
         { storeName: this.storeName },
       );
     }
     const propertyNames = Object.keys(key);
-    if (propertyNames.length !== 1) {
+    if (propertyNames.length < 1 || propertyNames.length > 2) {
       throw new WaldeValidationError(
-        `Store "${this.storeName}" item() requires a key object with exactly one property; received ${propertyNames.length}.`,
+        `Store "${this.storeName}" item() requires a key object with one property, or two for a store with a sort key; received ${propertyNames.length}.`,
         { storeName: this.storeName, receivedProperties: propertyNames },
       );
     }
-    const [keyName] = propertyNames;
-    const keyValue = key[keyName];
-    if (typeof keyValue !== 'string' || keyValue.length === 0) {
-      throw new WaldeValidationError(
-        `Store "${this.storeName}" item() requires key "${keyName}" to be a non-empty string.`,
-        { storeName: this.storeName, keyName },
-      );
-    }
-    const bytes = utf8ByteLength(keyValue);
-    if (bytes > STORE_KEY_MAX_BYTES) {
-      throw new WaldeValidationError(
-        `Store "${this.storeName}" item() requires key "${keyName}" to be at most ${STORE_KEY_MAX_BYTES} UTF-8 bytes; received ${bytes}.`,
-        { storeName: this.storeName, keyName, bytes },
-      );
+    const validated: Record<string, string> = {};
+    for (const keyName of propertyNames) {
+      const keyValue = key[keyName];
+      if (typeof keyValue !== 'string' || keyValue.length === 0) {
+        throw new WaldeValidationError(
+          `Store "${this.storeName}" item() requires key "${keyName}" to be a non-empty string.`,
+          { storeName: this.storeName, keyName },
+        );
+      }
+      const bytes = utf8ByteLength(keyValue);
+      if (bytes > STORE_KEY_MAX_BYTES) {
+        throw new WaldeValidationError(
+          `Store "${this.storeName}" item() requires key "${keyName}" to be at most ${STORE_KEY_MAX_BYTES} UTF-8 bytes; received ${bytes}.`,
+          { storeName: this.storeName, keyName, bytes },
+        );
+      }
+      validated[keyName] = keyValue;
     }
 
     return new SiteStoreItemFuture({
       storeAdminRepo: this.storeAdminRepo,
       siteId: this.siteId,
       storeName: this.storeName,
-      key: { [keyName]: keyValue },
+      key: validated,
     });
   }
 

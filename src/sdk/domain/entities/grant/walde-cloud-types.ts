@@ -2,12 +2,30 @@ import type { WaldeStoreClass } from '@/sdk/domain/entities/store';
 import type { WaldeStoreCapability } from '@/sdk/domain/entities/store-grant';
 import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
 import type { UserPoolCapability } from '@/sdk/domain/entities/user-pool-grant';
-import type { WaldeStoreOperations } from '@/sdk/domain/ports/in/store-operations';
+import type {
+  WaldeStoreOperations,
+  WaldeStoreTransactionFuture,
+  WaldeStoreTransactionOperation,
+  WaldeStoreTransactionOperations,
+} from '@/sdk/domain/ports/in/store-operations';
 import type {
   BuildUserPoolVerbBundle,
   WaldeGrantedUserPoolFromBundle,
 } from '@/sdk/domain/ports/in/user-pool-operations';
 import type { WaldeAnyGrant, WaldeGrant } from './walde-grant';
+import type { WaldeChartOfAccountsClass } from '@/sdk/domain/entities/chart-of-accounts';
+import type { WaldeChartCapability } from './chart-grant';
+import type {
+  WaldeAccountOperations,
+  WaldeChartBookOperations,
+} from '@/sdk/domain/ports/in/chart-operations';
+import type { WaldeLedgerClass } from '@/sdk/domain/entities/ledger';
+import type { WaldeLedgerCapability } from './ledger-grant';
+import type {
+  WaldeLedgerBookOperations,
+  WaldeLedgerBooksOperations,
+  WaldeLedgerEntriesOperations,
+} from '@/sdk/domain/ports/in/ledger-operations';
 
 declare const WALDE_CLOUD_GRANTS: unique symbol;
 
@@ -81,7 +99,19 @@ export type WaldeGrantTriples<TGrant extends WaldeAnyGrant> =
 type WaldeStoreOperationCapability = {
   readonly get: 'read';
   readonly scan: 'read';
+  readonly query: 'read';
+  readonly index: 'read';
   readonly put: 'write';
+  readonly create: 'write';
+  readonly update: 'write';
+  readonly delete: 'write';
+};
+
+type WaldeStoreTransactionOperationCapability = {
+  readonly check: 'read';
+  readonly create: 'write';
+  readonly put: 'write';
+  readonly update: 'write';
   readonly delete: 'write';
 };
 
@@ -101,6 +131,123 @@ export type WaldeGrantedStore<
 };
 
 /**
+ * The operations of one store inside a transaction callback, typed by the
+ * handler's grants as `WaldeGrantedStore` types the store's own operations:
+ * `check` needs `read`, every other operation `write`.
+ */
+export type WaldeGrantedTransactionStore<
+  TStoreClass extends WaldeStoreClass,
+  TCapabilities extends WaldeStoreCapability,
+> = {
+  [K in keyof WaldeStoreTransactionOperationCapability]: WaldeStoreTransactionOperationCapability[K] extends TCapabilities
+    ? WaldeStoreTransactionOperations<TStoreClass>[K]
+    : WaldeMissingPermission<WaldeStoreTransactionOperationCapability[K], 'store'>;
+};
+
+/**
+ * The `tx` a transaction callback receives: `tx.store(StoreClass)`, refused
+ * at compile time for a store no grant names, exactly as `store()` is.
+ */
+export type WaldeGrantedTransaction<TGrant extends WaldeAnyGrant> = {
+  store<TStoreClass extends WaldeStoreClass>(
+    this: [WaldeMatchingGrant<TGrant, 'store', TStoreClass>] extends [never]
+      ? 'missing permission: add a grant of this store to readonly permissions'
+      : unknown,
+    storeClass: TStoreClass,
+  ): WaldeGrantedTransactionStore<TStoreClass, WaldeGrantCapabilities<TGrant, 'store', TStoreClass>>;
+};
+
+type WaldeChartBookOperationCapability = {
+  readonly list: 'read';
+  readonly create: 'manage';
+};
+
+type WaldeAccountOperationCapability = {
+  readonly get: 'read';
+  readonly rename: 'manage';
+  readonly properties: 'manage';
+  readonly deactivate: 'manage';
+  readonly reactivate: 'manage';
+};
+
+/**
+ * The operations of one account, typed by the handler's grants: `get`
+ * needs `read`, every mutation `manage`.
+ */
+export type WaldeGrantedAccount<
+  TChartClass extends WaldeChartOfAccountsClass,
+  TCapabilities extends WaldeChartCapability,
+> = {
+  [K in keyof WaldeAccountOperationCapability]: WaldeAccountOperationCapability[K] extends TCapabilities
+    ? WaldeAccountOperations<TChartClass>[K]
+    : WaldeMissingPermission<WaldeAccountOperationCapability[K], 'chart'>;
+};
+
+/**
+ * The operations of one book, typed by the handler's grants: `list` needs
+ * `read`, `create` needs `manage`, and `account(code)` is navigation.
+ */
+export type WaldeGrantedChartBook<
+  TChartClass extends WaldeChartOfAccountsClass,
+  TCapabilities extends WaldeChartCapability,
+> = {
+  [K in keyof WaldeChartBookOperationCapability]: WaldeChartBookOperationCapability[K] extends TCapabilities
+    ? WaldeChartBookOperations<TChartClass>[K]
+    : WaldeMissingPermission<WaldeChartBookOperationCapability[K], 'chart'>;
+} & {
+  account(code: string): WaldeGrantedAccount<TChartClass, TCapabilities>;
+};
+
+/** The chart surface `this.cloud().chart(Chart)` returns. */
+export type WaldeGrantedChart<
+  TChartClass extends WaldeChartOfAccountsClass,
+  TCapabilities extends WaldeChartCapability,
+> = {
+  book(id: string): WaldeGrantedChartBook<TChartClass, TCapabilities>;
+};
+
+type WaldeLedgerEntriesOperationCapability = {
+  readonly post: 'post';
+  readonly reverse: 'post';
+  readonly get: 'read';
+  readonly list: 'read';
+};
+
+type WaldeLedgerBookOperationCapability = {
+  readonly balance: 'read';
+  readonly balances: 'read';
+  readonly trialBalance: 'read';
+  readonly lines: 'read';
+};
+
+/**
+ * The entries of one book, typed by the handler's grants: `post` and
+ * `reverse` need `post`, `get` and `list` need `read`.
+ */
+export type WaldeGrantedLedgerEntries<TCapabilities extends WaldeLedgerCapability> = {
+  [K in keyof WaldeLedgerEntriesOperationCapability]: WaldeLedgerEntriesOperationCapability[K] extends TCapabilities
+    ? WaldeLedgerEntriesOperations[K]
+    : WaldeMissingPermission<WaldeLedgerEntriesOperationCapability[K], 'ledger'>;
+};
+
+/** One book of a ledger, typed by the handler's grants: every read needs `read`, and `entries()` is navigation. */
+export type WaldeGrantedLedgerBook<TCapabilities extends WaldeLedgerCapability> = {
+  [K in keyof WaldeLedgerBookOperationCapability]: WaldeLedgerBookOperationCapability[K] extends TCapabilities
+    ? WaldeLedgerBookOperations[K]
+    : WaldeMissingPermission<WaldeLedgerBookOperationCapability[K], 'ledger'>;
+} & {
+  entries(): WaldeGrantedLedgerEntries<TCapabilities>;
+};
+
+/** The ledger surface `this.cloud().ledger(Ledger)` returns. */
+export type WaldeGrantedLedger<TCapabilities extends WaldeLedgerCapability> = {
+  book(id: string): WaldeGrantedLedgerBook<TCapabilities>;
+  books(): {
+    list: 'read' extends TCapabilities ? WaldeLedgerBooksOperations['list'] : WaldeMissingPermission<'read', 'ledger'>;
+  };
+};
+
+/**
  * The handler client type returned by `this.cloud()`.
  */
 export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = {
@@ -111,6 +258,30 @@ export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = {
       : unknown,
     storeClass: TStoreClass,
   ): WaldeGrantedStore<TStoreClass, WaldeGrantCapabilities<TGrant, 'store', TStoreClass>>;
+  /**
+   * A transaction across stores and documents: the callback builds 1 to 100
+   * operations with `tx.store(Store)`, and the future commits every one or
+   * none.
+   */
+  // The grant union is read from the client the call is made on (`this`),
+  // never from `TGrant` directly: a parameter typed by `TGrant` would make a
+  // client with more grants unassignable to a helper's narrower client type.
+  transaction<TTransactionGrant extends WaldeAnyGrant = TGrant>(
+    this: WaldeGrantedCloud<TTransactionGrant>,
+    build: (tx: WaldeGrantedTransaction<TTransactionGrant>) => readonly WaldeStoreTransactionOperation[],
+  ): WaldeStoreTransactionFuture;
+  chart<TChartClass extends WaldeChartOfAccountsClass>(
+    this: [WaldeMatchingGrant<TGrant, 'chart', TChartClass>] extends [never]
+      ? 'missing permission: add a grant of this chart to readonly permissions'
+      : unknown,
+    chartClass: TChartClass,
+  ): WaldeGrantedChart<TChartClass, WaldeGrantCapabilities<TGrant, 'chart', TChartClass>>;
+  ledger<TLedgerClass extends WaldeLedgerClass>(
+    this: [WaldeMatchingGrant<TGrant, 'ledger', TLedgerClass>] extends [never]
+      ? 'missing permission: add a grant of this ledger to readonly permissions'
+      : unknown,
+    ledgerClass: TLedgerClass,
+  ): WaldeGrantedLedger<WaldeGrantCapabilities<TGrant, 'ledger', TLedgerClass>>;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     this: [WaldeMatchingGrant<TGrant, 'user-pool', TPoolClass>] extends [never]
       ? 'missing permission: add a grant of this user pool to readonly permissions'

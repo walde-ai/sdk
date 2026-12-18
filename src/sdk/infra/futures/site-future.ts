@@ -23,6 +23,8 @@ import { CacheInvalidationFuture } from './cache-invalidation-future';
 import { WaldeConfigurationError, WaldeValidationError } from '@/sdk/domain/errors';
 import { SiteCloudFuture } from './site-cloud-future';
 import { SiteStoresFuture } from './site-stores-future';
+import { SiteChartFuture, SiteChartsFuture, siteChartFuture } from './site-charts-future';
+import { SiteLedgerFuture, SiteLedgersFuture, siteLedgerFuture } from './site-ledgers-future';
 import { SiteTaskErrorsFuture } from './site-task-errors-future';
 import { SiteUserPoolsFuture } from './site-user-pools-future';
 import { SiteUserPoolFuture } from './site-user-pool-future';
@@ -306,6 +308,38 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
       storeAdminRepo: this.parent.storeAdminRepo,
       siteId: this.siteId,
     });
+  }
+
+  /** The site's charts of accounts: `.list()`. Never mediated. */
+  charts(): SiteChartsFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for chart operations');
+    }
+    return new SiteChartsFuture(this.parent.chartAdminRepo, this.siteId);
+  }
+
+  /** One chart of accounts of the site: `.book({ id })` reaches its accounts. Never mediated. */
+  chart(params: { name: string }): SiteChartFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for chart operations');
+    }
+    return siteChartFuture(this.parent.chartAdminRepo, this.siteId, params);
+  }
+
+  /** The site's ledgers: `.list()`. Never mediated. */
+  ledgers(): SiteLedgersFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for ledger operations');
+    }
+    return new SiteLedgersFuture(this.parent.ledgerAdminRepo, this.siteId);
+  }
+
+  /** One ledger of the site: `.book({ id })` reaches its entries and balances. Never mediated. */
+  ledger(params: { name: string }): SiteLedgerFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for ledger operations');
+    }
+    return siteLedgerFuture(this.parent.ledgerAdminRepo, this.siteId, params);
   }
 
   /** The site's cloud-code task errors: look an error id up with `.find({ errorId })`. */

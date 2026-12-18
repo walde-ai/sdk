@@ -35,6 +35,12 @@ export function storeDescriptorOf(definition: StoreDefinition): CloudStoreDescri
   return Object.freeze({
     name: definition.name,
     partitionKey: definition.partitionKey,
+    sortKey: definition.sortKey ?? '',
+    indexes: Object.freeze(definition.indexes.map((index) => Object.freeze({
+      name: index.name,
+      partitionKey: index.partitionKey,
+      sortKey: index.sortKey ?? '',
+    }))),
     terminationProtection: definition.terminationProtection,
     schema: exported.schema,
     exportComplete: exported.exportComplete,

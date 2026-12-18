@@ -18,6 +18,10 @@ import type { CloudApiDeploysRepository } from '@/sdk/domain/ports/out/cloud-api
 import { SiteDeploysFuture } from './site-deploys-future';
 import { SiteDeployFuture } from './site-deploy-future';
 import { SiteStoresFuture } from './site-stores-future';
+import { SiteChartFuture, SiteChartsFuture, siteChartFuture } from './site-charts-future';
+import type { ChartAdminRepository } from '@/sdk/domain/ports/out/chart-admin-repository';
+import type { LedgerAdminRepository } from '@/sdk/domain/ports/out/ledger-admin-repository';
+import { SiteLedgerFuture, SiteLedgersFuture, siteLedgerFuture } from './site-ledgers-future';
 import { SiteEnvironmentFuture } from './site-environment-future';
 import { SiteTaskErrorsFuture } from './site-task-errors-future';
 import type { SiteTaskErrorRepository } from '@/sdk/domain/ports/out/site-task-error-repository';
@@ -41,6 +45,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   private readonly siteId: string;
   private readonly mediator?: FutureMediator;
   private readonly storeAdminRepo?: StoreAdminRepository;
+  private readonly chartAdminRepo?: ChartAdminRepository;
+  private readonly ledgerAdminRepo?: LedgerAdminRepository;
   private readonly siteEnvironmentRepo?: SiteEnvironmentRepository;
   private readonly cloudApiDeploysRepo?: CloudApiDeploysRepository;
   private readonly siteTaskErrorRepo?: SiteTaskErrorRepository;
@@ -56,12 +62,16 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     siteEnvironmentRepo?: SiteEnvironmentRepository,
     siteTaskErrorRepo?: SiteTaskErrorRepository,
     cloudApiDeploysRepo?: CloudApiDeploysRepository,
+    chartAdminRepo?: ChartAdminRepository,
+    ledgerAdminRepo?: LedgerAdminRepository,
   ) {
     super({ parent: undefined as never });
     this.sitesRepo = sitesRepo;
     this.siteId = siteId;
     this.mediator = mediator;
     this.storeAdminRepo = storeAdminRepo;
+    this.chartAdminRepo = chartAdminRepo;
+    this.ledgerAdminRepo = ledgerAdminRepo;
     this.siteEnvironmentRepo = siteEnvironmentRepo;
     this.cloudApiDeploysRepo = cloudApiDeploysRepo;
     this.siteTaskErrorRepo = siteTaskErrorRepo;
@@ -80,6 +90,40 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
       storeAdminRepo: this.storeAdminRepo,
       siteId: this.siteId,
     });
+  }
+
+  /** The site's charts of accounts. Never mediated: accounts change outside the hub. */
+  charts(): SiteChartsFuture {
+    return new SiteChartsFuture(this.requireChartAdminRepo(), this.siteId);
+  }
+
+  /** One chart of accounts of the site: `.book({ id })` reaches its accounts. Never mediated. */
+  chart(params: { name: string }): SiteChartFuture {
+    return siteChartFuture(this.requireChartAdminRepo(), this.siteId, params);
+  }
+
+  /** The site's ledgers: `.list()`. Never mediated. */
+  ledgers(): SiteLedgersFuture {
+    return new SiteLedgersFuture(this.requireLedgerAdminRepo(), this.siteId);
+  }
+
+  /** One ledger of the site: `.book({ id })` reaches its entries and balances. Never mediated. */
+  ledger(params: { name: string }): SiteLedgerFuture {
+    return siteLedgerFuture(this.requireLedgerAdminRepo(), this.siteId, params);
+  }
+
+  private requireLedgerAdminRepo(): LedgerAdminRepository {
+    if (!this.ledgerAdminRepo) {
+      throw new WaldeConfigurationError('LedgerAdminRepository not configured on BrowserSiteFuture');
+    }
+    return this.ledgerAdminRepo;
+  }
+
+  private requireChartAdminRepo(): ChartAdminRepository {
+    if (!this.chartAdminRepo) {
+      throw new WaldeConfigurationError('ChartAdminRepository not configured on BrowserSiteFuture');
+    }
+    return this.chartAdminRepo;
   }
 
   /**

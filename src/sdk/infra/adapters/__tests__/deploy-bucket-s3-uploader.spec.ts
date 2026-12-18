@@ -89,7 +89,7 @@ function manifestOf(puts: CapturedPut[]): DeployManifest {
 }
 
 describe('DeployBucketS3Uploader', () => {
-  it('writes the bundles unchanged and the manifest in the 2026-12-17 shape carrying kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
+  it('writes the bundles unchanged and the manifest in the 2026-12-20 shape carrying the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
     const captured = capturingS3ClientFactory();
     const uploader = new DeployBucketS3Uploader(captured.factory as never);
     const leadSchema = {
@@ -107,10 +107,14 @@ describe('DeployBucketS3Uploader', () => {
     const result = await uploader.upload({
       bundles: [bundle('contact-form', 'site-1-1a2b3c4d'), bundle('greet-api', 'site-1-5e6f7a8b')],
       credentials: CREDENTIALS,
+      charts: [{ name: 'italian-gaap', terminationProtection: true, properties: { version: '2026-12-19', jsonSchema: { type: 'object' }, complete: false } }],
+      ledgers: [{ name: 'budget', chart: 'italian-gaap', terminationProtection: false }, { name: 'books', chart: 'italian-gaap', terminationProtection: true }],
       stores: [
         {
           name: 'leads',
           partitionKey: 'email',
+          sortKey: 'receivedAt',
+          indexes: [{ name: 'bySource', partitionKey: 'source', sortKey: '' }],
           terminationProtection: true,
           schema: leadSchema,
           exportComplete: false,
@@ -143,7 +147,7 @@ describe('DeployBucketS3Uploader', () => {
           name: 'contact-form',
           kind: 'api',
           triggers: [{ kind: 'http-api', routeName: 'contact-form' }],
-          permissions: [{ kind: 'store', name: 'leads', capabilities: ['read', 'write'] }],
+          permissions: [{ kind: 'ledger', name: 'books', capabilities: ['read', 'post'] }, { kind: 'store', name: 'leads', capabilities: ['read', 'write'] }],
           auth: PUBLIC_CLOUD_API_AUTH_RULE,
           environment: [
             { name: 'STRIPE_KEY', kind: 'secret', required: true },
@@ -174,11 +178,15 @@ describe('DeployBucketS3Uploader', () => {
 
     const manifest = manifestOf(captured.puts);
     expect(manifest).toEqual({
-      apiVersion: '2026-12-17',
+      apiVersion: '2026-12-20',
+      charts: [{ name: 'italian-gaap', terminationProtection: true, properties: { version: '2026-12-19', jsonSchema: { type: 'object' }, complete: false } }],
+      ledgers: [{ name: 'books', chart: 'italian-gaap', terminationProtection: true }, { name: 'budget', chart: 'italian-gaap', terminationProtection: false }],
       stores: [
         {
           name: 'leads',
           partitionKey: 'email',
+          sortKey: 'receivedAt',
+          indexes: [{ name: 'bySource', partitionKey: 'source', sortKey: '' }],
           terminationProtection: true,
           schema: leadSchema,
         },
@@ -211,7 +219,7 @@ describe('DeployBucketS3Uploader', () => {
           kind: 'api',
           hash: 'sha256:contact-form',
           lambdaName: 'site-1-1a2b3c4d',
-          permissions: [{ kind: 'store', name: 'leads', capabilities: ['read', 'write'] }],
+          permissions: [{ kind: 'ledger', name: 'books', capabilities: ['read', 'post'] }, { kind: 'store', name: 'leads', capabilities: ['read', 'write'] }],
           auth: PUBLIC_CLOUD_API_AUTH_RULE,
           environment: [
             { name: 'API_URL', kind: 'variable', required: false },
@@ -240,7 +248,7 @@ describe('DeployBucketS3Uploader', () => {
     expect(captured.puts.every((put) => put.Bucket === 'site-1-deploy')).toBe(true);
   });
 
-  it('writes empty stores and userPools lists when the project declares none', async () => {
+  it('writes empty ledgers, charts, stores and userPools lists when the project declares none', async () => {
     const captured = capturingS3ClientFactory();
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles: [bundle('greet-api', 'site-1-5e6f7a8b')],
@@ -250,7 +258,9 @@ describe('DeployBucketS3Uploader', () => {
       tasks: [{ name: 'greet-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'greet-api' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE }],
     });
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2026-12-17');
+    expect(manifest.apiVersion).toBe('2026-12-20');
+    expect(manifest.charts).toEqual([]);
+    expect(manifest.ledgers).toEqual([]);
     expect(manifest.stores).toEqual([]);
     expect(manifest.userPools).toEqual([]);
     expect(manifest.tasks).toEqual([

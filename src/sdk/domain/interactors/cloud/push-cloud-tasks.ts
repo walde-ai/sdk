@@ -38,6 +38,10 @@ export interface PushCloudTasksInput {
   storeFilePaths: readonly string[];
   /** The user pool files of the user-pools directory; empty when the directory is missing. */
   userPoolFilePaths: readonly string[];
+  /** The chart files of the charts directory; absent or empty when the directory is missing. */
+  chartFilePaths?: readonly string[];
+  /** The ledger files of the ledgers directory; absent or empty when the directory is missing. */
+  ledgerFilePaths?: readonly string[];
   /** The preset files of the presets directory; empty, or absent, when the directory is missing. */
   presetFilePaths?: readonly string[];
   /**
@@ -91,6 +95,8 @@ export class PushCloudTasks {
         taskFilePaths: input.taskFiles,
         storeFilePaths: [...input.storeFilePaths],
         userPoolFilePaths: [...input.userPoolFilePaths],
+        chartFilePaths: [...(input.chartFilePaths ?? [])],
+        ledgerFilePaths: [...(input.ledgerFilePaths ?? [])],
         ...presetFilePathsOf(input),
         storesDirectoryPath: input.storesDirectoryPath,
       });
@@ -105,6 +111,8 @@ export class PushCloudTasks {
         bundles,
         credentials,
         stores: descriptor.stores,
+        charts: descriptor.charts,
+        ledgers: descriptor.ledgers,
         userPools: descriptor.userPools,
         tasks: descriptor.tasks,
       });

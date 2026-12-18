@@ -6,6 +6,8 @@ import { CloudTaskBundle } from './bundle-builder';
 import { DeployBucketCredentials } from './deploy-bucket-credentials-provider';
 import type {
   CloudApiPermission,
+  CloudChartDescriptor,
+  CloudLedgerDescriptor,
   CloudStoreDescriptor,
   CloudTaskDescriptor,
   CloudTaskTriggerDescriptor,
@@ -20,9 +22,22 @@ import type {
 export interface DeployManifestStore {
   name: string;
   partitionKey: string;
+  /** The sort key attribute, or the empty string for none. */
+  sortKey: string;
+  /** The store's indexes, at most five; each `sortKey` is the empty string for none. */
+  indexes: readonly { name: string; partitionKey: string; sortKey: string }[];
   terminationProtection: boolean;
   schema: StoreSchemaManifest;
 }
+
+/**
+ * One chart of accounts of the deploy manifest: its name, its termination
+ * protection, and its properties' current version exported to JSON Schema.
+ */
+export type DeployManifestChart = CloudChartDescriptor;
+
+/** One ledger of the deploy manifest: its name, its chart's name and its termination protection. */
+export type DeployManifestLedger = CloudLedgerDescriptor;
 
 /** One user pool of the deploy manifest, with the project's default resolved and its federation settings. */
 export type DeployManifestUserPool = CloudUserPoolDescriptor;
@@ -57,7 +72,12 @@ export interface DeployManifestTask {
 export type DeployManifestFunction = DeployManifestTask;
 
 /**
- * The deploy manifest. The `2026-12-17` version carries a `tasks` list where
+ * The deploy manifest. The `2026-12-20` version carries the `ledgers`
+ * beside everything of `2026-12-19`, and a task's permissions may name a
+ * ledger. The `2026-12-19` version carries the `charts` beside
+ * everything of `2026-12-18`, and a task's permissions may name a chart. The
+ * `2026-12-18` version carries every store's `sortKey` and `indexes` beside
+ * everything of `2026-12-17`. The `2026-12-17` version carries a `tasks` list where
  * every entry names its `kind`, its `triggers`, its `permissions` and its
  * `auth`, beside the `stores` (without access modes) and the `userPools`,
  * each with its `identityProviders` and `oauthCallbackPath`.
@@ -65,10 +85,14 @@ export type DeployManifestFunction = DeployManifestTask;
  * API tasks reached over HTTP, as long as they declare no store.
  */
 export interface DeployManifest {
-  apiVersion: '2026-12-17';
+  apiVersion: '2026-12-20';
   readonly tasks: readonly DeployManifestTask[];
   /** The store list of the descriptor without `exportComplete`, an array that may be empty. */
   readonly stores: readonly DeployManifestStore[];
+  /** The charts of accounts the project declares, sorted by name; an array that may be empty. */
+  readonly charts: readonly DeployManifestChart[];
+  /** The ledgers the project declares, sorted by name; an array that may be empty. */
+  readonly ledgers: readonly DeployManifestLedger[];
   /** The user pools the project declares, an array that may be empty. */
   readonly userPools: readonly DeployManifestUserPool[];
 }
@@ -78,6 +102,10 @@ export interface UploadDeployArtifactsInput {
   credentials: DeployBucketCredentials;
   /** The stores the project declares. */
   stores: readonly CloudStoreDescriptor[];
+  /** The charts of accounts the project declares; absent means none. */
+  charts?: readonly CloudChartDescriptor[];
+  /** The ledgers the project declares; absent means none. */
+  ledgers?: readonly CloudLedgerDescriptor[];
   /** The user pools the project declares. */
   userPools: readonly CloudUserPoolDescriptor[];
   /** Each task's kind, triggers, grants, auth rule and environment entries, by task name. */

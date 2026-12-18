@@ -1,4 +1,6 @@
 import { STORE_GRANT_KIND } from '../store-grant';
+import { CHART_GRANT_KIND } from './chart-grant';
+import { LEDGER_GRANT_KIND } from './ledger-grant';
 import {
   USER_POOL_CAPABILITIES,
   USER_POOL_CAPABILITY_METHODS,
@@ -50,6 +52,8 @@ export const USER_POOL_GRANT_KIND: WaldeGrantKind = Object.freeze({
 export const GRANT_KINDS: readonly WaldeGrantKind[] = Object.freeze([
   STORE_GRANT_KIND,
   USER_POOL_GRANT_KIND,
+  CHART_GRANT_KIND,
+  LEDGER_GRANT_KIND,
 ]);
 
 /**

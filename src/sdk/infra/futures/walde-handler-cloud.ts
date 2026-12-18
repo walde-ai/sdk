@@ -8,6 +8,17 @@ import type { IWaldeHandlerCloud } from '@/sdk/domain/ports/out/handler-cloud-fa
 import type { IStoreEngineFactory } from '@/sdk/domain/ports/out/store-engine';
 import type { IUserPoolAdminEngineFactory } from '@/sdk/domain/ports/out/user-pool-admin-engine';
 import { StoreFuture } from './store-future';
+import { ChartFuture } from './chart-future';
+import type { WaldeChartOfAccountsClass } from '@/sdk/domain/entities/chart-of-accounts';
+import { ChartDefinitionReader } from '@/sdk/domain/entities/chart-definition-reader';
+import type { WaldeChartOperations } from '@/sdk/domain/ports/in/chart-operations';
+import { StoreTransactionFuture } from './store-transaction-future';
+import type { WaldeLedgerClass } from '@/sdk/domain/entities/ledger';
+import { LedgerDefinitionReader } from '@/sdk/domain/entities/ledger-definition-reader';
+import type { WaldeLedgerOperations } from '@/sdk/domain/ports/in/ledger-operations';
+import { LedgerFuture } from './ledger-future';
+import { LedgerInteractorBackend } from './ledger-interactor-backend';
+import type { StoreTransactionBuilder } from './store-transaction-future';
 import { UserPoolFuture } from './user-pool-future';
 
 /**
@@ -28,6 +39,26 @@ export class WaldeHandlerCloud implements IWaldeHandlerCloud {
       engineFactory: this.storeEngineFactoryResolver,
       grants: this.grants,
     });
+  }
+
+  /**
+   * Build a transaction across stores and documents: the callback returns
+   * the operations, and the future commits every one or none.
+   */
+  transaction(build: (tx: StoreTransactionBuilder) => unknown): StoreTransactionFuture {
+    return new StoreTransactionFuture({ grants: this.grants, engineFactory: this.storeEngineFactoryResolver, build });
+  }
+
+  /** Reach a chart of accounts: its books and their accounts. */
+  chart<TChartClass extends WaldeChartOfAccountsClass>(chartClass: TChartClass): WaldeChartOperations<TChartClass> {
+    const definition = new ChartDefinitionReader().fromClass(chartClass);
+    return new ChartFuture({ engineFactory: this.storeEngineFactoryResolver, grants: this.grants }, definition) as unknown as WaldeChartOperations<TChartClass>;
+  }
+
+  /** Reach a ledger: its books, their entries, balances and lines. */
+  ledger<TLedgerClass extends WaldeLedgerClass>(ledgerClass: TLedgerClass): WaldeLedgerOperations {
+    const definition = new LedgerDefinitionReader().fromClass(ledgerClass);
+    return new LedgerFuture(new LedgerInteractorBackend({ engineFactory: this.storeEngineFactoryResolver, grants: this.grants }, definition)) as unknown as WaldeLedgerOperations;
   }
 
   userPool<TPoolClass extends WaldeUserPoolClass>(

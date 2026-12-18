@@ -63,7 +63,7 @@ function emptySchemaManifest(): StoreSchemaManifest {
  * interface exports an empty schema and is marked incomplete. A store whose
  * schema is `ANY` returns the empty schema marked complete.
  */
-export function exportStoreSchema(definition: StoreDefinition): ExportedStoreSchema {
+export function exportStoreSchema(definition: Pick<StoreDefinition, 'schemaVersions'>): ExportedStoreSchema {
   const versions = definition.schemaVersions;
   if (versions === null) {
     return Object.freeze({

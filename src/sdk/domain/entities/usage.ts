@@ -70,9 +70,9 @@ export interface UsageSummary {
 }
 
 /** The platform categories a project's statement can carry, as the meter categories name them. */
-export type UsagePlatformCategory = 'storage' | 'egress' | 'apiCompute' | 'project';
+export type UsagePlatformCategory = 'storage' | 'egress' | 'apiCompute' | 'storeStorage' | 'storeRequests' | 'ledgerEntries' | 'project';
 
-/** A unit map: unit name → native integer quantity (`bytes`, `months`, `requests`, `megabyteMilliseconds`). */
+/** A unit map: unit name → native integer quantity (`bytes`, `months`, `requests`, `megabyteMilliseconds`, `readUnits`, `writeUnits`, `entries`). */
 export type UsageQuantities = Readonly<Record<string, number>>;
 
 /** One agent's priced credits in the requested range — inference and compute summed. */

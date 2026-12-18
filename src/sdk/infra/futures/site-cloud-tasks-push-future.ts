@@ -1,3 +1,5 @@
+import path from 'path';
+
 import { Future, Result } from '@/std';
 
 import type { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
@@ -7,6 +9,8 @@ import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-d
 import { PushCloudTasks, PushCloudTasksInput } from '@/sdk/domain/interactors/cloud/push-cloud-tasks';
 import { BundleBuilder, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/adapters/bundle-builder';
 import {
+  listChartFiles,
+  listLedgerFiles,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
@@ -66,6 +70,10 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     const taskFiles = this.taskFilesProvider ? await this.taskFilesProvider() : this.taskFiles;
     const storeFilePaths = await this.resolveStoreFilePaths();
     const userPoolFilePaths = await this.resolveUserPoolFilePaths();
+    // Charts live beside the stores: dev/cloud/src/charts.
+    const chartFilePaths = await listChartFiles(path.join(path.dirname(this.storesDirectoryPath), 'charts'));
+    // Ledgers live beside the stores too: dev/cloud/src/ledgers.
+    const ledgerFilePaths = await listLedgerFiles(path.join(path.dirname(this.storesDirectoryPath), 'ledgers'));
     const presetFilePaths = await this.resolvePresetFilePaths();
     const backend = this.parent.getConfig().backendCommunication;
     const s3ClientFactory = this.parent.getConfig().config.s3ClientFactory;
@@ -86,6 +94,8 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
       taskFiles,
       storeFilePaths,
       userPoolFilePaths,
+      chartFilePaths,
+      ledgerFilePaths,
       ...(presetFilePaths.length > 0 ? { presetFilePaths } : {}),
       storesDirectoryPath: this.storesDirectoryPath,
     };

@@ -119,6 +119,8 @@ describe('EsbuildCloudDescriptorRunner', () => {
     expect(built, 'The SDK dist is stale: run `npm run build:sdk` before this suite').toContain('readStoreModule');
     expect(built).toContain('readTaskDescriptor');
     expect(built).toContain('readUserPoolModule');
+    expect(built).toContain('readChartModule');
+    expect(built).toContain('readLedgerModule');
     expect(built).toContain('readApiPermissions');
     expect(built).toContain('WaldeStore');
     expect(built).toContain('WaldeUserPool');
@@ -141,6 +143,8 @@ describe('EsbuildCloudDescriptorRunner', () => {
       {
         name: 'leads',
         partitionKey: 'email',
+        sortKey: '',
+        indexes: [],
         terminationProtection: true,
         schema: { currentVersion: '', versionCount: 0, jsonSchema: {} },
         exportComplete: true,
@@ -157,6 +161,127 @@ describe('EsbuildCloudDescriptorRunner', () => {
       },
     ]);
     expect(output.taskFiles).toEqual({ 'contact-form': cloud.file('src/tasks/contact-form.ts') });
+  });
+
+  it('reads a chart module of src/charts and a task that grants it', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/charts/italian-gaap.ts': [
+        "import { WaldeChartOfAccounts } from '@walde.ai/sdk';",
+        '',
+        'export class ItalianGaap extends WaldeChartOfAccounts {}',
+        '',
+      ].join('\n'),
+      'src/tasks/open-company.ts': [
+        "import { WaldeApi } from '@walde.ai/sdk';",
+        "import { ItalianGaap } from '../charts/italian-gaap';",
+        '',
+        'export class OpenCompany extends WaldeApi<unknown, unknown> {',
+        '  readonly inputSchema = { safeParse: (input: unknown) => ({ success: true, data: input }) };',
+        '  readonly permissions = [ItalianGaap.grant().manage().read()];',
+        '  async handler(): Promise<unknown> {',
+        '    return undefined;',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [{ filePath: cloud.file('src/tasks/open-company.ts'), sourceKind: 'tasks' }],
+      storeFilePaths: [],
+      chartFilePaths: [cloud.file('src/charts/italian-gaap.ts')],
+      userPoolFilePaths: [],
+      storesDirectoryPath: cloud.storesDir,
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.charts).toEqual([
+      { name: 'italian-gaap', terminationProtection: true, properties: { version: '', jsonSchema: {}, complete: true } },
+    ]);
+    expect(output.tasks[0].permissions).toEqual([{ kind: 'chart', name: 'italian-gaap', capabilities: ['read', 'manage'] }]);
+  });
+
+  it('reads a ledger module of src/ledgers whose chart is a chart of the project, and a task that grants it', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/charts/italian-gaap.ts': [
+        "import { WaldeChartOfAccounts } from '@walde.ai/sdk';",
+        '',
+        'export class ItalianGaap extends WaldeChartOfAccounts {}',
+        '',
+      ].join('\n'),
+      'src/ledgers/books.ts': [
+        "import { WaldeLedger } from '@walde.ai/sdk';",
+        "import { ItalianGaap } from '../charts/italian-gaap';",
+        '',
+        'export class Books extends WaldeLedger {',
+        '  static readonly chart = ItalianGaap;',
+        '}',
+        '',
+      ].join('\n'),
+      'src/tasks/post-invoice.ts': [
+        "import { WaldeApi } from '@walde.ai/sdk';",
+        "import { Books } from '../ledgers/books';",
+        '',
+        'export class PostInvoice extends WaldeApi<unknown, unknown> {',
+        '  readonly inputSchema = { safeParse: (input: unknown) => ({ success: true, data: input }) };',
+        '  readonly permissions = [Books.grant().post().read()];',
+        '  async handler(): Promise<unknown> {',
+        '    return undefined;',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [{ filePath: cloud.file('src/tasks/post-invoice.ts'), sourceKind: 'tasks' }],
+      storeFilePaths: [],
+      chartFilePaths: [cloud.file('src/charts/italian-gaap.ts')],
+      ledgerFilePaths: [cloud.file('src/ledgers/books.ts')],
+      userPoolFilePaths: [],
+      storesDirectoryPath: cloud.storesDir,
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.ledgers).toEqual([{ name: 'books', chart: 'italian-gaap', terminationProtection: true }]);
+    expect(output.tasks[0].permissions).toEqual([{ kind: 'ledger', name: 'books', capabilities: ['read', 'post'] }]);
+  });
+
+  it('reports a ledger whose chart class is not exported by a file of src/charts', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/charts/italian-gaap.ts': [
+        "import { WaldeChartOfAccounts } from '@walde.ai/sdk';",
+        '',
+        'export class ItalianGaap extends WaldeChartOfAccounts {}',
+        '',
+      ].join('\n'),
+      'src/elsewhere/us-gaap.ts': [
+        "import { WaldeChartOfAccounts } from '@walde.ai/sdk';",
+        '',
+        'export class UsGaap extends WaldeChartOfAccounts {}',
+        '',
+      ].join('\n'),
+      'src/ledgers/us-books.ts': [
+        "import { WaldeLedger } from '@walde.ai/sdk';",
+        "import { UsGaap } from '../elsewhere/us-gaap';",
+        '',
+        'export class UsBooks extends WaldeLedger {',
+        '  static readonly chart = UsGaap;',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [],
+      storeFilePaths: [],
+      chartFilePaths: [cloud.file('src/charts/italian-gaap.ts')],
+      ledgerFilePaths: [cloud.file('src/ledgers/us-books.ts')],
+      userPoolFilePaths: [],
+      storesDirectoryPath: cloud.storesDir,
+    });
+
+    expect(output.ledgers).toEqual([]);
+    expect(output.failures).toHaveLength(1);
+    expect(output.failures[0].file).toBe(cloud.file('src/ledgers/us-books.ts'));
+    expect(output.failures[0].message).toMatch(/names the chart class "UsGaap", which is not a chart of the project/);
   });
 
   it('reads a plain WaldeTask of src/tasks as kind task with its triggers, for ReadCloudDescriptor to judge', async () => {
@@ -201,6 +326,8 @@ describe('EsbuildCloudDescriptorRunner', () => {
     });
     expect(output).toEqual({
       stores: [],
+      charts: [],
+      ledgers: [],
       userPools: [],
       tasks: [],
       taskFiles: {},
@@ -428,6 +555,8 @@ describe('EsbuildCloudDescriptorRunner', () => {
       {
         name: 'leads',
         partitionKey: 'customer_id',
+        sortKey: '',
+        indexes: [],
         terminationProtection: true,
         schema: { currentVersion: '', versionCount: 0, jsonSchema: {} },
         exportComplete: true,

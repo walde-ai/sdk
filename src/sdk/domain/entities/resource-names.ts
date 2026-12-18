@@ -33,6 +33,32 @@ export function pascalToKebab(name: string): string {
 }
 
 /**
+ * The full name of the DynamoDB table the platform creates for one chart of
+ * accounts of one site: `<siteId>-chart-<name>`. `packages/api` mirrors it
+ * in `ledger-table-names.ts`, and a parity test transpiles this file on its
+ * own, so the module imports nothing but `sha256-hex`.
+ */
+export function chartTableName(siteId: string, name: string): string {
+  return `${siteId}-chart-${name}`;
+}
+
+/**
+ * The full name of a ledger's journal table: `<siteId>-ledger-<name>-journal`.
+ * `packages/api` mirrors it in `ledger-table-names.ts`, pinned by the parity
+ * test.
+ */
+export function ledgerJournalTableName(siteId: string, name: string): string {
+  return `${siteId}-ledger-${name}-journal`;
+}
+
+/**
+ * The full name of a ledger's balances table: `<siteId>-ledger-<name>-balances`.
+ */
+export function ledgerBalancesTableName(siteId: string, name: string): string {
+  return `${siteId}-ledger-${name}-balances`;
+}
+
+/**
  * The Cognito domain prefix of a federated user pool:
  * `w-<siteId>-<hash8 of the pool name>`, where hash8 is the first eight hex
  * characters of the SHA-256 of the pool name. The API computes the same value

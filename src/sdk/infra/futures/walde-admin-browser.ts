@@ -6,6 +6,8 @@ import { BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
 import { EstimateRepository } from '@/sdk/domain/ports/out/estimate-repository';
 import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
 import { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
+import type { ChartAdminRepository } from '@/sdk/domain/ports/out/chart-admin-repository';
+import type { LedgerAdminRepository } from '@/sdk/domain/ports/out/ledger-admin-repository';
 import { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import type { CloudApiDeploysRepository } from '@/sdk/domain/ports/out/cloud-api-deploys-repository';
 import type { ProjectDeploymentsRepository } from '@/sdk/domain/ports/out/project-deployments-repository';
@@ -55,6 +57,8 @@ export interface WaldeAdminBrowserConfig {
   estimateRepo: EstimateRepository;
   usageRepo: UsageRepository;
   storeAdminRepo: StoreAdminRepository;
+  chartAdminRepo?: ChartAdminRepository;
+  ledgerAdminRepo?: LedgerAdminRepository;
   siteEnvironmentRepo: SiteEnvironmentRepository;
   cloudApiDeploysRepo: CloudApiDeploysRepository;
   projectDeploymentsRepo: ProjectDeploymentsRepository;
@@ -93,6 +97,8 @@ export class WaldeAdminBrowser extends Future<never, never> {
       this.config.siteEnvironmentRepo,
       this.config.siteTaskErrorRepo,
       this.config.cloudApiDeploysRepo,
+      this.config.chartAdminRepo,
+      this.config.ledgerAdminRepo,
     );
   }
 

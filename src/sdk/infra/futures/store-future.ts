@@ -5,12 +5,19 @@ import { WaldeValidationError } from '@/sdk/domain/errors';
 import type { StoreDefinition } from '@/sdk/domain/entities/store-definition';
 import type {
   StoreDocumentOf,
+  StoreIndexNameOf,
   StoreKeyOf,
+  StorePartitionOf,
   StorePutKeyOf,
+  WaldeStoreIndexOperations,
   WaldeStoreOperations,
 } from '@/sdk/domain/ports/in/store-operations';
 import type { IStoreEngine, IStoreEngineFactory } from '@/sdk/domain/ports/out/store-engine';
+import { StoreCreateFuture } from './store-create-future';
 import { StoreDeleteFuture } from './store-delete-future';
+import { StoreIndexFuture, readPartitionValue } from './store-index-future';
+import { StoreQueryFuture } from './store-query-future';
+import { EMPTY_STORE_UPDATE_CHAIN, StoreUpdateFuture } from './store-update-future';
 import { StoreGetFuture } from './store-get-future';
 import { StorePutFuture } from './store-put-future';
 import { StoreScanFuture } from './store-scan-future';
@@ -33,9 +40,10 @@ export interface StoreFutureParams<TStoreClass extends WaldeStoreClass> extends 
 
 /**
  * Navigation future returned by `this.cloud().store(StoreClass)`, bound to
- * the store's definition and the handler's grant set. It exposes the four
- * terminal futures — `put`, `get`, `delete` and `scan` — and validates every
- * key eagerly when the terminal future is created.
+ * the store's definition and the handler's grant set. It exposes the
+ * terminal futures — `put`, `create`, `get`, `delete`, `update`, `scan` and
+ * `query` — and the `index(name)` navigation, and validates every key
+ * eagerly when the terminal future is created.
  */
 export class StoreFuture<TStoreClass extends WaldeStoreClass>
   extends Future<StoreFuture<TStoreClass>, IStoreEngine>
@@ -61,8 +69,44 @@ export class StoreFuture<TStoreClass extends WaldeStoreClass>
    * Resolves to nothing.
    */
   put(document: StoreDocumentOf<TStoreClass> & StorePutKeyOf<TStoreClass>): StorePutFuture {
-    this.definition.validateKey({ [this.definition.partitionKey]: this.keyAttributeOf(document) });
+    this.definition.keyOfDocument(document);
     return new StorePutFuture(this.dependencies, { definition: this.definition, document });
+  }
+
+  /**
+   * Write a document only when no document carries its key. Resolves to
+   * `{ outcome: 'created' }`, or `{ outcome: 'exists' }` with the stored
+   * document unchanged.
+   */
+  create(document: StoreDocumentOf<TStoreClass> & StorePutKeyOf<TStoreClass>): StoreCreateFuture {
+    this.definition.keyOfDocument(document);
+    return new StoreCreateFuture(this.dependencies, { definition: this.definition, document });
+  }
+
+  /**
+   * Update the document a key addresses atomically: chain `.add(...)`,
+   * `.set(...)` and `.when(...)`, then resolve. A missing document is
+   * created unless the condition requires it to exist.
+   */
+  update(key: StoreKeyOf<TStoreClass>): StoreUpdateFuture<StoreDocumentOf<TStoreClass>> {
+    return new StoreUpdateFuture<StoreDocumentOf<TStoreClass>>(this.dependencies, {
+      definition: this.definition,
+      key: this.definition.validateKey(key),
+      chain: EMPTY_STORE_UPDATE_CHAIN,
+    });
+  }
+
+  /** Read one page of one partition of the table, in sort-key order, strongly consistent. */
+  query(partition: StorePartitionOf<TStoreClass>): StoreQueryFuture<StoreDocumentOf<TStoreClass>> {
+    return new StoreQueryFuture<StoreDocumentOf<TStoreClass>>(this.dependencies, {
+      definition: this.definition,
+      partitionValue: readPartitionValue(this.definition, this.definition.partitionKey, partition, 'the store'),
+    });
+  }
+
+  /** Reach one of the store's indexes, refused on the spot when the store declares no index of that name. */
+  index<TIndex extends StoreIndexNameOf<TStoreClass>>(name: TIndex): WaldeStoreIndexOperations<TStoreClass, TIndex> {
+    return new StoreIndexFuture<StoreDocumentOf<TStoreClass>>(this.dependencies, { definition: this.definition, index: name }) as unknown as WaldeStoreIndexOperations<TStoreClass, TIndex>;
   }
 
   /** Read the document a key addresses; resolves to an `Option` of it, `none` when the key does not exist. */
@@ -82,16 +126,8 @@ export class StoreFuture<TStoreClass extends WaldeStoreClass>
 
   async resolve(): Promise<Result<never, WaldeValidationError>> {
     return err(new WaldeValidationError(
-      `Store "${this.definition.name}" is reached through one of its operations: call .put(document), .get(key), .delete(key) or .scan() and resolve the future that returns.`,
+      `Store "${this.definition.name}" is reached through one of its operations: call .put(document), .create(document), .get(key), .delete(key), .update(key), .scan(), .query(partition) or .index(name).query(partition) and resolve the future that returns.`,
       { store: this.definition.name },
     ));
-  }
-
-  /** The raw key attribute of a `put` document, for the eager key validation; a document that is no object carries none. */
-  private keyAttributeOf(document: unknown): unknown {
-    if (typeof document !== 'object' || document === null || Array.isArray(document)) {
-      return undefined;
-    }
-    return (document as Record<string, unknown>)[this.definition.partitionKey];
   }
 }
