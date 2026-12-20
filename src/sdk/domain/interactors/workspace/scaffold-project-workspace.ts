@@ -3,6 +3,7 @@ import * as path from 'path';
 import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 import { EnsureApiRegistry } from '@/sdk/domain/interactors/workspace/ensure-api-registry';
 import { ZOD_VERSION_RANGE } from '@/sdk/domain/interactors/workspace/scaffold-task';
+import { WALDE_SDK_VERSION } from '@/sdk/version';
 import { Result, ok, err } from '@/std';
 
 const CLOUD_TSCONFIG_CONTENT = JSON.stringify(
@@ -31,8 +32,10 @@ const CLOUD_PACKAGE_JSON_CONTENT = JSON.stringify(
     // `walde init` installs this package and writes its lockfile, and a later
     // edit to `dependencies` would leave that lockfile out of sync, which
     // makes the `npm ci` of `walde push` fail.
+    // The SDK pins its own version, as dev/ui does: a stable CLI writes its
+    // stable release, a dev CLI its dev prerelease, never a floating tag.
     dependencies: {
-      '@walde.ai/sdk': 'latest',
+      '@walde.ai/sdk': WALDE_SDK_VERSION,
       zod: ZOD_VERSION_RANGE,
     },
     // Tasks run on the Node.js 22 Lambda runtime, so the type declarations
@@ -108,8 +111,8 @@ function buildUiPackageJsonContent(): string {
       dependencies: {
         vue: '3.5.34',
         'vue-router': '5.7.1',
-        '@walde.ai/sdk': '0.4.0',
-        '@walde.ai/vue': '0.4.0',
+        '@walde.ai/sdk': WALDE_SDK_VERSION,
+        '@walde.ai/vue': WALDE_SDK_VERSION,
       },
       devDependencies: {
         vite: '8.0.12',

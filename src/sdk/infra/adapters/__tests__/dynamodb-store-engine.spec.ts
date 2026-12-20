@@ -272,12 +272,22 @@ describe('DynamoDBStoreEngine: create, update, query', () => {
     expect(client.sent[1].input).toMatchObject({ KeyConditionExpression: '#n0 = :v0', ExclusiveStartKey: { number: 'A-1', customerId: 'c', invoiceId: 'i' } });
   });
 
-  it('resolves a query of a backfilling index to WaldeStoreIndexNotReadyError, and an unknown index to an engine error', async () => {
+  it('resolves a query of an index still being built to WaldeStoreIndexNotReadyError, and an unknown index to an engine error', async () => {
     const client = new StubDocumentClient();
-    client.respond = (): unknown => Promise.reject(Object.assign(new Error('Cannot read from backfilling global secondary index: byStatus'), { name: 'ValidationException' }));
+    // The live answer of the service to a query on an index that is still
+    // CREATING, worded as one on an index the table does not have (pipeline
+    // executions 1a389cde to 583ea03d; the contract suite pins the wording).
+    client.respond = (): unknown => Promise.reject(Object.assign(new Error('The table does not have the specified index: byStatus'), { name: 'ValidationException' }));
     const notReady = (await invoicesEngine(client).query({ index: 'byStatus', partitionValue: 'issued' })).unwrapErr();
     expect(notReady).toBeInstanceOf(WaldeStoreIndexNotReadyError);
     expect(notReady.details).toMatchObject({ store: 'invoices', index: 'byStatus' });
+    expect(notReady.message).toContain('the index "byStatus" is still being built');
+
+    // A validation failure of another kind stays an engine error.
+    client.respond = (): unknown => Promise.reject(Object.assign(new Error('Query condition missed key schema element: status'), { name: 'ValidationException' }));
+    const refused = (await invoicesEngine(client).query({ index: 'byStatus', partitionValue: 'issued' })).unwrapErr();
+    expect(refused).toBeInstanceOf(WaldeStoreEngineError);
+    expect(refused).not.toBeInstanceOf(WaldeStoreIndexNotReadyError);
 
     const unknown = (await invoicesEngine(client).query({ index: 'byNothing', partitionValue: 'x' })).unwrapErr();
     expect(unknown).toBeInstanceOf(WaldeStoreEngineError);

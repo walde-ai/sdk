@@ -78,14 +78,20 @@ function errorName(error: unknown): string {
 }
 
 /**
- * Whether a query failed because its index is still being built: DynamoDB
- * answers a `ValidationException` saying it cannot read from a backfilling
- * index.
+ * Whether a query failed because its index is still being built. DynamoDB
+ * words that refusal as it words a query on an index the table does not
+ * have: a `ValidationException` reading `The table does not have the
+ * specified index: <name>`. Four live runs answered this one shape about a
+ * second after the `UpdateTable` that started the build (pipeline
+ * executions `1a389cde` to `583ea03d`; the contract suite pins the
+ * wording, and the mock answers it). The engine refuses an index the store
+ * does not declare before it sends, so the answer concerns the declared
+ * index, which the table does not have yet.
  */
 export function isIndexNotReadyError(error: unknown): boolean {
   return errorName(error) === 'ValidationException'
     && error instanceof Error
-    && /backfilling/i.test(error.message);
+    && /^The table does not have the specified index: /.test(error.message);
 }
 
 export interface ToStoreEngineErrorInput {

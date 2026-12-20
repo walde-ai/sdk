@@ -5,6 +5,7 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { FileSystemScaffoldingRepo } from '@/sdk/infra/adapters/filesystem/file-system-scaffolding-repo';
+import { WALDE_SDK_VERSION } from '@/sdk/version';
 import { ScaffoldProjectWorkspace } from '../workspace/scaffold-project-workspace';
 
 let workspaceRoot: string;
@@ -46,5 +47,18 @@ describe('ScaffoldProjectWorkspace cloud package', () => {
     ) as { compilerOptions: { types?: string[] } };
     const types = tsconfig.compilerOptions.types;
     expect(types === undefined || types.includes('node')).toBe(true);
+  });
+
+  it('pins @walde.ai/sdk at the version of the SDK that writes it, never latest', async () => {
+    const result = await new ScaffoldProjectWorkspace(new FileSystemScaffoldingRepo()).execute({
+      targetPath: workspaceRoot,
+    });
+    expect(result.isOk()).toBe(true);
+
+    const cloud = fs.readFileSync(path.join(workspaceRoot, 'dev/cloud/package.json'), 'utf8');
+    const ui = fs.readFileSync(path.join(workspaceRoot, 'dev/ui/package.json'), 'utf8');
+    expect((JSON.parse(cloud) as { dependencies: Record<string, string> }).dependencies['@walde.ai/sdk']).toBe(WALDE_SDK_VERSION);
+    expect(cloud).not.toContain('latest');
+    expect(ui).not.toContain('latest');
   });
 });

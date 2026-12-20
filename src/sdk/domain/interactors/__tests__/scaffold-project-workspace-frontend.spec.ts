@@ -5,9 +5,12 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { FileSystemScaffoldingRepo } from '@/sdk/infra/adapters/filesystem/file-system-scaffolding-repo';
+import { WALDE_SDK_VERSION } from '@/sdk/version';
 import { ScaffoldProjectWorkspace } from '../workspace/scaffold-project-workspace';
 
-const EXPECTED_WALDE_VERSION = '0.4.0';
+// The scaffold pins the clients of the SDK that writes it: a stable CLI
+// writes its stable version, a dev CLI its dev version.
+const EXPECTED_WALDE_VERSION = WALDE_SDK_VERSION;
 const EXPECTED_VUE_ROUTER_VERSION = '5.7.1';
 
 let workspaceRoot: string;

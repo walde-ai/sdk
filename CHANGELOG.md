@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/accelerates-it/walde/compare/v0.7.0...v0.8.0) (2026-12-18)
+
+
+### Features
+
+* publish dev prereleases on every pipeline run and pin deployed clients to them ([#1841](https://github.com/accelerates-it/walde/issues/1841)) ([f9f449b](https://github.com/accelerates-it/walde/commit/f9f449bb2c5a8b0ead72a3cba57570202b717a3d))
+
+
+### Bug Fixes
+
+* **contracts,sdk,api,docs:** the pipeline stops waiting on a DynamoDB index build, and a building index answers the not-ready error the SDK reads (pipeline 583ea03d) ([#1839](https://github.com/accelerates-it/walde/issues/1839)) ([17b8009](https://github.com/accelerates-it/walde/commit/17b80095b86abe4b1727b8d4bff6f98c6dce6541))
+
 ## [0.7.0](https://github.com/accelerates-it/walde/compare/v0.6.0...v0.7.0) (2026-12-17)
 
 
