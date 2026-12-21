@@ -1,4 +1,10 @@
 /**
+ * The envelope of the bus. This module imports nothing: a parity test in
+ * the API transpiles and evaluates it alone to pin that the platform and the
+ * SDK agree on every constant below.
+ */
+
+/**
  * The canonical event-envelope version. Decoupled from any release date: it
  * denotes the envelope *format* version, introduced by the first version of
  * the notification bus.
@@ -6,10 +12,41 @@
 export const EVENT_ENVELOPE_VERSION = '2026-06-22';
 
 /**
- * The single operation type supported by the first version of the bus.
+ * The single operation type the notification bus published first.
  * Dispatchers route on this string.
  */
 export const NOTIFICATION_ADMIN_OP = 'notification.admin';
+
+/**
+ * The op prefix of every notification on the bus. The local publisher routes
+ * by it — a notification is logged, anything else is an application event —
+ * and the subscription of the control plane filters on it.
+ */
+export const NOTIFICATION_OP_PREFIX = 'notification.';
+
+/**
+ * The op of the tick EventBridge Scheduler puts on a Task's schedule queue
+ * (spec `issues/2026-12-15-scheduled-event-triggers`, part 2). It is the
+ * platform's own event, reserved beside the notifications, and never an
+ * application event name.
+ */
+export const SCHEDULE_TICK_OP = 'walde.schedule.tick';
+
+/**
+ * The target prefix of an envelope that concerns a site: `site:<siteId>` is
+ * the target of every schedule tick and of every event a Task publishes.
+ */
+export const SITE_TARGET_PREFIX = 'site:';
+
+/**
+ * The message attribute that marks a record as the readiness probe of the
+ * event triggers (part 3), never an invocation: its value is the nonce the
+ * deploy reads back from the dead-letter queue.
+ */
+export const WALDE_PROBE_ATTRIBUTE = 'WaldeProbe';
+
+/** The largest serialized `data` an envelope carries: a static input or an event payload. */
+export const EVENT_DATA_MAX_BYTES = 64 * 1024;
 
 /**
  * The op-specific payload for `notification.admin`: a titled, bodied message
@@ -27,17 +64,60 @@ export interface NotificationAdminData {
 export type NotificationData = NotificationAdminData;
 
 /**
- * The event envelope published to a `{siteId}-events` topic.
+ * The payload of an application event: a JSON object whose shape the
+ * event's schema alone decides. The publisher validates it against that
+ * schema before it reaches the bus, every subscriber validates it again on
+ * arrival, and the platform never reads it.
+ */
+export type ApplicationEventData = Readonly<Record<string, unknown>>;
+
+/**
+ * What names the publisher of an application event: the task whose
+ * execution is active, `cli` under `walde event emit`, or `external`
+ * outside any execution.
+ */
+export const EXTERNAL_EVENT_SOURCE = 'external';
+
+/**
+ * The event envelope published to a `{siteId}-events` topic, and the one a
+ * schedule tick or an application event is written to a Task's queue with.
  *
- * All four fields are required. `version` is {@link EVENT_ENVELOPE_VERSION},
- * `op` is an operation type string, `target` is a destination string, and
- * `data` is the op-specific payload object.
+ * The four original fields are required. `version` is
+ * {@link EVENT_ENVELOPE_VERSION}, `op` is an operation type string, `target`
+ * is a destination string, and `data` is the op-specific payload object.
+ *
+ * Three fields are optional and additive under the `2026-06-22` version: a
+ * notification envelope may carry them or not, and a schedule tick or an
+ * application event carries all three. `id` identifies the publication (the
+ * Scheduler execution id of a tick, the publisher's event id of an event), so
+ * a handler keeps itself idempotent with it; `time` is the instant it names,
+ * in ISO 8601; `source` names what produced it, the id of the schedule
+ * trigger, the publishing task's name, `cli`, or `external`.
  */
 export interface WaldeCloudEventEnvelope {
   version: string;
   op: string;
   target: string;
-  data: NotificationData;
+  data: NotificationData | ApplicationEventData;
+  readonly id?: string;
+  readonly time?: string;
+  readonly source?: string;
+}
+
+/** What builds an application event: the site, the event's name and payload, the publication's id and instant, and what published it. */
+export interface ApplicationEventParams {
+  /** The site the event belongs to; the envelope targets `site:<siteId>`. */
+  readonly siteId: string;
+  /** The event name, which the publisher set as the SNS `op` attribute and a subscription filters on. */
+  readonly name: string;
+  /** The payload, as the event's schema parsed it. */
+  readonly data: ApplicationEventData;
+  /** The id the publisher minted for this publication, a UUID v4. */
+  readonly id: string;
+  /** The publication instant, ISO 8601. */
+  readonly time: string;
+  /** What published the event: a task's name, `cli`, or `external`. */
+  readonly source: string;
 }
 
 /**
@@ -67,6 +147,32 @@ export class WaldeCloudEvent {
       op: NOTIFICATION_ADMIN_OP,
       target: `tenant:${params.tenantId}`,
       data: { title: params.title, body: params.body },
+    });
+  }
+
+  /**
+   * Build the envelope of an application event a Task publishes: the name
+   * as `op`, the site as the target, the payload as `data`, and the three
+   * additive fields every event carries. The name's rule is applied where
+   * the definition is built (`WaldeEvent.define`) and again where a record
+   * is delivered; this module imports nothing, so a parity test can
+   * evaluate it alone, and it checks the two structural invariants only.
+   */
+  static forApplication(params: ApplicationEventParams): WaldeCloudEvent {
+    if (params.siteId === '') {
+      throw new Error('siteId is required for an application event');
+    }
+    if (typeof params.data !== 'object' || params.data === null || Array.isArray(params.data)) {
+      throw new Error(`The payload of the event "${params.name}" is not a plain object.`);
+    }
+    return new WaldeCloudEvent({
+      version: EVENT_ENVELOPE_VERSION,
+      op: params.name,
+      target: `${SITE_TARGET_PREFIX}${params.siteId}`,
+      id: params.id,
+      time: params.time,
+      source: params.source,
+      data: params.data,
     });
   }
 

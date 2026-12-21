@@ -11,6 +11,7 @@ import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-p
 import type {
   CloudChartDescriptor,
   CloudDescriptor,
+  CloudFilesDescriptor,
   CloudLedgerDescriptor,
   CloudDescriptorRunInput,
   CloudDescriptorRunOutput,
@@ -21,8 +22,18 @@ import type {
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { validateCloudPermissions } from './validate-cloud-permissions';
 
-const ENVIRONMENT_KINDS: readonly string[] = Object.freeze(['variable', 'secret']);
+/** The trigger an `api` task declares exactly one of, and a plain task none of. */
 const HTTP_API_TRIGGER_KIND = 'http-api';
+
+/** The plain task\'s refusal: its wording names the two ways out. */
+function plainTaskWithoutTrigger(file: string): WaldeConfigurationError {
+  return new WaldeConfigurationError(
+    `The task file "${file}" declares a task of kind "task" with no trigger; declare one with WaldeTrigger.schedule(...) or WaldeTrigger.event(...), or extend WaldeApi to serve it over HTTP.`,
+    { file },
+  );
+}
+
+const ENVIRONMENT_KINDS: readonly string[] = Object.freeze(['variable', 'secret']);
 
 function byName(left: { name: string }, right: { name: string }): number {
   if (left.name === right.name) {
@@ -91,7 +102,7 @@ function environmentKindConflict(
  * authoring surface with a message naming the file, resolves the project's
  * default user pool, and checks what only the whole descriptor can show:
  * that every module loaded, that no two files name one task, that every task
- * is deployable today, that every grant names a store or pool the project
+ * is deployable, that every grant names a store or pool the project
  * defines with capabilities it allows, and that two tasks declaring one
  * environment name agree on its kind. Every list comes back sorted by name.
  */
@@ -126,6 +137,8 @@ export class ReadCloudDescriptor {
     this.assertUniqueChartNames(rawCharts);
     const rawLedgers = output.ledgers ?? [];
     this.assertLedgers(rawLedgers, rawCharts);
+    const rawFiles = output.files ?? [];
+    this.assertUniqueFileStoreNames(rawFiles);
     validateCloudPermissions(
       output.stores,
       output.tasks.map((task) => ({
@@ -136,6 +149,7 @@ export class ReadCloudDescriptor {
       rawPools,
       rawCharts,
       rawLedgers,
+      rawFiles,
     );
     this.assertEnvironmentKinds(output);
 
@@ -149,6 +163,13 @@ export class ReadCloudDescriptor {
       name: ledger.name,
       chart: ledger.chart,
       terminationProtection: ledger.terminationProtection,
+    })));
+    const files: readonly CloudFilesDescriptor[] = Object.freeze([...rawFiles].sort(byName).map((store) => Object.freeze({
+      name: store.name,
+      access: store.access,
+      accept: Object.freeze([...store.accept]),
+      maxSizeBytes: store.maxSizeBytes,
+      terminationProtection: store.terminationProtection,
     })));
     const userPools: readonly CloudUserPoolDescriptor[] = Object.freeze(
       [...rawPools]
@@ -213,7 +234,7 @@ export class ReadCloudDescriptor {
         .sort((left, right) => byName({ name: left.pool }, { name: right.pool }))
         .map((pool) => Object.freeze({ ...pool })),
     );
-    return Object.freeze({ stores, charts, ledgers, userPools, tasks, warnings, presetApis, presetUserPools });
+    return Object.freeze({ stores, charts, ledgers, files, userPools, tasks, warnings, presetApis, presetUserPools });
   }
 
   /**
@@ -231,6 +252,24 @@ export class ReadCloudDescriptor {
         );
       }
       seen.add(chart.name);
+    }
+  }
+
+  /**
+   * Two file store files cannot name one file store: a store is one prefix
+   * of the site's files bucket named after it. Files of one directory never
+   * collide, so this guards runners that return descriptors directly.
+   */
+  private assertUniqueFileStoreNames(files: readonly CloudFilesDescriptor[]): void {
+    const seen = new Set<string>();
+    for (const store of files) {
+      if (seen.has(store.name)) {
+        throw new WaldeConfigurationError(
+          `Two file store files declare the file store "${store.name}"; a file store name is the name of its file under dev/cloud/src/files and belongs to one file.`,
+          { name: store.name },
+        );
+      }
+      seen.add(store.name);
     }
   }
 
@@ -307,25 +346,28 @@ export class ReadCloudDescriptor {
   }
 
   /**
-   * Only an API task, reached over HTTP, is deployable today. A plain task
-   * — one that declares no trigger, or a trigger the platform does not
-   * serve — is refused by name, with where reusable classes belong instead.
+   * What is deployable: an `api` task declares exactly one `http-api`
+   * trigger, and a plain task at least one trigger and none of the HTTP
+   * kind, since it is never reached over HTTP. A plain task without a
+   * trigger is refused by name, with where its trigger or its reusable
+   * classes belong instead.
    */
   private assertDeployable(output: CloudDescriptorRunOutput): void {
     for (const task of output.tasks) {
       const file = this.fileOf(output, task);
-      if (task.kind !== 'api') {
-        throw new WaldeConfigurationError(
-          `The task file "${file}" declares a task of kind "${String(task.kind)}", which cannot be deployed today: only an API task is, reached over HTTP. Extend WaldeApi to serve it at /_walde/api/${task.name}, or move a reusable class out of the tasks directory, under dev/cloud/src/domain or dev/cloud/src/infra.`,
-          { file, name: task.name },
-        );
+      if (task.kind === 'api') {
+        const httpTriggers = task.triggers.filter((trigger) => trigger.kind === HTTP_API_TRIGGER_KIND);
+        if (task.triggers.length !== 1 || httpTriggers.length !== 1) {
+          throw new WaldeConfigurationError(
+            `The API task file "${file}" must declare exactly one HTTP trigger, \`readonly triggers = [WaldeTrigger.httpApi()]\`; received ${task.triggers.map((trigger) => `"${trigger.kind}"`).join(', ') || 'none'}.`,
+            { file, name: task.name },
+          );
+        }
+        continue;
       }
       const httpTriggers = task.triggers.filter((trigger) => trigger.kind === HTTP_API_TRIGGER_KIND);
-      if (task.triggers.length !== 1 || httpTriggers.length !== 1) {
-        throw new WaldeConfigurationError(
-          `The API task file "${file}" must declare exactly one HTTP trigger, \`readonly triggers = [WaldeTrigger.httpApi()]\`; received ${task.triggers.map((trigger) => `"${trigger.kind}"`).join(', ') || 'none'}.`,
-          { file, name: task.name },
-        );
+      if (task.triggers.length === 0 || httpTriggers.length > 0) {
+        throw plainTaskWithoutTrigger(file);
       }
     }
   }

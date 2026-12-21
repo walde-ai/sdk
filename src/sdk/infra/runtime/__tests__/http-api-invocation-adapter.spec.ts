@@ -307,3 +307,25 @@ describe('HttpApiInvocationAdapter.complete', () => {
     }
   });
 });
+
+/** The registry asks the HTTP adapter first, so it must leave a record of an AWS event to the adapter of its trigger (spec issues/2026-12-15-scheduled-event-triggers, part 1). */
+describe('HttpApiInvocationAdapter.canHandle beside the AWS event records', () => {
+  it('claims a bare { body } object, as before', () => {
+    expect(new HttpApiInvocationAdapter().canHandle({ body: '{"a":1}' })).toBe(true);
+  });
+
+  it('claims no record of an AWS event, though a record carries a body too: SQS, and any other source that names itself', () => {
+    const adapter = new HttpApiInvocationAdapter();
+    const record = { messageId: 'm', body: '{"a":1}', eventSource: 'aws:sqs', eventSourceARN: 'arn:aws:sqs:eu-central-1:1:q' };
+
+    expect(adapter.canHandle(record)).toBe(false);
+    expect(adapter.canHandle({ ...record, eventSource: 'aws:dynamodb' })).toBe(false);
+    expect(isApiGatewayV2Event(record)).toBe(false);
+  });
+
+  it('still claims an API Gateway v2 event and a dev-server route event', () => {
+    const adapter = new HttpApiInvocationAdapter();
+    expect(adapter.canHandle({ version: '2.0', routeKey: 'POST /x', body: '{}' })).toBe(true);
+    expect(adapter.canHandle({ requestContext: { http: { method: 'GET' } }, body: '{}' })).toBe(true);
+  });
+});

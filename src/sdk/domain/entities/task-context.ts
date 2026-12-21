@@ -2,6 +2,7 @@ import type { Result } from '@/std';
 
 import type { NotificationTarget } from './notification-target';
 import type { WaldeCloudEventEnvelope } from './walde-cloud-event';
+import type { WaldeEventDefinition } from './walde-event';
 import type { BaseTriggerSource, HttpApiTriggerSource, TaskInvocationEvent, TaskTriggerSource } from './task-invocation';
 
 /**
@@ -57,6 +58,17 @@ export interface ITaskEventChain {
 }
 
 /**
+ * The application events of the site. `.emit(definition, payload)`
+ * validates the payload against the event's schema at once — a refusal
+ * throws `WaldeValidationError` naming the event — and yields the terminal
+ * future, whose `resolve()` answers whether the site's topic accepted the
+ * event and nothing about its subscribers.
+ */
+export interface ITaskEvents {
+  emit<TPayload>(definition: WaldeEventDefinition<TPayload>, payload: TPayload): ITaskPublishResolution;
+}
+
+/**
  * The outbound surface of a running Task: the site's event bus. `WaldeCloud`,
  * the entity `MakeWaldeCloud()` returns, implements it, so `context.cloud`
  * offers the documented chains unchanged. Stores and user pools are reached
@@ -65,6 +77,7 @@ export interface ITaskEventChain {
 export interface ITaskCloud {
   notification(params: { title: string; body: string }): ITaskNotificationChain;
   event(envelope: WaldeCloudEventEnvelope): ITaskEventChain;
+  events(): ITaskEvents;
 }
 
 /**
@@ -72,7 +85,7 @@ export interface ITaskCloud {
  * that caused it, a logger, and the outbound cloud surface. The runtime
  * binds one frozen context per invocation and tears it down afterwards.
  */
-export interface TaskContext<TSource extends BaseTriggerSource<string> = TaskTriggerSource> {
+export interface TaskContext<TSource extends BaseTriggerSource<string, unknown> = TaskTriggerSource> {
   readonly execution: TaskExecution;
   readonly event: TaskInvocationEvent<TSource>;
   readonly logger: ITaskLogger;

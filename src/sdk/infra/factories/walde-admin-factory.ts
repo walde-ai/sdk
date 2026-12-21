@@ -1,3 +1,5 @@
+import { HttpSiteFilesRepository } from '@/sdk/infra/adapters/repositories/http-site-files-repo';
+import { NodeSiteFileTransfer } from '@/sdk/infra/adapters/files/node-site-file-transfer';
 import { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
@@ -19,6 +21,9 @@ import { HttpShareRepository } from '@/sdk/infra/adapters/repositories/http-shar
 import { HttpProfileRepository } from '@/sdk/infra/adapters/repositories/http-profile-repo';
 import { HttpSessionContextRepository } from '@/sdk/infra/adapters/repositories/http-session-context-repo';
 import { HttpUsageRepository } from '@/sdk/infra/adapters/repositories/http-usage-repo';
+import { HttpBillingRepository } from '@/sdk/infra/adapters/repositories/http-billing-repo';
+import { HttpAutoTopUpRepository } from '@/sdk/infra/adapters/repositories/http-auto-top-up-repo';
+import { HttpBillingStandingRepository } from '@/sdk/infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from '@/sdk/infra/adapters/repositories/http-store-admin-repo';
 import { HttpChartAdminRepository } from '@/sdk/infra/adapters/repositories/http-chart-admin-repo';
 import { HttpLedgerAdminRepository } from '@/sdk/infra/adapters/repositories/http-ledger-admin-repo';
@@ -76,8 +81,12 @@ export class WaldeAdminFactory {
     const profileRepo = new HttpProfileRepository(apiClient);
     const sessionContextRepo = new HttpSessionContextRepository(apiClient);
     const usageRepo = new HttpUsageRepository(apiClient);
+    const billingRepo = new HttpBillingRepository(apiClient);
+    const autoTopUpRepo = new HttpAutoTopUpRepository(apiClient);
+    const billingStandingRepo = new HttpBillingStandingRepository(apiClient);
     const storeAdminRepo = new HttpStoreAdminRepository(apiClient);
     const chartAdminRepo = new HttpChartAdminRepository(apiClient);
+    const siteFilesRepo = new HttpSiteFilesRepository(apiClient);
     const ledgerAdminRepo = new HttpLedgerAdminRepository(apiClient);
     const siteEnvironmentRepo = new HttpSiteEnvironmentRepository(apiClient);
     const cloudApiDeploysRepo = new HttpCloudApiDeploysRepository(apiClient);
@@ -136,8 +145,13 @@ export class WaldeAdminFactory {
       profileRepo,
       sessionContextRepo,
       usageRepo,
+      billingRepo,
+      autoTopUpRepo,
+      billingStandingRepo,
       storeAdminRepo,
       chartAdminRepo,
+      siteFilesRepo,
+      siteFileTransfer: new NodeSiteFileTransfer(),
       ledgerAdminRepo,
       siteEnvironmentRepo,
       cloudApiDeploysRepo,

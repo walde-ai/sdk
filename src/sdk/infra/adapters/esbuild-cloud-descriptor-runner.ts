@@ -72,6 +72,7 @@ function buildEntrySource(input: {
   storeFilePaths: readonly string[];
   chartFilePaths: readonly string[];
   ledgerFilePaths: readonly string[];
+  fileFilePaths: readonly string[];
   userPoolFilePaths: readonly string[];
   presetFilePaths: readonly string[];
   taskFilePaths: readonly CloudTaskSourceFile[];
@@ -80,7 +81,7 @@ function buildEntrySource(input: {
   const lines: string[] = [
     `const sdk = require(${quote(input.sdkEntryPath)});`,
     "const fs = require('node:fs');",
-    'const output = { stores: [], charts: [], ledgers: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
+    'const output = { stores: [], charts: [], ledgers: [], files: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
     'const loadedChartClasses = [];',
     'const loadedUserPoolDefs = [];',
     'const seenStoreClasses = new Set();',
@@ -136,6 +137,21 @@ function buildEntrySource(input: {
       '  try {',
       `    const namespace = require(${quote(filePath)});`,
       `    output.ledgers.push(sdk.readLedgerModule(namespace, ${quote(filePath)}, loadedChartClasses));`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  input.fileFilePaths.forEach((filePath, index): void => {
+    const loader = `loadFiles${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    output.files.push(sdk.readFilesModule(namespace, ${quote(filePath)}));`,
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
       '  }',
@@ -382,6 +398,7 @@ function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDesc
     stores: candidate.stores,
     charts: Array.isArray(candidate.charts) ? candidate.charts : [],
     ledgers: Array.isArray(candidate.ledgers) ? candidate.ledgers : [],
+    files: Array.isArray(candidate.files) ? candidate.files : [],
     userPools: candidate.userPools,
     tasks: candidate.tasks,
     taskFiles: candidate.taskFiles as Record<string, string>,
@@ -424,6 +441,7 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         storeFilePaths: input.storeFilePaths,
         chartFilePaths: input.chartFilePaths ?? [],
         ledgerFilePaths: input.ledgerFilePaths ?? [],
+        fileFilePaths: input.fileFilePaths ?? [],
         userPoolFilePaths: input.userPoolFilePaths,
         presetFilePaths: input.presetFilePaths ?? [],
         taskFilePaths: input.taskFilePaths,

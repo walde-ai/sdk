@@ -78,11 +78,12 @@ describe('WaldeHandlerCloud and the handler-cloud binding', () => {
       [LeadsStore.grant().read(), UsersUserPool.grant().read()],
       'GrantingApi',
     );
-    const cloud = new WaldeHandlerCloud(
+    const cloud = new WaldeHandlerCloud({
       grants,
-      (): never => null as never,
-      (): never => null as never,
-    );
+      storeEngineFactory: (): never => null as never,
+      userPoolAdminEngineFactory: (): never => null as never,
+      filesEngineFactory: (): never => null as never, filesTargetSigner: (): never => null as never, logger: (): never => null as never,
+    });
 
     const store = cloud.store(LeadsStore);
     expect(store).toBeInstanceOf(StoreFuture);

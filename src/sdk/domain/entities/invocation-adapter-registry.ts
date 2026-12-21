@@ -7,7 +7,7 @@ import type { BaseTriggerSource, TaskTriggerSource } from './task-invocation';
  * trigger kind never belong to one registry.
  */
 export class InvocationAdapterRegistry<
-  TSource extends BaseTriggerSource<string> = TaskTriggerSource,
+  TSource extends BaseTriggerSource<string, unknown> = TaskTriggerSource,
   TCompletion = unknown,
   TCompletionMeta = unknown,
 > {

@@ -14,7 +14,7 @@ vi.mock('@/sdk/domain/interactors/cloud/push-cloud-tasks', () => {
     PushCloudTasks: class {
       async execute(input: PushCloudTasksInput): Promise<unknown> {
         capturedInputs.push(input);
-        return ok({ created: [], updated: [], deleted: [], warnings: [], unconfiguredRequired: [] });
+        return ok({ created: [], updated: [], deleted: [], warnings: [], unconfiguredRequired: [], triggerSummary: [] });
       }
     },
   };
@@ -87,6 +87,7 @@ describe('SiteCloudTasksFuture', () => {
       userPoolFilePaths: [],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     }]);
   });
@@ -110,6 +111,7 @@ describe('SiteCloudTasksFuture', () => {
       userPoolFilePaths: [],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     }]);
   });
@@ -159,6 +161,7 @@ describe('SiteCloudApiFuture.directory', () => {
       userPoolFilePaths: [project.pathOf('user-pools/users.ts')],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: stores,
     }]);
   });
@@ -180,6 +183,7 @@ describe('SiteCloudApiFuture.directory', () => {
       userPoolFilePaths: [],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: stores,
     });
   });
@@ -199,6 +203,7 @@ describe('SiteCloudApiFuture.directory', () => {
       userPoolFilePaths: [],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     });
   });
@@ -239,6 +244,7 @@ describe('SiteCloudApiFuture.file', () => {
       userPoolFilePaths: [project.pathOf('user-pools/users.ts')],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
     }]);
   });

@@ -58,6 +58,7 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
   it('maps requestedAt, finishedAt and changes when the platform sends them (#1784)', async () => {
     const changes = {
       tasksDeployed: 4, tasksDeleted: 0, storesCreated: 1, storesUpdated: 0, storesDeleted: 0,
+      fileStoresCreated: 2, fileStoresUpdated: 0, fileStoresDeleted: 1,
       userPoolsCreated: 0, userPoolsUpdated: 1, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 1, authorizersDeleted: 0,
     };
     const backend: BackendCommunication = {
@@ -71,6 +72,26 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
 
     await expect(new WriterApiCloudApiDeployStatusRepo(backend).read(INPUT)).resolves.toEqual({
       deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', finishedAt: '2026-12-16T09:58:21.540Z', changes,
+    });
+  });
+
+  it('reads a count an older platform omits, or sends in another shape, as 0, and a decimal string as its number', async () => {
+    const backend: BackendCommunication = {
+      get: vi.fn(async () => ({ deploy: {
+        deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z',
+        changes: { tasksDeployed: 2, storesCreated: '3', fileStoresCreated: 'two', fileStoresUpdated: -1, fileStoresDeleted: 1.5 },
+      } })),
+      post: vi.fn(),
+      put: vi.fn(),
+      delete: vi.fn(),
+    };
+
+    const status = await new WriterApiCloudApiDeployStatusRepo(backend).read(INPUT);
+
+    expect(status.changes).toEqual({
+      tasksDeployed: 2, tasksDeleted: 0, storesCreated: 3, storesUpdated: 0, storesDeleted: 0,
+      fileStoresCreated: 0, fileStoresUpdated: 0, fileStoresDeleted: 0,
+      userPoolsCreated: 0, userPoolsUpdated: 0, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 0, authorizersDeleted: 0,
     });
   });
 

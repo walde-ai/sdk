@@ -4,7 +4,8 @@ import { Result, err, ok } from '@/std';
 
 import { buildCloudApiAuthSummary } from '@/sdk/domain/entities/cloud-api-auth-summary';
 import type { EnvironmentEntryKind } from '@/sdk/domain/entities/environment';
-import { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
+import { CloudDeployResult, type CloudDeployTriggerSummaryRow } from '@/sdk/domain/entities/cloud-deploy-result';
+import { describeSchedule } from '@/sdk/domain/entities/schedule';
 import { WaldeError, WaldeUnexpectedError } from '@/sdk/domain/errors';
 import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
@@ -13,6 +14,7 @@ import type {
   CloudPresetApiSource,
   CloudTaskDescriptor,
   CloudTaskSourceFile,
+  CloudTaskTriggerDescriptor,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
@@ -42,6 +44,8 @@ export interface PushCloudTasksInput {
   chartFilePaths?: readonly string[];
   /** The ledger files of the ledgers directory; absent or empty when the directory is missing. */
   ledgerFilePaths?: readonly string[];
+  /** The file store files of the files directory; absent or empty when the directory is missing. */
+  fileFilePaths?: readonly string[];
   /** The preset files of the presets directory; empty, or absent, when the directory is missing. */
   presetFilePaths?: readonly string[];
   /**
@@ -97,6 +101,7 @@ export class PushCloudTasks {
         userPoolFilePaths: [...input.userPoolFilePaths],
         chartFilePaths: [...(input.chartFilePaths ?? [])],
         ledgerFilePaths: [...(input.ledgerFilePaths ?? [])],
+        fileFilePaths: [...(input.fileFilePaths ?? [])],
         ...presetFilePathsOf(input),
         storesDirectoryPath: input.storesDirectoryPath,
       });
@@ -113,6 +118,7 @@ export class PushCloudTasks {
         stores: descriptor.stores,
         charts: descriptor.charts,
         ledgers: descriptor.ledgers,
+        files: descriptor.files,
         userPools: descriptor.userPools,
         tasks: descriptor.tasks,
       });
@@ -145,6 +151,7 @@ export class PushCloudTasks {
         warnings: [...outcomeWarnings, ...descriptor.warnings],
         unconfiguredRequired,
         authSummary,
+        triggerSummary: this.triggerSummaryOf(descriptor.tasks),
       });
     } catch (error) {
       if (error instanceof WaldeError) {
@@ -152,6 +159,32 @@ export class PushCloudTasks {
       }
       return err(new WaldeUnexpectedError('Cloud code push failed', error as Error));
     }
+  }
+
+  /**
+   * One row per trigger the pushed tasks declare: the summary the push
+   * prints after the auth summary, and the platform's own description of
+   * what it will do. The rows are sorted by task name, then by kind with
+   * the schedule rows before the event rows, then by trigger id: the
+   * descriptor is sorted by task name, and the triggers of a task are
+   * sorted here. A schedule's description is its sentence; an event's is
+   * the name of the event it subscribes to.
+   */
+  private triggerSummaryOf(tasks: readonly CloudTaskDescriptor[]): CloudDeployTriggerSummaryRow[] {
+    return tasks
+      .flatMap((task) => task.triggers
+        .filter((trigger): trigger is Extract<CloudTaskTriggerDescriptor, { kind: 'schedule' | 'event' }> => trigger.kind === 'schedule' || trigger.kind === 'event')
+        .map((trigger) => Object.freeze({
+          taskName: task.name,
+          triggerId: trigger.id,
+          kind: trigger.kind,
+          description: trigger.kind === 'schedule' ? describeSchedule(trigger.schedule) : trigger.name,
+        })))
+      .sort((left, right) => left.taskName !== right.taskName
+        ? (left.taskName < right.taskName ? -1 : 1)
+        : left.kind !== right.kind
+          ? (left.kind === 'schedule' ? -1 : 1)
+          : (left.triggerId !== right.triggerId ? (left.triggerId < right.triggerId ? -1 : 1) : 0));
   }
 
   /**

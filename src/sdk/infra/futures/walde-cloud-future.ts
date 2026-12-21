@@ -2,14 +2,20 @@ import { Future, Option, err } from '@/std';
 import type { Result } from '@/std';
 import { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import { WaldeCloudEventEnvelope } from '@/sdk/domain/entities/walde-cloud-event';
+import type { ITaskEvents } from '@/sdk/domain/entities/task-context';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { IConfigurationSource } from '@/sdk/domain/ports/out/configuration-source';
-import { CloudEventFuture } from './cloud-event-future';
+import { CloudEventFuture, WaldeCloudEvents } from './cloud-event-future';
 import { NotificationFuture } from './notification-future';
 
+/** What the relay resolves a publish against: the publisher, the tenant, the site, and what publishes through this relay. */
 export interface WaldeCloudResolved {
   publisher: IEventPublisher;
   tenantId: string;
+  /** The site an application event is published for; undefined when the configuration carries none. */
+  siteId: string | undefined;
+  /** What publishes an application event: the name of the task whose execution is active, or `external` outside one. */
+  source: string;
 }
 
 /**
@@ -34,6 +40,10 @@ export class WaldeCloudRelay extends Future<void, undefined> {
 
   event(envelope: WaldeCloudEventEnvelope): CloudEventFuture {
     return new CloudEventFuture(this, envelope);
+  }
+
+  events(): ITaskEvents {
+    return new WaldeCloudEvents(this);
   }
 
   notification(params: { title: string; body: string }): NotificationFuture {
@@ -74,7 +84,7 @@ export class WaldeCloudRelay extends Future<void, undefined> {
   async resolve(): Promise<Result<void, Error>> {
     return err(
       new WaldeConfigurationError(
-        'WaldeCloudRelay is a builder; call .event(...).emit() or .notification(...).to(...).push() and resolve that future instead.',
+        'WaldeCloudRelay is a builder; call .event(...).emit().resolve(), .events().emit(...).resolve() or .notification(...).to(...).push() and resolve that future instead.',
       ),
     );
   }

@@ -1,3 +1,4 @@
+import { FetchFilesUploadTransport } from '@/sdk/infra/adapters/files/fetch-files-upload-transport';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { CognitoSrpClient } from '@/sdk/domain/entities/auth/srp-client';
 import { IdTokenUserMapper } from '@/sdk/domain/entities/auth/walde-user';
@@ -21,6 +22,7 @@ import { StartPasswordReset } from '@/sdk/domain/interactors/auth/start-password
 import { StartSessionMfaSetup } from '@/sdk/domain/interactors/auth/start-session-mfa-setup';
 import type { IAuthRefreshLock } from '@/sdk/domain/ports/out/auth-refresh-lock';
 import type { IAuthSessionStore } from '@/sdk/domain/ports/out/auth-session-store';
+import type { WaldeAuthStorage } from '@/sdk/domain/ports/out/auth-storage';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import type { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
 import { FetchOAuthTokenExchanger } from '../adapters/auth/fetch-oauth-token-exchanger';
@@ -32,10 +34,7 @@ import {
   type StorageEventTargetLike,
 } from '../adapters/auth/local-storage-auth-session-store';
 import { MemoryAuthSessionStore } from '../adapters/auth/memory-auth-session-store';
-import {
-  NoopCloudApiTokenSource,
-  SessionCloudApiTokenSource,
-} from '../adapters/auth/session-cloud-api-token-source';
+import { SessionCloudApiTokenSource } from '../adapters/auth/session-cloud-api-token-source';
 import {
   SessionStorageOAuthTransactionStore,
   resolveSessionStorage,
@@ -58,11 +57,11 @@ import { UserPoolManifestDtoMapper } from '../mappers/dto/user-pool-manifest-dto
 
 const BROWSER_CONTENT_PATH = '/_walde/content';
 
-function isValidStorage(candidate: unknown): candidate is Storage {
+function isValidStorage(candidate: unknown): candidate is WaldeAuthStorage {
   if (candidate === undefined || candidate === null || typeof candidate !== 'object') {
     return false;
   }
-  const storage = candidate as Partial<Storage>;
+  const storage = candidate as Partial<WaldeAuthStorage>;
   return (
     typeof storage.getItem === 'function' &&
     typeof storage.setItem === 'function' &&
@@ -70,7 +69,7 @@ function isValidStorage(candidate: unknown): candidate is Storage {
   );
 }
 
-function resolveBrowserStorage(): Storage | null {
+function resolveBrowserStorage(): WaldeAuthStorage | null {
   try {
     if (typeof window !== 'undefined' && window !== null) {
       return isValidStorage(window.localStorage) ? window.localStorage : null;
@@ -110,15 +109,44 @@ function resolveRefreshLock(): IAuthRefreshLock {
   return new InProcessAuthRefreshLock();
 }
 
+/**
+ * Picks the session store: the `authStorage` the caller passed, else the
+ * browser's `localStorage` (with the `storage` event for other tabs), else
+ * memory. Every choice is one store per `WaldeFuture`, shared by its `auth()`
+ * and `cloud()` facades.
+ */
+function resolveSessionStore(authStorage: WaldeAuthStorage | undefined): {
+  readonly sessionStore: IAuthSessionStore;
+  readonly mayHoldSession: () => boolean;
+} {
+  if (authStorage !== undefined) {
+    if (!isValidStorage(authStorage)) {
+      throw new WaldeConfigurationError(
+        'MakeWalde({ authStorage }) needs an object with getItem, setItem, and removeItem methods.',
+      );
+    }
+    return {
+      sessionStore: new LocalStorageAuthSessionStore(authStorage, null),
+      mayHoldSession: (): boolean => true,
+    };
+  }
+  const storage = resolveBrowserStorage();
+  if (storage !== null) {
+    return {
+      sessionStore: new LocalStorageAuthSessionStore(storage, resolveStorageEventTarget()),
+      mayHoldSession: (): boolean => true,
+    };
+  }
+  const memory = new MemoryAuthSessionStore();
+  return { sessionStore: memory, mayHoldSession: (): boolean => !memory.isEmpty() };
+}
+
 function buildAuthDependencies(
   siteOrigin: SiteOriginSource,
   cloudHttpClient: FrontendHttpClient,
+  authStorage: WaldeAuthStorage | undefined,
 ): { readonly authDependencies: AuthDependencies; readonly cloudApiTokenSource: ICloudApiTokenSource } {
-  const storage = resolveBrowserStorage();
-  const sessionStore: IAuthSessionStore =
-    storage !== null
-      ? new LocalStorageAuthSessionStore(storage, resolveStorageEventTarget())
-      : new MemoryAuthSessionStore();
+  const { sessionStore, mayHoldSession } = resolveSessionStore(authStorage);
   const refreshLock = resolveRefreshLock();
   const clock = new SystemClock();
   const userMapper = new IdTokenUserMapper();
@@ -170,10 +198,11 @@ function buildAuthDependencies(
     ),
   };
 
-  const cloudApiTokenSource: ICloudApiTokenSource =
-    storage !== null
-      ? new SessionCloudApiTokenSource(manifestReader, resolveSessionTokens)
-      : new NoopCloudApiTokenSource();
+  const cloudApiTokenSource: ICloudApiTokenSource = new SessionCloudApiTokenSource(
+    manifestReader,
+    resolveSessionTokens,
+    mayHoldSession,
+  );
 
   return { authDependencies, cloudApiTokenSource };
 }
@@ -185,7 +214,7 @@ export class WaldeFactory {
   /**
    * Create a Walde instance with all dependencies
    */
-  static create(config?: { url?: string }): WaldeFuture {
+  static create(config?: { url?: string; authStorage?: WaldeAuthStorage }): WaldeFuture {
     const contentBaseUrl = WaldeFactory.resolveContentBaseUrl(config?.url);
     const siteBaseUrl = WaldeFactory.resolveSiteBaseUrl(config?.url);
     const httpClient = new FrontendHttpClient(contentBaseUrl);
@@ -196,6 +225,7 @@ export class WaldeFactory {
     const { authDependencies, cloudApiTokenSource } = buildAuthDependencies(
       siteOrigin,
       cloudHttpClient,
+      config?.authStorage,
     );
 
     return new WaldeFuture(
@@ -206,6 +236,11 @@ export class WaldeFactory {
       siteOrigin,
       authDependencies,
       cloudApiTokenSource,
+      {
+        siteOrigin: siteBaseUrl,
+        transport: new FetchFilesUploadTransport((input, init) => fetch(input, init)),
+        now: (): Date => new Date(),
+      },
     );
   }
 

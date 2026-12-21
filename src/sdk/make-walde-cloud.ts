@@ -13,6 +13,8 @@ import { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import type { IWaldeHandlerCloud } from '@/sdk/domain/ports/out/handler-cloud-factory';
 import type { IUserPoolConfigSource } from '@/sdk/domain/ports/out/user-pool-config-source';
 import type { IUserPoolKeySource } from '@/sdk/domain/ports/out/user-pool-key-source';
+import { getActiveTaskContextProvider } from '@/sdk/domain/ports/out/task-context-provider';
+import { EXTERNAL_EVENT_SOURCE } from '@/sdk/domain/entities/walde-cloud-event';
 import {
   IWaldeCloudConfigSource,
   WaldeCloudLoadedConfig,
@@ -33,10 +35,18 @@ import { LOCAL_NOTIFICATION_TOPIC_ARN } from '@/sdk/infra/dev/local-notification
 import { WaldeCloudRelay } from '@/sdk/infra/futures/walde-cloud-future';
 import type { WaldeCloudResolved } from '@/sdk/infra/futures/walde-cloud-future';
 import { WaldeHandlerCloud } from '@/sdk/infra/futures/walde-handler-cloud';
+import type { ITaskLogger } from '@/sdk/domain/entities/task-context';
+import type { IFilesEngineFactory } from '@/sdk/domain/ports/out/files-engine';
+import type { IFilesTargetSigner } from '@/sdk/domain/ports/out/files-target-signer';
+import { S3FilesEngineFactory, loadS3FilesClientModule } from '@/sdk/infra/adapters/files/s3-files-engine-factory';
+import { S3FilesTargetSigner, loadS3PresignModule, loadS3PresignedPostModule } from '@/sdk/infra/adapters/files/s3-files-target-signer';
+import { StsFilesSignerSessionProvider, loadStsFilesClientModule } from '@/sdk/infra/adapters/files/sts-files-signer-session-provider';
+import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
 
 export interface WaldeCloudConfig {
   topicArn?: string;
   tenantId?: string;
+  siteId?: string;
   publisher?: IEventPublisher;
 }
 
@@ -92,6 +102,14 @@ export function setDefaultWaldeCloudConfigSource(source: IWaldeCloudConfigSource
   defaultConfigSource = source;
 }
 
+/**
+ * Composition seam for the local event bus: the dev server installs the
+ * dispatcher that delivers an application event to the subscribed tasks of
+ * the process, before any task module loads. Package-internal: the SDK's
+ * public entry points do not expose it.
+ */
+export { setLocalEventDispatcherSlot as setLocalEventDispatcher } from '@/sdk/infra/adapters/local-event-dispatcher-slot';
+
 let defaultStoreEngineFactory: IStoreEngineFactory = new DynamoDBStoreEngineFactory();
 
 export function setDefaultWaldeStoreEngineFactory(factory: IStoreEngineFactory): void {
@@ -117,16 +135,90 @@ export function resetDefaultWaldeUserPoolAdminEngineFactory(): void {
   defaultUserPoolAdminEngineFactory = createDeployedUserPoolAdminEngineFactory();
 }
 
+const readProcessEnvironment = (name: string): string | undefined => process.env[name];
+const systemClock = (): Date => new Date();
+
+function createDeployedFilesEngineFactory(): IFilesEngineFactory {
+  return new S3FilesEngineFactory({
+    readSiteId: (): string | undefined => process.env.WALDE_SITE_ID,
+    loadClientModule: loadS3FilesClientModule,
+    now: systemClock,
+  });
+}
+
+function createDeployedFilesTargetSigner(): IFilesTargetSigner {
+  return new S3FilesTargetSigner({
+    sessions: new StsFilesSignerSessionProvider({
+      readEnvironment: readProcessEnvironment,
+      loadClientModule: loadStsFilesClientModule,
+      now: systemClock,
+    }),
+    readEnvironment: readProcessEnvironment,
+    loadPresignModule: loadS3PresignModule,
+    loadPresignedPostModule: loadS3PresignedPostModule,
+    now: systemClock,
+  });
+}
+
+let defaultFilesEngineFactory: IFilesEngineFactory = createDeployedFilesEngineFactory();
+let defaultFilesTargetSigner: IFilesTargetSigner = createDeployedFilesTargetSigner();
+
+/**
+ * Composition seam for the file store engine: the files bucket in a
+ * deployed Lambda, the local folder under `walde dev`, which installs its
+ * engine before any handler module loads. Package-internal.
+ */
+export function setDefaultWaldeFilesEngineFactory(factory: IFilesEngineFactory): void {
+  defaultFilesEngineFactory = factory;
+}
+
+/**
+ * Composition seam for the signer of download targets: the signer role's
+ * session in a deployed Lambda, the dev server's own route under
+ * `walde dev`. Package-internal.
+ */
+export function setDefaultWaldeFilesTargetSigner(signer: IFilesTargetSigner): void {
+  defaultFilesTargetSigner = signer;
+}
+
+export function resetDefaultWaldeFilesEngineFactory(): void {
+  defaultFilesEngineFactory = createDeployedFilesEngineFactory();
+}
+
+export function resetDefaultWaldeFilesTargetSigner(): void {
+  defaultFilesTargetSigner = createDeployedFilesTargetSigner();
+}
+
+/**
+ * The logger of the invocation in progress, which the file store signer
+ * logs its session through. A handler cloud used outside any invocation
+ * (a script, a unit test) logs through a logger bound to its handler.
+ */
+function invocationLogger(grants: WaldeGrantSet): ITaskLogger {
+  const active = getActiveTaskContextProvider().current();
+  if (active !== undefined) {
+    return active.logger;
+  }
+  return new JsonTaskLogger(
+    { execution: { id: 'outside-invocation', taskName: grants.handlerName, taskKind: 'task' }, triggerKind: 'none' },
+    undefined,
+    taskLogSiteFromEnvironment(),
+  );
+}
+
 // Bind the handler-cloud factory at module load so `this.cloud()` resolves
-// through the active store and user-pool admin engine factories in Lambdas
-// and under `walde dev`.
+// through the active store, user-pool admin and file store engine factories
+// in Lambdas and under `walde dev`.
 bindWaldeHandlerCloudFactory({
   create: (grants: WaldeGrantSet): IWaldeHandlerCloud =>
-    new WaldeHandlerCloud(
+    new WaldeHandlerCloud({
       grants,
-      (): IStoreEngineFactory => defaultStoreEngineFactory,
-      (): IUserPoolAdminEngineFactory => defaultUserPoolAdminEngineFactory,
-    ),
+      storeEngineFactory: (): IStoreEngineFactory => defaultStoreEngineFactory,
+      userPoolAdminEngineFactory: (): IUserPoolAdminEngineFactory => defaultUserPoolAdminEngineFactory,
+      filesEngineFactory: (): IFilesEngineFactory => defaultFilesEngineFactory,
+      filesTargetSigner: (): IFilesTargetSigner => defaultFilesTargetSigner,
+      logger: (): ITaskLogger => invocationLogger(grants),
+    }),
 });
 
 /**
@@ -139,11 +231,29 @@ export function setDefaultWaldeConfigurationSource(source: IConfigurationSource)
   setActiveConfigurationSource(source);
 }
 
+/**
+ * What publishes an application event through `MakeWaldeCloud()`: the name
+ * of the task whose execution is active, read from the bound context, or
+ * `external` outside any execution. `walde dev` and `walde event emit` name
+ * `cli` themselves, on the envelope they build for the local dispatcher.
+ */
+function activeEventSource(): string {
+  const active = getActiveTaskContextProvider().current();
+  if (active === undefined) {
+    return EXTERNAL_EVENT_SOURCE;
+  }
+  return active.execution.taskName;
+}
+
 export function MakeWaldeCloud(config?: WaldeCloudConfig): WaldeCloudRelay {
   const publisherResolver = (): WaldeCloudResolved => {
     const loaded: WaldeCloudLoadedConfig = defaultConfigSource.load();
     const topicArn = config?.publisher ? '__injected-publisher__' : config?.topicArn ?? loaded.topicArn ?? '';
     const tenantId = config?.tenantId ?? loaded.tenantId ?? '';
+    // The site of an application event is not a publish's to require: a
+    // notification needs none, so a missing site is refused by the event
+    // future alone.
+    const siteId = config?.siteId ?? loaded.siteId ?? undefined;
 
     if (!topicArn || topicArn.trim() === '') {
       throw new WaldeConfigurationError(
@@ -162,7 +272,7 @@ export function MakeWaldeCloud(config?: WaldeCloudConfig): WaldeCloudRelay {
       : topicArn === LOCAL_NOTIFICATION_TOPIC_ARN
         ? new ConsoleEventPublisher()
         : new SnsEventPublisher(new SNSClient({}), topicArn);
-    return { publisher, tenantId };
+    return { publisher, tenantId, siteId, source: activeEventSource() };
   };
 
   return new WaldeCloudRelay(

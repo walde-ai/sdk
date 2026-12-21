@@ -54,15 +54,15 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
   async upload(input: UploadDeployArtifactsInput): Promise<UploadDeployArtifactsResult> {
     // The manifest is assembled before anything reaches the bucket, so a
     // push that cannot be described uploads nothing. The manifest of
-    // apiVersion 2026-12-20 carries the ledgers, the charts of accounts and each store's settings (its sort key and
+    // apiVersion 2026-12-21 carries the file stores with their settings, the ledgers, the charts of accounts and each store's settings (its sort key and
     // indexes included, the empty string standing for no sort key) and exported
     // schema (dropping the descriptor-only `exportComplete` flag), the user
-    // pools with their identity providers and OAuth callback path, and, per task, its kind, its triggers, its merged `permissions`,
+    // pools with their identity providers and OAuth callback path, and, per task, its kind, its triggers of every kind, its merged `permissions`,
     // its `auth` rule and its environment entries. The descriptor holds one
     // entry per pushed file, so a bundle without one is a broken push rather
     // than a task without declarations.
     const manifest: DeployManifest = {
-      apiVersion: '2026-12-20',
+      apiVersion: '2026-12-21',
       stores: input.stores.map((store): DeployManifestStore => ({
         name: store.name,
         partitionKey: store.partitionKey,
@@ -83,6 +83,15 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       ledgers: [...(input.ledgers ?? [])]
         .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
         .map((ledger) => ({ name: ledger.name, chart: ledger.chart, terminationProtection: ledger.terminationProtection })),
+      files: [...(input.files ?? [])]
+        .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+        .map((store) => ({
+          name: store.name,
+          access: store.access,
+          accept: [...store.accept],
+          maxSizeBytes: store.maxSizeBytes,
+          terminationProtection: store.terminationProtection,
+        })),
       userPools: input.userPools.map((pool) => ({
         name: pool.name,
         default: pool.default,
@@ -181,6 +190,7 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       storeNames: manifest.stores.map(store => store.name),
       chartNames: manifest.charts.map(chart => chart.name),
       ledgerNames: manifest.ledgers.map(ledger => ledger.name),
+      fileStoreNames: manifest.files.map(store => store.name),
       functionNames: manifest.tasks.map(task => task.name),
       manifestEtag: manifestUpload.ETag ?? '',
     });

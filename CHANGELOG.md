@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.9.1](https://github.com/accelerates-it/walde/compare/v0.9.0...v0.9.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **release:** the release PR lifts every lagging linked package to the group version, and a guard fails any drift ([#1927](https://github.com/accelerates-it/walde/issues/1927)) ([9433b0a](https://github.com/accelerates-it/walde/commit/9433b0a3956acd97b47af8298661367a2889fe62))
+
+## [0.9.0](https://github.com/accelerates-it/walde/compare/v0.8.0...v0.9.0) (2026-12-21)
+
+
+### Features
+
+* **billing:** integrate Stripe billing (specs 01-05) ([#1893](https://github.com/accelerates-it/walde/issues/1893)) ([f614513](https://github.com/accelerates-it/walde/commit/f614513ec45da7442b004d03347e460403ac1efe))
+* **files:** native file storage: private stores, uploads and public files, developer tools ([#1855](https://github.com/accelerates-it/walde/issues/1855), [#1853](https://github.com/accelerates-it/walde/issues/1853), [#1854](https://github.com/accelerates-it/walde/issues/1854)) ([06c97fc](https://github.com/accelerates-it/walde/commit/06c97fced975331b98087634e883f77341f039fc))
+* **files:** private file stores in handlers (issue [#1855](https://github.com/accelerates-it/walde/issues/1855), file storage part 1 of 3) ([715b112](https://github.com/accelerates-it/walde/commit/715b1120ea8e4606791cf00a3142a882b5b0a2c9))
+* **files:** uploads, public file stores, and file developer tools (issues [#1853](https://github.com/accelerates-it/walde/issues/1853) and [#1854](https://github.com/accelerates-it/walde/issues/1854), file storage parts 2 and 3 of 3) ([19626b4](https://github.com/accelerates-it/walde/commit/19626b4a9aa8bb288e64487d37c368957d4cfd5f))
+* scheduled and event-driven Task execution — schedule and event triggers, their alarms, telemetry and staff operations (issues [#1737](https://github.com/accelerates-it/walde/issues/1737) to [#1740](https://github.com/accelerates-it/walde/issues/1740)) ([2696c08](https://github.com/accelerates-it/walde/commit/2696c08b60de1e13c25969ff64248a61f4cad35f))
+* walgit git hosting — provider-neutral git ports, Walde compute instance, walgit host, CodeCommit migration ([#1849](https://github.com/accelerates-it/walde/issues/1849)) ([bdb9c62](https://github.com/accelerates-it/walde/commit/bdb9c62338fbfaa6ee881834fcf65c7a8caa5a45))
+
+
+### Bug Fixes
+
+* **sdk,docs:** MakeWalde's auth() and cloud() share the session in Node, and MakeWalde accepts an authStorage ([#1899](https://github.com/accelerates-it/walde/issues/1899)) ([6e4460d](https://github.com/accelerates-it/walde/commit/6e4460d8e19b779d0151a6f6756a2a49e01e0ce1)), closes [#1881](https://github.com/accelerates-it/walde/issues/1881)
+* **sdk,docs:** the cloud API call keeps the envelope's errorId and metadata on a failure ([#1882](https://github.com/accelerates-it/walde/issues/1882)) ([#1897](https://github.com/accelerates-it/walde/issues/1897)) ([2870e71](https://github.com/accelerates-it/walde/commit/2870e7176936c7e06de0e4b619dea4dbc426fe26))
+* **sdk,skills,docs:** a WaldeCloud with more grants or capabilities is assignable to a narrower WaldeCloud ([#1880](https://github.com/accelerates-it/walde/issues/1880)) ([#1900](https://github.com/accelerates-it/walde/issues/1900)) ([0890f38](https://github.com/accelerates-it/walde/commit/0890f3809b3f1f3e2df308b6ac20105b15fb5bb3))
+* **sdk,skills,docs:** every UI registry renderer imports the cloud sources through ../../../cloud/src, and repairs the imports older releases wrote ([#1879](https://github.com/accelerates-it/walde/issues/1879)) ([#1898](https://github.com/accelerates-it/walde/issues/1898)) ([1ea7b20](https://github.com/accelerates-it/walde/commit/1ea7b20c26ba2825d03fe64c6b832abc7fd42213))
+* **sdk:** Cloud API calls accept their input deeply readonly ([#1884](https://github.com/accelerates-it/walde/issues/1884)) ([#1901](https://github.com/accelerates-it/walde/issues/1901)) ([717a0e9](https://github.com/accelerates-it/walde/commit/717a0e9af6f692377773bb1e1ac164bdfb88f891))
+
 ## [0.8.0](https://github.com/accelerates-it/walde/compare/v0.7.0...v0.8.0) (2026-12-18)
 
 

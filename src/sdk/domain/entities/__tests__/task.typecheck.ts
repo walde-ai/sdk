@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { WaldeApi, WaldeEnv, WaldeInput, WaldeStore, WaldeTask } from '@/node';
 import type { ApiTaskContext, TaskContext, TaskKind } from '@/sdk/domain/entities/task-context';
-import { TRIGGER_BRAND } from '@/sdk/domain/entities/task-trigger';
+import { TRIGGER_BRAND, TRIGGER_PAYLOAD } from '@/sdk/domain/entities/task-trigger';
 import type { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import type { BaseTriggerSource, HttpApiTriggerSource, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
 
@@ -162,9 +162,12 @@ type TestTriggerSource = TestScheduleSource | TestEventSource;
 
 class OnTestTrigger extends WaldeTask<undefined, string, TestTriggerSource> {
   readonly inputSchema = WaldeInput.none();
+  // A trigger carries the payload it delivers under a required phantom
+  // member: a source that declares no input, as these do, takes the task's
+  // input, `undefined` here. The full rule is pinned in task-trigger.typecheck.ts.
   readonly triggers = [
-    { [TRIGGER_BRAND]: true, kind: 'test-schedule' } satisfies WaldeTrigger<'test-schedule'>,
-    { [TRIGGER_BRAND]: true, kind: 'test-event' } satisfies WaldeTrigger<'test-event'>,
+    { [TRIGGER_BRAND]: true, kind: 'test-schedule', [TRIGGER_PAYLOAD]: undefined } satisfies WaldeTrigger<'test-schedule', undefined>,
+    { [TRIGGER_BRAND]: true, kind: 'test-event', [TRIGGER_PAYLOAD]: undefined } satisfies WaldeTrigger<'test-event', undefined>,
   ];
 
   async handler(): Promise<string> {

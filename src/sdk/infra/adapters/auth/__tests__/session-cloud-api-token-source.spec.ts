@@ -5,10 +5,7 @@ import type { UserPoolManifest } from '@/sdk/domain/entities/auth/user-pool-conf
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { ResolveSessionTokens } from '@/sdk/domain/interactors/auth/resolve-session-tokens';
 import type { IUserPoolManifestReader } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
-import {
-  NoopCloudApiTokenSource,
-  SessionCloudApiTokenSource,
-} from '../session-cloud-api-token-source';
+import { SessionCloudApiTokenSource } from '../session-cloud-api-token-source';
 
 function makeManifest(apis: Record<string, unknown>, poolCount = 2): UserPoolManifest {
   const pools = [
@@ -102,8 +99,22 @@ describe('SessionCloudApiTokenSource', () => {
     expect(catalogToken.isNone()).toBe(true);
   });
 
-  it('NoopCloudApiTokenSource always resolves to none', async () => {
-    const noop = new NoopCloudApiTokenSource();
-    expect((await noop.getToken('get-cart')).isNone()).toBe(true);
+  it('reads neither the manifest nor a session while mayHoldSession answers false', async () => {
+    const read = vi.fn(async () => ok(makeManifest({ 'get-cart': { mode: 'required', pools: ['customers'] } })));
+    const execute = vi.fn(async () => ok(some({ idToken: 'customer-id-token' })));
+    let signedIn = false;
+    const source = new SessionCloudApiTokenSource(
+      { read } as unknown as IUserPoolManifestReader,
+      { execute } as unknown as ResolveSessionTokens,
+      () => signedIn,
+    );
+
+    expect((await source.getToken('get-cart')).isNone()).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+
+    signedIn = true;
+    const token = await source.getToken('get-cart');
+    expect(token.isSome() && token.value).toBe('customer-id-token');
   });
 });

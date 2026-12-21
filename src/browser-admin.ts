@@ -97,6 +97,14 @@ export { SiteTaskErrorFindFuture } from './sdk/infra/futures/site-task-error-fin
 // Store browser — admin site store futures and types (never mediated)
 export type { SiteStoreSummary, SiteStoreIndexSummary, SiteStoreIndexStatus, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
 export { SiteStoresFuture } from './sdk/infra/futures/site-stores-future';
+// File stores, part 3 (spec issues/2026-12-18-file-storage spec-03): the admin chains.
+export { SiteFilesFuture } from './sdk/infra/futures/site-files-future';
+export { SiteFileStoreFuture, SiteFilesListFuture, SiteFileOperationFuture } from './sdk/infra/futures/site-file-store-future';
+export type { SiteFileStore } from './sdk/domain/entities/site-file-store';
+export type { SiteFileDownload } from './sdk/domain/interactors/site-files/download-site-file';
+export type { SiteFilesRepository } from './sdk/domain/ports/out/site-files-repository';
+export type { ISiteFileTransfer } from './sdk/domain/ports/out/site-file-transfer';
+export { HttpSiteFilesRepository } from './sdk/infra/adapters/repositories/http-site-files-repo';
 export { SiteStoresListFuture } from './sdk/infra/futures/site-stores-list-future';
 export { SiteStoreFuture } from './sdk/infra/futures/site-store-future';
 export { SiteStoreScanFuture } from './sdk/infra/futures/site-store-scan-future';
@@ -211,3 +219,74 @@ export {
   ReadySiteEnvironmentFuture,
   RotateSiteSecretKeyFuture,
 } from './sdk/infra/futures/site-environment-future';
+
+// Billing — the customer billing chain admin.billing() (spec issues/2026-12-19-stripe-billing, spec-02); never mediated
+export type {
+  BillingCustomerType,
+  BillingTaxIdType,
+  BillingTaxIdStatus,
+  BillingAddress,
+  BillingTaxId,
+  BillingDetails,
+  BillingDetailsInput,
+  BillingTaxIdCheckInput,
+  BillingTaxIdCheckStatus,
+  BillingAllowance,
+  BillingPlanRef,
+  BillingCatalogPlan,
+  BillingManagedBy,
+  BillingPlan,
+  BillingScheduledChange,
+  BillingRenewal,
+  BillingPaymentMethod,
+  BillingStatus,
+  BillingCreditOffer,
+  BillingCountry,
+  BillingCatalog,
+  BillingQuoteKind,
+  BillingQuoteInput,
+  BillingQuoteLine,
+  BillingTaxTreatment,
+  BillingQuoteTax,
+  BillingQuote,
+  BillingPaymentMethodChoice,
+  BillingSubscribeInput,
+  BillingPlanChangeInput,
+  BillingCreditPurchaseInput,
+  BillingPaymentStatus,
+  BillingPayment,
+  BillingPlanChange,
+  BillingSetupIntent,
+  BillingPaymentMethodInput,
+  BillingInvoiceStatus,
+  BillingInvoice,
+  BillingInvoicesPage,
+  BillingInvoicesInput,
+} from './sdk/domain/entities/billing';
+export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
+export type { WaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
+export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './sdk/infra/futures/billing-params';
+export { BillingFuture, BillingStatusFuture, BillingCatalogFuture, BillingDetailsFuture, BillingQuoteFuture, BillingPlanFuture, BillingCreditsFuture, BillingPaymentFuture, BillingPaymentMethodFuture, BillingInvoicesFuture, BillingInvoiceFuture, BillingOperationFuture } from './sdk/infra/futures/billing-future';
+export type { BillingRepository } from './sdk/domain/ports/out/billing-repository';
+export { HttpBillingRepository, BILLING_UNSUPPORTED_MESSAGE, BILLING_FORBIDDEN_MESSAGE } from './sdk/infra/adapters/repositories/http-billing-repo';
+export type { AutoTopUp, AutoTopUpState, AutoTopUpSettings, AutoTopUpSettingsInput, AutoTopUpFailureReason } from './sdk/domain/entities/auto-top-up';
+export { AutoTopUpFuture, AutoTopUpGetFuture, AutoTopUpSetFuture } from './sdk/infra/futures/auto-top-up-future';
+export type { AutoTopUpRepository } from './sdk/domain/ports/out/auto-top-up-repository';
+export { HttpAutoTopUpRepository } from './sdk/infra/adapters/repositories/http-auto-top-up-repo';
+// Billing spec-04: the standing, the settlement, and agent availability.
+export type {
+  AgentAvailability,
+  AgentAvailabilityState,
+  BillingSettlementLine,
+  BillingSettlementPayInput,
+  BillingSettlementPayment,
+  BillingSettlementPreview,
+  BillingStage,
+  BillingStanding,
+  BillingStandingItem,
+} from './sdk/domain/entities/billing-standing';
+export { BillingStandingFuture } from './sdk/infra/futures/billing-standing-future';
+export { BillingSettleFuture, BillingSettlePreviewFuture, BillingSettlePayFuture } from './sdk/infra/futures/billing-settle-future';
+export { AgentAvailabilityFuture } from './sdk/infra/futures/agent-availability-future';
+export type { BillingStandingRepository } from './sdk/domain/ports/out/billing-standing-repository';
+export { HttpBillingStandingRepository } from './sdk/infra/adapters/repositories/http-billing-standing-repo';

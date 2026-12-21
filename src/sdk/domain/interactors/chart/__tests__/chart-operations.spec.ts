@@ -69,7 +69,7 @@ const noUserPools = (): IUserPoolAdminEngineFactory => {
 };
 
 function cloudOf(permissions: unknown[], factory: IStoreEngineFactory = new LocalFileStoreEngineFactory({ root, definitions: [] })): WaldeHandlerCloud {
-  return new WaldeHandlerCloud(WaldeGrantSet.fromPermissions(permissions, 'Books'), () => factory, noUserPools);
+  return new WaldeHandlerCloud({ grants: WaldeGrantSet.fromPermissions(permissions, 'Books'), storeEngineFactory: () => factory, userPoolAdminEngineFactory: noUserPools, filesEngineFactory: (): never => null as never, filesTargetSigner: (): never => null as never, logger: (): never => null as never });
 }
 
 function unwrap<T>(result: Result<T, WaldeError>): T {

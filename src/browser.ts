@@ -1,6 +1,7 @@
 // Browser consumer exports (no admin / no Cognito dependencies)
 export { MakeWalde } from './sdk/make-walde';
 export type { WaldeConfig } from './sdk/make-walde';
+export type { WaldeAuthStorage } from './sdk/domain/ports/out/auth-storage';
 export type { WaldeFuture } from './sdk/infra/futures/walde-future';
 
 // Tasks — exported from browser.ts because WaldeTask, WaldeApi and
@@ -198,15 +199,84 @@ export type {
 } from './sdk/domain/ports/in/ledger-operations';
 export type { WaldeGrantedLedger, WaldeGrantedLedgerBook, WaldeGrantedLedgerEntries } from './sdk/domain/entities/grant/walde-cloud-types';
 export { WaldeLedgerAccessError } from './sdk/domain/errors/walde-ledger-access-error';
-export type { WaldeApiRegistry } from './sdk/domain/entities/api';
+// File stores — the authoring surface (spec issues/2026-12-18-file-storage
+// spec-01): a file store is a class extending `WaldeFiles` under
+// dev/cloud/src/files, and a handler reaches it through
+// `this.cloud().files(Store)`.
+export { WaldeFiles } from './sdk/domain/entities/files';
+export type { WaldeFilesClass, WaldeFilesAccess } from './sdk/domain/entities/files';
+export type { WaldeFilesGrant, WaldeFilesCapability } from './sdk/domain/entities/files-grant';
+export type {
+  WaldeFile,
+  WaldeFileSummary,
+  WaldeFileBody,
+  WaldeFilesPage,
+  WaldeDownloadTarget,
+  WaldeUploadTarget,
+} from './sdk/domain/entities/file';
+export type {
+  WaldeFilesOperations,
+  WaldeFilesListOperation,
+  WaldeFilesResolvable,
+  WaldeFilePutInput,
+  WaldeFileReadOptions,
+  WaldeUploadTargetOptions,
+} from './sdk/domain/ports/in/files-operations';
+// File stores, part 2 (spec issues/2026-12-18-file-storage spec-02): public
+// stores, browser uploads, and the frontend's walde.files(...).
+export { PUBLIC_SAFE_CONTENT_TYPES, PUBLIC_INLINE_CONTENT_TYPES } from './sdk/domain/entities/public-safe-content-types';
+export { FrontendFilesFuture, PUBLIC_FILES_ROUTE } from './sdk/infra/futures/frontend-files-future';
+export type { WaldeFilesRegistry, WaldeFilesName, WaldeRegisteredFiles } from './sdk/domain/entities/files-registry';
+export type {
+  WaldeFilesAddressOf,
+  WaldePublicFilesAddress,
+  WaldePrivateFilesAddress,
+  WaldePrivateFilesUrlRefusal,
+} from './sdk/infra/futures/frontend-files-future';
+export { FrontendFilesUploadFuture, FrontendFilesUploader } from './sdk/infra/futures/frontend-files-upload-future';
+export { POST_TARGET_FAILURES } from './sdk/infra/adapters/files/fetch-files-upload-transport';
+export type { WaldeGrantedFiles } from './sdk/domain/entities/grant/walde-cloud-types';
+export { WaldeFilesAccessError } from './sdk/domain/errors/walde-files-access-error';
+export { WaldeFilesError, WALDE_FILES_ERROR_REASONS } from './sdk/domain/errors/walde-files-error';
+export type { WaldeFilesErrorReason } from './sdk/domain/errors/walde-files-error';
+export type { WaldeApiInput, WaldeApiRegistry } from './sdk/domain/entities/api';
 export { WaldeInput } from './sdk/domain/entities/task-input';
 export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './sdk/domain/entities/task-input';
-export { WaldeTrigger } from './sdk/domain/entities/task-trigger';
-export type { TriggerKind } from './sdk/domain/entities/task-trigger';
+export { WaldeTrigger, SCHEDULE_BRAND, TRIGGER_BRAND, TRIGGER_PAYLOAD } from './sdk/domain/entities/task-trigger';
+export type {
+  TriggerKind,
+  IdentifiedTriggerKind,
+  IdentifiedTrigger,
+  TaskTrigger,
+  WaldeScheduleTrigger,
+  WaldeEventTrigger,
+  WaldeScheduleValue,
+} from './sdk/domain/entities/task-trigger';
+export type {
+  WaldeScheduleSpec,
+  IntervalScheduleSpec,
+  DailyScheduleSpec,
+  WeeklyScheduleSpec,
+  MonthlyScheduleSpec,
+  OnceScheduleSpec,
+  CronScheduleSpec,
+  ScheduleSpecType,
+  ScheduleIntervalUnit,
+} from './sdk/domain/entities/schedule-spec';
+export { validateScheduleSpec } from './sdk/domain/entities/schedule-spec';
+export type { ScheduleSpecValidation } from './sdk/domain/entities/schedule-spec';
+// An application event, defined once anywhere in the cloud package:
+// `WaldeEvent.define({ name, payload })`. The definition carries the brand,
+// the name and the structural schema of the payload; `readEventPayload`
+// validates a publication against it, as `events().emit` does.
+export { WaldeEvent, EVENT_BRAND, EVENT_NAME_PATTERN, isWaldeEventName, isWaldeEventDefinition, readEventPayload, EVENT_DATA_MAX_BYTES } from './sdk/domain/entities/walde-event';
+export type { WaldeEventDefinition, WaldeEventDefinitionInput, EventPayloadRead } from './sdk/domain/entities/walde-event';
 export type {
   BaseTriggerSource,
   TaskTriggerSource,
   HttpApiTriggerSource,
+  ScheduleTriggerSource,
+  EventTriggerSource,
   TaskInvocationEvent,
   TaskInvocation,
 } from './sdk/domain/entities/task-invocation';
@@ -216,6 +286,7 @@ export type {
   TaskExecution,
   ITaskLogger,
   ITaskCloud,
+  ITaskEvents,
   TaskContext,
   ApiTaskContext,
 } from './sdk/domain/entities/task-context';
@@ -365,3 +436,62 @@ export type { UserPoolFederationConfig } from './sdk/domain/entities/auth/user-p
 // Presets: the types a frontend names a preset's pool and its `me` API with.
 export type { WaldeAuthMe, WaldeAuthPresetUserPool, WaldeAuthPresetBuiltUserPool } from './sdk/presets/auth';
 export type { WaldePresetApi } from './sdk/domain/entities/preset';
+
+// Billing — the result types and the error of admin.billing() (spec issues/2026-12-19-stripe-billing, spec-02); the chain rides the browser-admin entry
+export type {
+  BillingCustomerType,
+  BillingTaxIdType,
+  BillingTaxIdStatus,
+  BillingAddress,
+  BillingTaxId,
+  BillingDetails,
+  BillingDetailsInput,
+  BillingTaxIdCheckInput,
+  BillingTaxIdCheckStatus,
+  BillingAllowance,
+  BillingPlanRef,
+  BillingCatalogPlan,
+  BillingManagedBy,
+  BillingPlan,
+  BillingScheduledChange,
+  BillingRenewal,
+  BillingPaymentMethod,
+  BillingStatus,
+  BillingCreditOffer,
+  BillingCountry,
+  BillingCatalog,
+  BillingQuoteKind,
+  BillingQuoteInput,
+  BillingQuoteLine,
+  BillingTaxTreatment,
+  BillingQuoteTax,
+  BillingQuote,
+  BillingPaymentMethodChoice,
+  BillingSubscribeInput,
+  BillingPlanChangeInput,
+  BillingCreditPurchaseInput,
+  BillingPaymentStatus,
+  BillingPayment,
+  BillingPlanChange,
+  BillingSetupIntent,
+  BillingPaymentMethodInput,
+  BillingInvoiceStatus,
+  BillingInvoice,
+  BillingInvoicesPage,
+  BillingInvoicesInput,
+} from './sdk/domain/entities/billing';
+export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
+export type { WaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
+export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './sdk/infra/futures/billing-params';
+export type { AutoTopUp, AutoTopUpState, AutoTopUpSettings, AutoTopUpSettingsInput, AutoTopUpFailureReason } from './sdk/domain/entities/auto-top-up';
+export type {
+  AgentAvailability,
+  AgentAvailabilityState,
+  BillingSettlementLine,
+  BillingSettlementPayInput,
+  BillingSettlementPayment,
+  BillingSettlementPreview,
+  BillingStage,
+  BillingStanding,
+  BillingStandingItem,
+} from './sdk/domain/entities/billing-standing';

@@ -12,7 +12,7 @@ import {
 import type { TaskContext, TaskKind } from './task-context';
 import type { WaldeInputSchema } from './task-input';
 import type { BaseTriggerSource, TaskTriggerSource } from './task-invocation';
-import type { WaldeTrigger } from './task-trigger';
+import type { TaskTrigger } from './task-trigger';
 import { createHandlerCloud } from './grant/handler-cloud-binding';
 import type { WaldeGrantedCloud } from './grant/walde-cloud-types';
 import type { WaldeAnyGrant } from './grant/walde-grant';
@@ -55,7 +55,12 @@ function labelOf(kind: TaskKind, name: string): string {
  *
  * `TInput` and `TOutput` default to a payload-less Task. `TSource` is the
  * union of trigger sources a Task may be started by; the production union is
- * closed, and `WaldeApi` narrows it to the HTTP request.
+ * closed, and `WaldeApi` narrows it to the HTTP request. A source may carry
+ * an input, typed, and each of the Task's triggers must then deliver the
+ * input its source declares, or the Task's input when the source declares
+ * none: `triggers` is tied to the sources by `TaskTrigger`, and the handler
+ * reads the delivered input on `this.context.event.source.input`, narrowed
+ * with the source by its `kind`.
  *
  * The class is browser-safe: it imports nothing from the infrastructure, so
  * frontend code can name a Task's types. It never starts a Task itself; that
@@ -64,7 +69,7 @@ function labelOf(kind: TaskKind, name: string): string {
 export abstract class WaldeTask<
   TInput = undefined,
   TOutput = void,
-  TSource extends BaseTriggerSource<string> = TaskTriggerSource,
+  TSource extends BaseTriggerSource<string, TInput> = TaskTriggerSource,
 > {
   /** The specialization of the Task: `task` here, `api` on `WaldeApi`. */
   readonly taskKind: TaskKind = 'task';
@@ -79,9 +84,11 @@ export abstract class WaldeTask<
   /**
    * The conditions that start the Task, each created by a `WaldeTrigger`
    * factory. Kept separate from the handler, so one Task can answer several
-   * triggers and a trigger can be added without a new subclass.
+   * triggers and a trigger can be added without a new subclass. Each must be
+   * of a kind one of the Task's sources names and deliver that source's
+   * input, which the compiler checks (`TaskTrigger`).
    */
-  abstract readonly triggers: readonly WaldeTrigger<TSource['kind']>[];
+  abstract readonly triggers: readonly TaskTrigger<TSource, TInput>[];
 
   /** Runs once per invocation, with the input `inputSchema` accepted. */
   abstract handler(input: TInput): Promise<TOutput>;

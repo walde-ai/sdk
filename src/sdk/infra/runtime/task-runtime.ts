@@ -35,7 +35,7 @@ export type TaskCloudFactory = () => ITaskCloud;
  * calling, and the factories of the logger and the cloud surface. Nothing in
  * it names a transport.
  */
-export interface TaskRuntimeDependencies<TSource extends BaseTriggerSource<string>> {
+export interface TaskRuntimeDependencies<TSource extends BaseTriggerSource<string, unknown>> {
   readonly adapters: InvocationAdapterRegistry<TSource>;
   readonly contextProvider: ITaskContextProvider;
   readonly callerGate: ITaskCallerGate;
@@ -55,10 +55,12 @@ export interface TaskRuntimeOptions {
  * progress, kept in the local scope of that invocation alone — never on the
  * runtime or on the adapter — so overlapping invocations stay isolated.
  */
-interface MatchedInvocation<TSource extends BaseTriggerSource<string>> {
+interface MatchedInvocation<TSource extends BaseTriggerSource<string, unknown>> {
   adapter: IInvocationAdapter<TSource>;
   event: TaskInvocationEvent<TSource>;
   completionMeta: unknown;
+  /** The logger of the invocation, which an adapter logs its completion beside. */
+  logger: ITaskLogger;
 }
 
 /** The members of a task instance the runtime reads, none of which it trusts. */
@@ -116,7 +118,7 @@ function isTaskKind(value: unknown): value is TaskKind {
 export class TaskRuntime<
   TInput = unknown,
   TOutput = unknown,
-  TSource extends BaseTriggerSource<string> = BaseTriggerSource<string>,
+  TSource extends BaseTriggerSource<string, TInput> = BaseTriggerSource<string, TInput>,
 > {
   private readonly task: RuntimeTaskInstance;
   private readonly deps: TaskRuntimeDependencies<TSource>;
@@ -158,6 +160,11 @@ export class TaskRuntime<
       outcome,
       event: matched.event,
       completionMeta: matched.completionMeta,
+      // The execution and the logger of the invocation, so an adapter that
+      // writes something of the task's own, as a dead letter, names the task
+      // and logs beside the invocation's own lines.
+      execution: { id: matched.event.id, taskName: this.options.taskName, taskKind: this.kindOf() },
+      logger: matched.logger,
     });
   }
 
@@ -193,12 +200,14 @@ export class TaskRuntime<
       adapter,
       event: decoded.ok ? decoded.invocation.event : decoded.event,
       completionMeta: decoded.completionMeta,
+      logger: undefined as unknown as ITaskLogger,
     };
     const kind = this.kindOf();
     const logger = this.deps.loggerFactory({
       execution: { id: matched.event.id, taskName: this.options.taskName, taskKind: kind },
       triggerKind: adapter.triggerKind,
     });
+    matched.logger = logger;
 
     // The caller comes before the input: a caller the Task refuses learns
     // nothing about its input contract.
@@ -226,16 +235,20 @@ export class TaskRuntime<
       };
     }
 
-    // 3. The Task must declare the trigger that caused the invocation.
-    if (!this.declaresTriggerKind(adapter.triggerKind)) {
-      const error = new WaldeConfigurationError(
-        `${this.label()} does not declare the trigger "${adapter.triggerKind}" that invoked it. Add it to the task's \`triggers\`.`,
-        { task: this.options.taskName, triggerKind: adapter.triggerKind },
-      );
+    // 3. The Task must declare the trigger that caused the invocation: by
+    // kind, by id for a tick, and by event name for an event.
+    const authorization = this.authorizeTrigger(adapter.triggerKind, matched.event);
+    if (!authorization.ok) {
+      const error = new WaldeConfigurationError(authorization.message, {
+        task: this.options.taskName,
+        triggerKind: adapter.triggerKind,
+        ...authorization.detail,
+      });
       logger.warn('Task misconfigured', {
         errorId: matched.event.id,
         reason: 'unauthorized-trigger',
         triggerKind: adapter.triggerKind,
+        ...authorization.detail,
         errorMessage: error.message,
       });
       return {
@@ -243,54 +256,155 @@ export class TaskRuntime<
         matched,
       };
     }
+    const event = authorization.event;
+    // Every later path, the completion of a rejection included, sees the
+    // authorized event, with the trigger id an event resolved to.
+    matched.event = event;
+    const source = event.source as TSource & { readonly triggerId?: string };
+    const triggerId = typeof source.triggerId === 'string' && source.triggerId !== '' ? source.triggerId : undefined;
 
     const context: TaskContext<TSource> = {
-      execution: { id: matched.event.id, taskName: this.options.taskName, taskKind: kind },
-      event: matched.event,
+      execution: { id: event.id, taskName: this.options.taskName, taskKind: kind },
+      event,
       logger,
       cloud: this.deps.cloudFactory(),
     } as TaskContext<TSource>;
-    logger.info('Task invoked', { triggerSource: matched.event.source });
+    logger.info('Task invoked', { triggerSource: event.source, ...(triggerId !== undefined ? { triggerId } : {}) });
 
-    // 4 to 6 run inside the bound context, so `this.context` answers from
-    // the first line of user code on.
-    const outcome = (await this.deps.contextProvider.run(context, async () =>
-      await this.executeBound(logger, matched.event.id, admission, decoded.invocation.input),
+    // 4 to 6: the input schema, then the environment and the handler inside
+    // the bound context, so `this.context` answers from the first line of
+    // user code on. The context is bound once the schema accepted the input,
+    // with the parsed value on `event.source.input`, so a handler that
+    // narrows the source narrows its typed input with it.
+    const parsed = this.parseInput(logger, matched.event.id, decoded.invocation.input);
+    if (parsed.ok === false) {
+      return { outcome: parsed.outcome, matched };
+    }
+    const boundContext = this.contextWithParsedInput(context, parsed.data);
+
+    const outcome = (await this.deps.contextProvider.run(boundContext, async () =>
+      await this.executeBound(logger, matched.event.id, admission, parsed.data),
     )) as TaskExecutionOutcome<TOutput>;
     return { outcome, matched };
   }
 
-  /** The input validation, the environment and the handler, for an invocation the Task declared. */
-  private async executeBound(
+  /**
+   * Step 4, the input schema, read unconditionally: the deploy path never
+   * type-checks user code, so the runtime is the last line of defence. A
+   * schema that throws is a failure of the run; a schema that refuses the
+   * input is a rejection, with its issues.
+   */
+  private parseInput(
     logger: ITaskLogger,
     errorId: string,
-    admission: Extract<TaskCallerAdmission, { kind: 'admitted' }>,
     rawInput: unknown,
-  ): Promise<TaskExecutionOutcome<TOutput>> {
-    // 4. The input schema, read unconditionally: the deploy path never
-    // type-checks user code, so the runtime is the last line of defence.
+  ): { readonly ok: true; readonly data: unknown } | { readonly ok: false; readonly outcome: TaskExecutionOutcome<TOutput> } {
     const inputSchema = membersOf(this.task).inputSchema as { safeParse?: unknown } | undefined | null;
     if (inputSchema === undefined || inputSchema === null || typeof inputSchema !== 'object'
       || typeof inputSchema.safeParse !== 'function') {
       const message = `${this.label()} is misconfigured: an input schema is required.`;
       const error = new WaldeConfigurationError(message, { task: this.options.taskName });
       logger.warn('Task misconfigured', { errorId, reason: 'missing-input-schema', errorMessage: message });
-      return { kind: 'misconfigured', reason: 'missing-input-schema', message, error };
+      return { ok: false, outcome: { kind: 'misconfigured', reason: 'missing-input-schema', message, error } };
     }
 
     let parsed: WaldeInputSchemaResult<TInput>;
     try {
       parsed = (inputSchema as WaldeInputSchema<TInput>).safeParse(rawInput);
     } catch (error) {
-      return this.failed(logger, errorId, error, 0);
+      return { ok: false, outcome: this.failed(logger, errorId, error, 0) };
     }
     if (parsed.success !== true) {
       const issues = parsed.error?.issues ?? [];
       const message = formatInputIssues(issues);
       logger.warn('Task invocation rejected', { reason: 'invalid-input', issueCount: issues.length });
-      return { kind: 'rejected', reason: 'invalid-input', message, issues };
+      return { ok: false, outcome: { kind: 'rejected', reason: 'invalid-input', message, issues } };
+    }
+    return { ok: true, data: parsed.data };
+  }
+
+  /**
+   * The context of the invocation with the parsed input on the source: a
+   * source that carries an input (a schedule's static input, an event's
+   * payload) shows the value the schema accepted, the same value the handler
+   * receives as its argument. A source that carries none, as the HTTP one,
+   * is left as it is.
+   */
+  private contextWithParsedInput(context: TaskContext<TSource>, parsedInput: unknown): TaskContext<TSource> {
+    const source = context.event.source as TSource & Record<PropertyKey, unknown>;
+    if (typeof source !== 'object' || source === null || !('input' in source)) {
+      return context;
+    }
+    return {
+      ...context,
+      event: Object.freeze({ ...context.event, source: Object.freeze({ ...source, input: parsedInput }) }) as TaskInvocationEvent<TSource>,
+    } as TaskContext<TSource>;
+  }
+
+  /**
+   * Whether the Task declares the trigger that caused an invocation. A
+   * source that carries a trigger id, as a schedule tick does with its
+   * message group, must match a declared trigger of the kind by that id. An
+   * event is resolved by its name: the declared event trigger whose
+   * definition names the event is the one that produced the delivery, and
+   * its id becomes the source's `triggerId`. A source that carries neither,
+   * as the HTTP one, is authorized by its kind alone. The runtime needs no
+   * registry for this: it classifies by what the Task declares now, so a
+   * record of a trigger the Task no longer declares never runs.
+   */
+  private authorizeTrigger(
+    triggerKind: string,
+    event: TaskInvocationEvent<TSource>,
+  ): { readonly ok: true; readonly event: TaskInvocationEvent<TSource> } | { readonly ok: false; readonly message: string; readonly detail: Record<string, string> } {
+    const declaredOfKind = this.declaredTriggers().filter((trigger) => (trigger as { kind?: unknown }).kind === triggerKind);
+    const source = event.source as TSource & { readonly triggerId?: unknown; readonly name?: unknown };
+    const refuse = (message: string, detail: Record<string, string>): { readonly ok: false; readonly message: string; readonly detail: Record<string, string> } => ({ ok: false, message, detail });
+
+    if (declaredOfKind.length === 0) {
+      return refuse(
+        `${this.label()} does not declare the trigger "${triggerKind}" that invoked it. Add it to the task's \`triggers\`.`,
+        { triggerKind },
+      );
     }
 
+    const triggerId = source.triggerId;
+    if (typeof triggerId === 'string' && triggerId !== '') {
+      const declared = declaredOfKind.find((trigger) => (trigger as { id?: unknown }).id === triggerId);
+      if (declared === undefined) {
+        return refuse(
+          `${this.label()} does not declare the trigger "${triggerKind}" with the id "${triggerId}" that invoked it; the trigger was removed from the task's \`triggers\`, so its message is never run.`,
+          { triggerKind, triggerId },
+        );
+      }
+      return { ok: true, event };
+    }
+
+    const eventName = source.name;
+    if (typeof eventName === 'string') {
+      const declared = declaredOfKind.find((trigger) => (trigger as { event?: { name?: unknown } }).event?.name === eventName);
+      if (declared === undefined) {
+        return refuse(
+          `${this.label()} does not declare an event trigger for the event "${eventName}" that invoked it, so its message is never run.`,
+          { triggerKind, eventName },
+        );
+      }
+      const id = (declared as { id?: unknown }).id;
+      return {
+        ok: true,
+        event: Object.freeze({ ...event, source: Object.freeze({ ...source, triggerId: typeof id === 'string' ? id : '' }) }) as TaskInvocationEvent<TSource>,
+      };
+    }
+
+    return { ok: true, event };
+  }
+
+  /** The declared environment, loaded and validated before user code, then the handler inside the caller's scope. */
+  private async executeBound(
+    logger: ITaskLogger,
+    errorId: string,
+    admission: Extract<TaskCallerAdmission, { kind: 'admitted' }>,
+    parsedInput: unknown,
+  ): Promise<TaskExecutionOutcome<TOutput>> {
     // 5. The declared environment, loaded and validated before user code.
     const loadEnvironment = membersOf(this.task).loadEnvironment;
     if (typeof loadEnvironment === 'function') {
@@ -311,7 +425,7 @@ export class TaskRuntime<
     const startedAt = Date.now();
     try {
       const output = (await admission.run(async () =>
-        await membersOf(this.task).handler(parsed.data as TInput),
+        await membersOf(this.task).handler(parsedInput as TInput),
       )) as TOutput;
       const durationMs = Date.now() - startedAt;
       logger.info('Task succeeded', { durationMs, ...admission.logFields });

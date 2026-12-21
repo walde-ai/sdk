@@ -6,6 +6,7 @@ import {
 } from '@/sdk/domain/entities/user-pool-grant';
 import { CHART_CAPABILITIES, CHART_GRANT_KIND_NAME } from '@/sdk/domain/entities/grant/chart-grant';
 import { LEDGER_CAPABILITIES, LEDGER_GRANT_KIND_NAME } from '@/sdk/domain/entities/grant/ledger-grant';
+import { FILES_CAPABILITIES, FILES_GRANT_KIND_NAME } from '@/sdk/domain/entities/files-grant';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
 export interface ValidateCloudPermissionsChart {
@@ -13,6 +14,10 @@ export interface ValidateCloudPermissionsChart {
 }
 
 export interface ValidateCloudPermissionsLedger {
+  readonly name: string;
+}
+
+export interface ValidateCloudPermissionsFiles {
   readonly name: string;
 }
 
@@ -32,7 +37,7 @@ export interface ValidateCloudPermissionsApi {
 
 /**
  * Pure cross-validation of every handler's declared permissions against the
- * project's defined stores, user pools, charts and ledgers. Shared by `ReadCloudDescriptor`
+ * project's defined stores, user pools, charts, ledgers and file stores. Shared by `ReadCloudDescriptor`
  * (on push) and `WaldeDevServer` (on startup) so both apply one rule set.
  *
  * A store or user pool granted twice in one handler is not refused, because
@@ -44,11 +49,13 @@ export function validateCloudPermissions(
   userPools: readonly ValidateCloudPermissionsUserPool[],
   charts: readonly ValidateCloudPermissionsChart[] = [],
   ledgers: readonly ValidateCloudPermissionsLedger[] = [],
+  files: readonly ValidateCloudPermissionsFiles[] = [],
 ): void {
   const definedStores = new Set(stores.map((store): string => store.name));
   const definedCharts = new Set(charts.map((chart): string => chart.name));
   const definedLedgers = new Set(ledgers.map((ledger): string => ledger.name));
   const definedUserPools = new Set(userPools.map((pool): string => pool.name));
+  const definedFiles = new Set(files.map((store): string => store.name));
 
   for (const api of apis) {
     for (const entry of api.permissions) {
@@ -113,6 +120,27 @@ export function validateCloudPermissions(
           throw new WaldeConfigurationError(
             `The Cloud API file "${api.file}" grants the ledger "${entry.name}", which the ledgers directory does not define. Create dev/cloud/src/ledgers/${entry.name}.ts or remove the grant.`,
             { file: api.file, ledgerName: entry.name },
+          );
+        }
+      } else if (entry.kind === FILES_GRANT_KIND_NAME) {
+        if (!Array.isArray(entry.capabilities) || entry.capabilities.length === 0) {
+          throw new WaldeConfigurationError(
+            `The Cloud API file "${api.file}" grants the file store "${entry.name}" with no capability.`,
+            { file: api.file, fileStoreName: entry.name },
+          );
+        }
+        for (const capability of entry.capabilities) {
+          if (!(FILES_CAPABILITIES as readonly string[]).includes(capability)) {
+            throw new WaldeConfigurationError(
+              `The Cloud API file "${api.file}" grants unknown capability "${String(capability)}" on the file store "${entry.name}"; available capabilities are ${FILES_CAPABILITIES.join(', ')}.`,
+              { file: api.file, fileStoreName: entry.name, capability },
+            );
+          }
+        }
+        if (!definedFiles.has(entry.name)) {
+          throw new WaldeConfigurationError(
+            `The Cloud API file "${api.file}" grants the file store "${entry.name}", which the files directory does not define. Create dev/cloud/src/files/${entry.name}.ts or remove the grant.`,
+            { file: api.file, fileStoreName: entry.name },
           );
         }
       } else if (entry.kind === USER_POOL_GRANT_KIND_NAME) {

@@ -89,7 +89,7 @@ function manifestOf(puts: CapturedPut[]): DeployManifest {
 }
 
 describe('DeployBucketS3Uploader', () => {
-  it('writes the bundles unchanged and the manifest in the 2026-12-20 shape carrying the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
+  it('writes the bundles unchanged and the manifest in the 2026-12-21 shape carrying the file stores sorted by name, the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
     const captured = capturingS3ClientFactory();
     const uploader = new DeployBucketS3Uploader(captured.factory as never);
     const leadSchema = {
@@ -109,6 +109,10 @@ describe('DeployBucketS3Uploader', () => {
       credentials: CREDENTIALS,
       charts: [{ name: 'italian-gaap', terminationProtection: true, properties: { version: '2026-12-19', jsonSchema: { type: 'object' }, complete: false } }],
       ledgers: [{ name: 'budget', chart: 'italian-gaap', terminationProtection: false }, { name: 'books', chart: 'italian-gaap', terminationProtection: true }],
+      files: [
+        { name: 'invoices', access: 'private', accept: ['application/pdf'], maxSizeBytes: 26214400, terminationProtection: true },
+        { name: 'avatars', access: 'private', accept: ['image/*'], maxSizeBytes: 10485760, terminationProtection: false },
+      ],
       stores: [
         {
           name: 'leads',
@@ -178,7 +182,11 @@ describe('DeployBucketS3Uploader', () => {
 
     const manifest = manifestOf(captured.puts);
     expect(manifest).toEqual({
-      apiVersion: '2026-12-20',
+      apiVersion: '2026-12-21',
+      files: [
+        { name: 'avatars', access: 'private', accept: ['image/*'], maxSizeBytes: 10485760, terminationProtection: false },
+        { name: 'invoices', access: 'private', accept: ['application/pdf'], maxSizeBytes: 26214400, terminationProtection: true },
+      ],
       charts: [{ name: 'italian-gaap', terminationProtection: true, properties: { version: '2026-12-19', jsonSchema: { type: 'object' }, complete: false } }],
       ledgers: [{ name: 'books', chart: 'italian-gaap', terminationProtection: true }, { name: 'budget', chart: 'italian-gaap', terminationProtection: false }],
       stores: [
@@ -248,7 +256,7 @@ describe('DeployBucketS3Uploader', () => {
     expect(captured.puts.every((put) => put.Bucket === 'site-1-deploy')).toBe(true);
   });
 
-  it('writes empty ledgers, charts, stores and userPools lists when the project declares none', async () => {
+  it('writes empty files, ledgers, charts, stores and userPools lists when the project declares none', async () => {
     const captured = capturingS3ClientFactory();
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles: [bundle('greet-api', 'site-1-5e6f7a8b')],
@@ -258,7 +266,8 @@ describe('DeployBucketS3Uploader', () => {
       tasks: [{ name: 'greet-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'greet-api' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE }],
     });
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2026-12-20');
+    expect(manifest.apiVersion).toBe('2026-12-21');
+    expect(manifest.files).toEqual([]);
     expect(manifest.charts).toEqual([]);
     expect(manifest.ledgers).toEqual([]);
     expect(manifest.stores).toEqual([]);
@@ -355,5 +364,48 @@ describe('DeployBucketS3Uploader', () => {
     // Started in the order of the input.
     const starts = delayed.events.filter((event) => event.startsWith('start:lambdas/'));
     expect(starts).toEqual(names.map((name) => `start:lambdas/${name}/bundle.js`));
+  });
+});
+
+/** A plain task's triggers reach the manifest as the descriptor carries them (spec issues/2026-12-15-scheduled-event-triggers, part 1). */
+describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
+  it('writes a schedule trigger with its id, its schedule and its static input, and an event trigger with its id and name, verbatim', async () => {
+    const captured = capturingS3ClientFactory();
+    const schedule = { type: 'weekly', on: ['monday', 'friday'], at: '09:00', timeZone: 'Europe/Rome' };
+    const input = { region: 'eu', maxBatch: '100' };
+
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [bundle('sync-crm', 'site-1-3e4f5a6b')],
+      credentials: CREDENTIALS,
+      stores: [],
+      userPools: [],
+      tasks: [{
+        name: 'sync-crm',
+        kind: 'task',
+        triggers: [
+          { kind: 'schedule', id: 'poll', schedule, input },
+          { kind: 'event', id: 'on-lead', name: 'lead.created' },
+        ],
+        permissions: [],
+        auth: PUBLIC_CLOUD_API_AUTH_RULE,
+      }],
+    });
+
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.apiVersion).toBe('2026-12-21');
+    expect(manifest.tasks).toEqual([{
+      name: 'sync-crm',
+      kind: 'task',
+      hash: 'sha256:sync-crm',
+      lambdaName: 'site-1-3e4f5a6b',
+      permissions: [],
+      auth: PUBLIC_CLOUD_API_AUTH_RULE,
+      environment: [],
+      triggers: [
+        { kind: 'schedule', id: 'poll', schedule, input },
+        { kind: 'event', id: 'on-lead', name: 'lead.created' },
+      ],
+    }]);
+    expect(captured.puts.map((put) => put.Key)).toEqual(['lambdas/sync-crm/bundle.js', 'deploy-manifest.json']);
   });
 });

@@ -245,6 +245,53 @@ describe('EsbuildCloudDescriptorRunner', () => {
     expect(output.tasks[0].permissions).toEqual([{ kind: 'ledger', name: 'books', capabilities: ['read', 'post'] }]);
   });
 
+  it('reads a file store module of src/files and a task that grants it', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/files/contract-scans.ts': [
+        "import { WaldeFiles } from '@walde.ai/sdk';",
+        '',
+        'export class ContractScans extends WaldeFiles {',
+        "  static readonly accept = ['application/pdf', 'image/*'];",
+        '  static readonly maxSizeBytes = 26214400;',
+        '}',
+        '',
+      ].join('\n'),
+      'src/files/broken.ts': [
+        "import { WaldeFiles } from '@walde.ai/sdk';",
+        '',
+        'export class Broken extends WaldeFiles {',
+        "  static readonly accept = ['PDF'];",
+        '}',
+        '',
+      ].join('\n'),
+      'src/tasks/scan-desk.ts': [
+        "import { WaldeApi } from '@walde.ai/sdk';",
+        "import { ContractScans } from '../files/contract-scans';",
+        '',
+        'export class ScanDesk extends WaldeApi<unknown, unknown> {',
+        '  readonly inputSchema = { safeParse: (input: unknown) => ({ success: true, data: input }) };',
+        '  readonly permissions = [ContractScans.grant().write().read()];',
+        '  async handler(): Promise<unknown> {',
+        '    return undefined;',
+        '  }',
+        '}',
+        '',
+      ].join('\n'),
+    });
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [{ filePath: cloud.file('src/tasks/scan-desk.ts'), sourceKind: 'tasks' }],
+      storeFilePaths: [],
+      fileFilePaths: [cloud.file('src/files/contract-scans.ts'), cloud.file('src/files/broken.ts')],
+      userPoolFilePaths: [],
+      storesDirectoryPath: cloud.storesDir,
+    });
+
+    expect(output.files).toEqual([{ name: 'contract-scans', access: 'private', accept: ['application/pdf', 'image/*'], maxSizeBytes: 26214400, terminationProtection: true }]);
+    expect(output.failures).toHaveLength(1);
+    expect(output.failures[0].message).toContain('breaks rule 4');
+    expect(output.tasks[0].permissions).toEqual([{ kind: 'files', name: 'contract-scans', capabilities: ['read', 'write'] }]);
+  }, 30_000);
+
   it('reports a ledger whose chart class is not exported by a file of src/charts', async () => {
     const cloud = scaffoldCloudPackage({
       'src/charts/italian-gaap.ts': [
@@ -328,6 +375,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
       stores: [],
       charts: [],
       ledgers: [],
+      files: [],
       userPools: [],
       tasks: [],
       taskFiles: {},

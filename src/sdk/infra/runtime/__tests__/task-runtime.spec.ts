@@ -6,7 +6,7 @@ import type { TaskContext, TaskExecution, ITaskLogger, ITaskCloud } from '@/sdk/
 import { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeInput } from '@/sdk/domain/entities/task-input';
 import type { WaldeInputIssue, WaldeInputSchemaResult } from '@/sdk/domain/entities/task-input';
-import { TRIGGER_BRAND, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
+import { TRIGGER_BRAND, TRIGGER_PAYLOAD, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import type { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import type { BaseTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
@@ -24,6 +24,15 @@ import { JsonTaskLogger } from '../json-task-logger';
 import { nodeTaskContextProvider } from '../node-task-context-provider';
 import { TaskRuntime } from '../task-runtime';
 import type { RuntimeTaskInstance, TaskRuntimeDependencies } from '../task-runtime';
+import {
+  RecordingDeadLetterForwarder,
+  createQueuedInvocationAdapters,
+  createTaskContext,
+  handleTask,
+  invokeTask,
+} from '../task-testing';
+import type { RecordingTaskLogger } from '../task-testing';
+import { EVENT_QUEUE_ARN, SCHEDULE_QUEUE_ARN, STEM, eventEnvelope, eventRecord, scheduleRecord, tickEnvelope } from './queued-fixtures';
 
 /**
  * The task runtime, end to end over the HTTP adapter: the six steps of one
@@ -906,11 +915,213 @@ describe('TaskRuntime over an isolated test trigger registry', () => {
     expect(lines.map((line) => JSON.parse(line).executionId)).toEqual(['test-event-slow', 'test-schedule-fast', 'test-schedule-fast', 'test-event-slow']);
   });
 
-  it('leaves the production default registry untouched: it serves the HTTP trigger alone', async () => {
+  it('leaves the production default registry untouched: it serves the HTTP trigger, then the schedule and event triggers', async () => {
     const { DefaultInvocationAdapterRegistryFactory } = await import('../default-invocation-adapter-registry');
     const registry = new DefaultInvocationAdapterRegistryFactory().create();
 
-    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api']);
+    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api', 'schedule', 'event']);
     expect(registry.find({ trigger: 'test-schedule', delivery: 'x' })).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The queued triggers through their real adapters (spec
+// issues/2026-12-15-scheduled-event-triggers, part 1): the authorization by
+// kind, id and event name, the parsed input on the source, and what the
+// completion forwards.
+// ---------------------------------------------------------------------------
+
+interface LeadCreated {
+  leadId: string;
+}
+
+const LEAD_SCHEMA = {
+  safeParse(raw: unknown): WaldeInputSchemaResult<LeadCreated> {
+    if (typeof raw === 'object' && raw !== null && !Array.isArray(raw) && typeof (raw as { leadId?: unknown }).leadId === 'string') {
+      // Parses to a fresh value, so a test can tell the parsed data from the raw envelope data.
+      return { success: true, data: { leadId: (raw as { leadId: string }).leadId.toUpperCase() } };
+    }
+    return { success: false, error: { issues: [{ path: ['leadId'], message: 'expected a string leadId' }] } };
+  },
+};
+
+/** A task a schedule trigger starts; the handler reports what it saw of the source. */
+class OnNightly extends WaldeTask<undefined, string, ScheduleTriggerSource> {
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [{ [TRIGGER_BRAND]: true as const, kind: 'schedule' as const, id: 'nightly', [TRIGGER_PAYLOAD]: undefined }];
+
+  async handler(): Promise<string> {
+    const source = this.context.event.source;
+    return `${source.triggerId}@${source.scheduledTime}#${source.delivery}`;
+  }
+}
+
+/** A task an event trigger starts, whose payload is the task's input. */
+class OnLeadCreated extends WaldeTask<LeadCreated, string, EventTriggerSource<LeadCreated>> {
+  readonly inputSchema = LEAD_SCHEMA;
+  readonly triggers = [{
+    [TRIGGER_BRAND]: true as const,
+    kind: 'event' as const,
+    id: 'on-lead',
+    event: { name: 'lead.created' },
+    [TRIGGER_PAYLOAD]: { leadId: '' },
+  }];
+
+  async handler(input: LeadCreated): Promise<string> {
+    const source = this.context.event.source;
+    // The parsed input is on the source, the same value the handler receives.
+    this.context.logger.info('saw the lead', { triggerId: source.triggerId, sourceInput: source.input, handlerInput: input });
+    return `${source.triggerId}:${input.leadId}`;
+  }
+}
+
+class OnUnhandledEvent extends WaldeTask<unknown, string, EventTriggerSource> {
+  readonly inputSchema = WaldeInput.unknown();
+  readonly triggers = [{ [TRIGGER_BRAND]: true as const, kind: 'event' as const, id: 'on-quote', event: { name: 'quote.accepted' }, [TRIGGER_PAYLOAD]: {} as never }];
+
+  async handler(input: unknown): Promise<string> {
+    void input;
+    throw new Error('a record of an undeclared event must never run the handler');
+  }
+}
+
+class FailingOnTick extends WaldeTask<undefined, never, ScheduleTriggerSource> {
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [{ [TRIGGER_BRAND]: true as const, kind: 'schedule' as const, id: 'nightly', [TRIGGER_PAYLOAD]: undefined }];
+
+  async handler(): Promise<never> {
+    throw new Error('upstream unavailable');
+  }
+}
+
+function queuedHarness<TSource extends BaseTriggerSource<string, unknown>>(taskName: string, source: TSource) {
+  const forwarder = new RecordingDeadLetterForwarder();
+  const adapters = createQueuedInvocationAdapters(forwarder);
+  const context = createTaskContext({ taskName, taskKind: 'task', source });
+  const logger: RecordingTaskLogger = context.logger;
+  return { forwarder, adapters, params: { context, input: undefined, adapters }, logger };
+}
+
+const SCHEDULE_SOURCE: ScheduleTriggerSource = { kind: 'schedule', triggerId: 'nightly', scheduleName: `${STEM}-nightly`, scheduledTime: '2026-12-16T07:00:00Z', delivery: 1, input: undefined };
+const EVENT_SOURCE: EventTriggerSource<LeadCreated> = { kind: 'event', triggerId: 'on-lead', name: 'lead.created', eventId: 'e-1', publishedAt: '2026-12-16T09:14:02.511Z', publisher: 'submit-lead', delivery: 1, input: { leadId: 'l-1' } };
+
+describe('TaskRuntime over the queued adapters', () => {
+  it('authorizes a tick whose message group names a declared schedule trigger, and logs its trigger id', async () => {
+    const h = queuedHarness('daily-lead-digest', SCHEDULE_SOURCE);
+
+    // The task takes no input, so its tick carries none.
+    const outcome = await invokeTask(new OnNightly(), { ...h.params, rawEvent: scheduleRecord({ body: tickEnvelope({ data: undefined }), messageGroupId: 'nightly' }) });
+
+    expect(outcome).toEqual({ kind: 'succeeded', output: 'nightly@2026-12-16T07:00:00Z#1', durationMs: expect.any(Number) });
+    expect(h.logger.entries('INFO').find((entry) => entry.message === 'Task invoked')?.fields).toMatchObject({ triggerId: 'nightly', triggerSource: expect.objectContaining({ kind: 'schedule' }) });
+  });
+
+  it('refuses a tick of a trigger the task no longer declares: the handler never runs, and the record is forwarded as trigger-not-declared, named by its group', async () => {
+    const h = queuedHarness('daily-lead-digest', SCHEDULE_SOURCE);
+    const body = tickEnvelope({ data: undefined });
+    const rawEvent = scheduleRecord({ body, messageGroupId: 'poll' });
+
+    const outcome = await invokeTask(new OnNightly(), { ...h.params, rawEvent });
+
+    expect(outcome).toMatchObject({ kind: 'misconfigured', reason: 'unauthorized-trigger', message: expect.stringContaining('does not declare the trigger "schedule" with the id "poll"') });
+    expect(h.logger.messages('INFO')).not.toContain('Task invoked');
+
+    await expect(handleTask(new OnNightly(), { ...h.params, rawEvent })).resolves.toBeUndefined();
+    expect(h.forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'trigger-not-declared', trigger: 'poll', taskName: 'daily-lead-digest', messageGroupId: 'poll', body })]);
+  });
+
+  it('resolves an event by its name to the declared event trigger, whose id becomes the source\'s trigger id', async () => {
+    const h = queuedHarness('sync-crm', EVENT_SOURCE);
+
+    const outcome = await invokeTask(new OnLeadCreated(), { ...h.params, rawEvent: eventRecord({ body: eventEnvelope() }) });
+
+    expect(outcome).toEqual({ kind: 'succeeded', output: 'on-lead:L-1', durationMs: expect.any(Number) });
+    expect(h.logger.entries('INFO').find((entry) => entry.message === 'Task invoked')?.fields).toMatchObject({ triggerId: 'on-lead' });
+    // The parsed input is on the source: the schema uppercased the id, and the handler's argument is that same value.
+    expect(h.logger.entries('INFO').find((entry) => entry.message === 'saw the lead')?.fields).toEqual({
+      triggerId: 'on-lead',
+      sourceInput: { leadId: 'L-1' },
+      handlerInput: { leadId: 'L-1' },
+    });
+  });
+
+  it('refuses an event whose name no trigger of the task declares, and forwards it as trigger-not-declared named event:<name>', async () => {
+    const h = queuedHarness('sync-crm', EVENT_SOURCE);
+    const rawEvent = eventRecord({ body: eventEnvelope({ op: 'lead.updated' }) });
+
+    const outcome = await invokeTask(new OnLeadCreated(), { ...h.params, rawEvent });
+
+    expect(outcome).toMatchObject({ kind: 'misconfigured', reason: 'unauthorized-trigger', message: expect.stringContaining('does not declare an event trigger for the event "lead.updated"') });
+    await handleTask(new OnLeadCreated(), { ...h.params, rawEvent });
+    expect(h.forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'trigger-not-declared', trigger: 'event:lead.updated' })]);
+  });
+
+  it('refuses a record of the other queued kind: an event record on a task that declares a schedule alone', async () => {
+    const h = queuedHarness('daily-lead-digest', SCHEDULE_SOURCE);
+
+    const outcome = await invokeTask(new OnNightly(), { ...h.params, rawEvent: eventRecord({ body: eventEnvelope() }) });
+
+    expect(outcome).toMatchObject({ kind: 'misconfigured', reason: 'unauthorized-trigger', message: expect.stringContaining('does not declare the trigger "event"') });
+  });
+
+  it('forwards a payload the input schema refuses as invalid-input, with the body verbatim, and acknowledges it once the forward resolved', async () => {
+    const h = queuedHarness('sync-crm', EVENT_SOURCE);
+    const rawEvent = eventRecord({ body: eventEnvelope({ data: { leadId: 42 } }) });
+
+    const outcome = await invokeTask(new OnLeadCreated(), { ...h.params, rawEvent });
+    expect(outcome).toMatchObject({ kind: 'rejected', reason: 'invalid-input' });
+
+    await expect(handleTask(new OnLeadCreated(), { ...h.params, rawEvent })).resolves.toBeUndefined();
+    expect(h.forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'invalid-input', trigger: 'on-lead', body: eventEnvelope({ data: { leadId: 42 } }), message: expect.stringContaining('Invalid input:') })]);
+  });
+
+  it('forwards a malformed record as malformed-payload, naming no trigger the task declares', async () => {
+    const h = queuedHarness('sync-crm', EVENT_SOURCE);
+
+    await handleTask(new OnLeadCreated(), { ...h.params, rawEvent: eventRecord({ body: 'not an envelope' }) });
+
+    expect(h.forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'malformed-payload', trigger: 'event:', body: 'not an envelope' })]);
+  });
+
+  it('forwards a probe record on the first delivery and on a redelivery alike, as probe, and never runs the handler', async () => {
+    for (const receiveCount of [1, 3]) {
+      const h = queuedHarness('sync-crm', EVENT_SOURCE);
+      const rawEvent = eventRecord({ body: eventEnvelope(), probe: 'nonce-P', receiveCount });
+
+      await expect(handleTask(new OnLeadCreated(), { ...h.params, rawEvent })).resolves.toBeUndefined();
+
+      expect(h.forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'probe', probe: 'nonce-P', body: eventEnvelope() })]);
+      expect(h.logger.messages('INFO')).not.toContain('Task invoked');
+      expect(h.logger.messages('INFO')).toContain('Task invocation probe forwarded');
+    }
+  });
+
+  it('throws a handler failure out of the completion, so the record returns, and forwards nothing', async () => {
+    const h = queuedHarness('daily-lead-digest', SCHEDULE_SOURCE);
+
+    await expect(handleTask(new FailingOnTick(), { ...h.params, rawEvent: scheduleRecord({ body: tickEnvelope({ data: undefined }) }) })).rejects.toThrow('upstream unavailable');
+
+    // A tick whose data fails the task's input schema is a rejection, forwarded as invalid-input.
+    const rejecting = queuedHarness('daily-lead-digest', SCHEDULE_SOURCE);
+    await handleTask(new FailingOnTick(), { ...rejecting.params, rawEvent: scheduleRecord({ body: tickEnvelope() }) });
+    expect(rejecting.forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'invalid-input', trigger: 'nightly', messageGroupId: 'nightly' })]);
+
+    expect(h.forwarder.forwards).toEqual([]);
+  });
+
+  it('logs the forward with the dead-letter attributes of the record', async () => {
+    const h = queuedHarness('sync-crm', EVENT_SOURCE);
+
+    await handleTask(new OnLeadCreated(), { ...h.params, rawEvent: eventRecord({ body: eventEnvelope({ data: { leadId: 42 } }) }) });
+
+    expect(h.logger.entries('INFO').find((entry) => entry.message === 'Task invocation forwarded')?.fields).toMatchObject({
+      rejection: 'invalid-input',
+      task: 'sync-crm',
+      trigger: 'on-lead',
+      executionId: '94d1b0f2-1c1e-4a3a-9d0b-2f3f6c7c8e9a',
+      queueName: `${STEM}-events`,
+      messageId: 'msg-1',
+      delivery: 1,
+    });
   });
 });

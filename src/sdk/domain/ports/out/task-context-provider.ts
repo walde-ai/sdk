@@ -12,10 +12,10 @@ import type { BaseTriggerSource } from '@/sdk/domain/entities/task-invocation';
  */
 export interface ITaskContextProvider {
   /** The context of the invocation in progress, or undefined outside one. */
-  current(): TaskContext<BaseTriggerSource<string>> | undefined;
+  current(): TaskContext<BaseTriggerSource<string, unknown>> | undefined;
 
   /** Run `work` with the given context as the one of the invocation in progress. */
-  run<TContext extends TaskContext<BaseTriggerSource<string>>, T>(
+  run<TContext extends TaskContext<BaseTriggerSource<string, unknown>>, T>(
     context: TContext,
     work: () => Promise<T>,
   ): Promise<T>;
@@ -26,7 +26,7 @@ class NoTaskContextProvider implements ITaskContextProvider {
     return undefined;
   }
 
-  async run<TContext extends TaskContext<BaseTriggerSource<string>>, T>(
+  async run<TContext extends TaskContext<BaseTriggerSource<string, unknown>>, T>(
     _context: TContext,
     _work: () => Promise<T>,
   ): Promise<T> {

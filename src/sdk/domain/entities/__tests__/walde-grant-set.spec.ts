@@ -4,6 +4,7 @@ import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { WaldeGrant } from '../grant/walde-grant';
 import { WaldeGrantSet } from '../grant/walde-grant-set';
 import { WaldeStore } from '../store';
+import { WaldeFiles } from '../files';
 
 class LeadsStore extends WaldeStore {}
 class NotesStore extends WaldeStore {}
@@ -123,5 +124,25 @@ describe('WaldeGrantSet.fromPermissions', () => {
     const set = WaldeGrantSet.fromPermissions([first.grant().read()], 'LeadForm');
     expect(set.covers(first, 'read')).toBe(true);
     expect(set.covers(second, 'read')).toBe(false);
+  });
+
+  it('reads a file store grant, merging its capabilities and sorting it among the other kinds', () => {
+    class ContractScans extends WaldeFiles {}
+    const set = WaldeGrantSet.fromPermissions(
+      [ContractScans.grant().write(), LeadsStore.grant().read(), ContractScans.grant().read()],
+      'ScanUpload',
+    );
+    expect(set.covers(ContractScans, 'read')).toBe(true);
+    expect(set.covers(ContractScans, 'write')).toBe(true);
+    expect(set.capabilitiesOf(ContractScans)).toEqual(['read', 'write']);
+    expect(set.entries()).toEqual([
+      { kind: 'files', name: 'contract-scans', capabilities: ['read', 'write'] },
+      { kind: 'store', name: 'leads', capabilities: ['read'] },
+    ]);
+  });
+
+  it('refuses a file store grant with no capability', () => {
+    class ContractScans extends WaldeFiles {}
+    expect(() => WaldeGrantSet.fromPermissions([ContractScans.grant()], 'ScanUpload')).toThrow(WaldeConfigurationError);
   });
 });

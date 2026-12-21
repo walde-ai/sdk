@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { FileSystemScaffoldingRepo } from '@/sdk/infra/adapters/filesystem/file-system-scaffolding-repo';
 import { MakeWaldeWorkspace } from '@/sdk/make-walde-workspace';
+import { WaldeSchedule } from '@/sdk/domain/entities/schedule';
 import { ScaffoldApi } from '../workspace/scaffold-api';
 import { ScaffoldProjectWorkspace } from '../workspace/scaffold-project-workspace';
-import { ScaffoldTask } from '../workspace/scaffold-task';
+import { ScaffoldTask, defaultEventTriggerIdOf, eventConstantNameOf, eventDefinitionFileStemOf } from '../workspace/scaffold-task';
 
 /**
  * `ScaffoldTask` scaffolds one task and its contracts under `dev/cloud/src/`,
@@ -69,9 +70,9 @@ describe('ScaffoldTask and ScaffoldApi', () => {
       [
         '<header>',
         "import type {} from '@walde.ai/sdk';",
-        "import type { ContactFormInput, ContactFormOutput } from '../../cloud/src/contracts/contact-form';",
-        "import type { GreetApiInput, GreetApiOutput } from '../../cloud/src/contracts/greet-api';",
-        "import type { StatusApiInput, StatusApiOutput } from '../../cloud/src/contracts/status-api';",
+        "import type { ContactFormInput, ContactFormOutput } from '../../../cloud/src/contracts/contact-form';",
+        "import type { GreetApiInput, GreetApiOutput } from '../../../cloud/src/contracts/greet-api';",
+        "import type { StatusApiInput, StatusApiOutput } from '../../../cloud/src/contracts/status-api';",
         '',
         "declare module '@walde.ai/sdk' {",
         '  interface WaldeApiRegistry {',
@@ -94,12 +95,34 @@ describe('ScaffoldTask and ScaffoldApi', () => {
     );
   });
 
-  it('refuses a kind the platform cannot scaffold today, before touching the disk', async () => {
-    const result = await new ScaffoldTask(repo).execute({ name: 'DailyDigest', kind: 'task', targetPath: workspaceDir });
+  it('refuses a kind the platform cannot scaffold, before touching the disk', async () => {
+    const result = await new ScaffoldTask(repo).execute({ name: 'DailyDigest', kind: 'cron' as never, targetPath: workspaceDir });
 
     expect(result.isErr()).toBe(true);
     expect(result.unwrapErr()).toContain('--kind');
-    expect(result.unwrapErr()).toContain('api');
+    expect(result.unwrapErr()).toContain('api, task');
+    expect(exists('dev')).toBe(false);
+  });
+
+  it('refuses a plain task without its trigger, and a trigger on an API, before touching the disk', async () => {
+    const noTrigger = await new ScaffoldTask(repo).execute({ name: 'DailyDigest', kind: 'task', targetPath: workspaceDir });
+    expect(noTrigger.unwrapErr()).toBe('walde task create --kind task requires a trigger: pass the schedule it runs under, or the event it subscribes to.');
+
+    const onApi = await new ScaffoldTask(repo).execute({
+      name: 'DailyDigest',
+      kind: 'api',
+      targetPath: workspaceDir,
+      trigger: { kind: 'schedule', id: 'schedule', schedule: WaldeSchedule.every(1).days() },
+    });
+    expect(onApi.unwrapErr()).toBe('walde task create --kind api takes no trigger; an API is reached over HTTP.');
+
+    const badId = await new ScaffoldTask(repo).execute({
+      name: 'DailyDigest',
+      kind: 'task',
+      targetPath: workspaceDir,
+      trigger: { kind: 'schedule', id: 'Nightly', schedule: WaldeSchedule.every(1).days() },
+    });
+    expect(badId.unwrapErr()).toBe('walde task create requires --trigger-id to be 1 to 30 lowercase letters, digits or dashes that never start or end with a dash; received "Nightly".');
     expect(exists('dev')).toBe(false);
   });
 
@@ -178,5 +201,173 @@ describe('ScaffoldTask and ScaffoldApi', () => {
     const created = await MakeWaldeWorkspace().task({ name: 'StatusApi', kind: 'api', targetPath: workspaceDir }).scaffold().resolve();
     expect(created.isOk()).toBe(true);
     expect(exists('dev/cloud/src/tasks/status-api.ts')).toBe(true);
+  });
+});
+
+/**
+ * A plain task under a schedule trigger (spec
+ * `issues/2026-12-15-scheduled-event-triggers`, part 2): the task file
+ * declares `WaldeInput.none()` and its schedule, written as the chain that
+ * produced it; no contracts file and no registry entry are written, and the
+ * barrel export is kept.
+ */
+describe('ScaffoldTask: a plain task under a schedule trigger', () => {
+  let repo: FileSystemScaffoldingRepo;
+
+  beforeEach(() => {
+    workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'walde-scaffold-scheduled-task-'));
+    repo = new FileSystemScaffoldingRepo();
+  });
+
+  afterEach(() => {
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('scaffolds a scheduled task into dev/cloud/src/tasks/ with its schedule, and writes neither contracts nor a registry entry', async () => {
+    const result = await new ScaffoldTask(repo).execute({
+      name: 'NightlyDigest',
+      kind: 'task',
+      targetPath: workspaceDir,
+      trigger: { kind: 'schedule', id: 'schedule', schedule: WaldeSchedule.daily().at('08:00').inTimeZone('Europe/Rome') },
+    });
+
+    expect(result.isOk()).toBe(true);
+    expect(result.unwrap()).toEqual({
+      kebab: 'nightly-digest',
+      className: 'NightlyDigest',
+      camel: 'nightlyDigest',
+      directory: 'tasks',
+      trigger: { kind: 'schedule', id: 'schedule', description: 'every day at 08:00 Europe/Rome' },
+    });
+    expect(read('dev/cloud/src/tasks/nightly-digest.ts')).toBe([
+      "import { WaldeInput, WaldeSchedule, WaldeTask, WaldeTrigger } from '@walde.ai/sdk';",
+      "import type { ScheduleTriggerSource } from '@walde.ai/sdk';",
+      '',
+      '// A scheduled task: on the deployed site it runs when its schedule says so, never over HTTP.',
+      '// Under `walde dev` it runs only through: walde task run nightly-digest --trigger schedule',
+      'export class NightlyDigest extends WaldeTask<undefined, void, ScheduleTriggerSource> {',
+      '  readonly inputSchema = WaldeInput.none();',
+      '  readonly triggers = [',
+      "    WaldeTrigger.schedule('schedule', WaldeSchedule.daily().at('08:00').inTimeZone('Europe/Rome')),",
+      '  ];',
+      '',
+      '  async handler(): Promise<void> {',
+      "    throw new Error('Not implemented');",
+      '  }',
+      '}',
+      '',
+    ].join('\n'));
+    expect(exists('dev/cloud/src/contracts')).toBe(false);
+    expect(exists('dev/ui/types/walde-cloud-api/index.d.ts')).toBe(false);
+    expect(read('dev/cloud/src/tasks/index.ts')).toContain("export { NightlyDigest } from './nightly-digest';");
+  });
+
+  it('writes the schedule under the id given, as the chain that produced it', async () => {
+    const result = await new ScaffoldTask(repo).execute({
+      name: 'DataRetention',
+      kind: 'task',
+      targetPath: workspaceDir,
+      trigger: { kind: 'schedule', id: 'purge', schedule: WaldeSchedule.every(1).days() },
+    });
+
+    expect(result.unwrap().trigger).toEqual({ kind: 'schedule', id: 'purge', description: 'every 1 day' });
+    expect(read('dev/cloud/src/tasks/data-retention.ts')).toContain("WaldeTrigger.schedule('purge', WaldeSchedule.every(1).days()),");
+    expect(read('dev/cloud/src/tasks/data-retention.ts')).toContain('walde task run data-retention --trigger purge');
+  });
+
+  it('refuses a task file that already exists, naming it', async () => {
+    await new ScaffoldTask(repo).execute({ name: 'NightlyDigest', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'schedule', id: 'schedule', schedule: WaldeSchedule.every(1).days() } });
+
+    const again = await new ScaffoldTask(repo).execute({ name: 'NightlyDigest', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'schedule', id: 'schedule', schedule: WaldeSchedule.every(1).days() } });
+
+    expect(again.unwrapErr()).toContain('dev/cloud/src/tasks/nightly-digest.ts');
+  });
+
+});
+
+/**
+ * An event trigger's scaffold (spec `issues/2026-12-15-scheduled-event-triggers`,
+ * part 3): the definition file of the event, the task file that takes its
+ * input from it, the barrel export and no registry entry.
+ */
+describe('ScaffoldTask: an event trigger', () => {
+  let repo: FileSystemScaffoldingRepo;
+
+  beforeEach(() => {
+    workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'walde-scaffold-event-'));
+    repo = new FileSystemScaffoldingRepo();
+  });
+
+  afterEach(() => {
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
+  });
+
+  it('writes the definition file of the event with an empty payload under a TODO, and the task that subscribes to it', async () => {
+    const result = await new ScaffoldTask(repo).execute({
+      name: 'OnLeadCreated',
+      kind: 'task',
+      targetPath: workspaceDir,
+      trigger: { kind: 'event', id: 'on-lead', eventName: 'lead.created' },
+    });
+
+    expect(result.isOk()).toBe(true);
+    expect(result.unwrap()).toEqual({
+      kebab: 'on-lead-created',
+      className: 'OnLeadCreated',
+      camel: 'onLeadCreated',
+      directory: 'tasks',
+      trigger: { kind: 'event', id: 'on-lead', description: 'lead.created', eventName: 'lead.created', eventDefinitionFile: 'dev/cloud/src/contracts/lead-created.ts' },
+    });
+    const definition = read('dev/cloud/src/contracts/lead-created.ts');
+    expect(definition).toContain('export const LeadCreatedPayloadSchema = z.strictObject({});');
+    expect(definition).toContain('export type LeadCreatedPayload = z.infer<typeof LeadCreatedPayloadSchema>;');
+    expect(definition).toContain("export const LeadCreated = WaldeEvent.define({ name: 'lead.created', payload: LeadCreatedPayloadSchema });");
+    expect(definition).toContain('TODO');
+    const task = read('dev/cloud/src/tasks/on-lead-created.ts');
+    expect(task).toContain("import { LeadCreated, LeadCreatedPayloadSchema } from '../contracts/lead-created';");
+    expect(task).toContain("export class OnLeadCreated extends WaldeTask<LeadCreatedPayload, void, EventTriggerSource<LeadCreatedPayload>> {");
+    expect(task).toContain('readonly inputSchema = LeadCreatedPayloadSchema;');
+    expect(task).toContain("WaldeTrigger.event('on-lead', LeadCreated)");
+    expect(task).toContain("walde event emit lead.created --data '{...}'");
+    expect(read('dev/cloud/src/tasks/index.ts')).toContain("export { OnLeadCreated } from './on-lead-created';");
+    expect(exists('dev/ui/types/walde-cloud-api/index.d.ts')).toBe(false);
+  });
+
+  it('names the constant after the event in PascalCase, the definition file with dots as dashes, and takes on-<dashes> as the default trigger id', async () => {
+    const result = await new ScaffoldTask(repo).execute({
+      name: 'OnOrderPaid',
+      kind: 'task',
+      targetPath: workspaceDir,
+      trigger: { kind: 'event', id: defaultEventTriggerIdOf('order.paid.v2'), eventName: 'order.paid.v2' },
+    });
+
+    expect(result.unwrap().trigger).toMatchObject({ id: 'on-order-paid-v2', eventName: 'order.paid.v2', eventDefinitionFile: 'dev/cloud/src/contracts/order-paid-v2.ts' });
+    expect(read('dev/cloud/src/contracts/order-paid-v2.ts')).toContain('export const OrderPaidV2 = WaldeEvent.define({ name: \'order.paid.v2\', payload: OrderPaidV2PayloadSchema });');
+    expect(eventConstantNameOf('order.created')).toBe('OrderCreated');
+    expect(eventDefinitionFileStemOf('order.created')).toBe('order-created');
+  });
+
+  it('refuses when the definition file exists already, and leaves the disk untouched', async () => {
+    fs.mkdirSync(path.join(workspaceDir, 'dev/cloud/src/contracts'), { recursive: true });
+    fs.writeFileSync(path.join(workspaceDir, 'dev/cloud/src/contracts/lead-created.ts'), 'export const LeadCreated = 1;', 'utf8');
+
+    const result = await new ScaffoldTask(repo).execute({
+      name: 'OnLeadCreated',
+      kind: 'task',
+      targetPath: workspaceDir,
+      trigger: { kind: 'event', id: 'on-lead', eventName: 'lead.created' },
+    });
+
+    expect(result.unwrapErr()).toBe('An event definition already exists at dev/cloud/src/contracts/lead-created.ts; import its constant and pass --trigger-id to add a trigger, or choose another --event.');
+    expect(exists('dev/cloud/src/tasks')).toBe(false);
+  });
+
+  it('refuses a malformed event name and one of a namespace reserved to the platform, before touching the disk', async () => {
+    const malformed = await new ScaffoldTask(repo).execute({ name: 'OnLead', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-lead', eventName: 'Lead.Created' } });
+    expect(malformed.unwrapErr()).toContain('--event must be an event name matching ^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$ and at most 64 characters; received "Lead.Created".');
+
+    const reserved = await new ScaffoldTask(repo).execute({ name: 'OnLead', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-lead', eventName: 'notification.admin' } });
+    expect(reserved.unwrapErr()).toBe('walde task create --event "notification.admin" names an event of the "notification." namespace, which belongs to the platform.');
+    expect(exists('dev')).toBe(false);
   });
 });

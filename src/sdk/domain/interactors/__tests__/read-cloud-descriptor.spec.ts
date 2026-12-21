@@ -186,23 +186,36 @@ describe('ReadCloudDescriptor', () => {
     await expect(attempt()).rejects.toThrow(/apis\/alpha-api\.ts/);
   });
 
-  it('refuses a plain WaldeTask file of the tasks directory, triggerless, and says where a reusable class belongs', async () => {
+  it('refuses a plain WaldeTask file of the tasks directory, triggerless, naming the triggers to declare or the HTTP base class', async () => {
     const runner = new CapturingRunner(outputWith([apiTask('alpha-api'), plainTask('daily-digest')]));
     const attempt = (): Promise<unknown> => new ReadCloudDescriptor(runner).execute(INPUT);
 
     await expect(attempt()).rejects.toBeInstanceOf(WaldeConfigurationError);
     await expect(attempt()).rejects.toThrow(/tasks\/daily-digest\.ts/);
-    await expect(attempt()).rejects.toThrow(/only an API task is/);
-    await expect(attempt()).rejects.toThrow(/dev\/cloud\/src\/domain/);
+    await expect(attempt()).rejects.toThrow(/declares a task of kind "task" with no trigger/);
+    await expect(attempt()).rejects.toThrow(/WaldeTrigger\.schedule\(\.\.\.\) or WaldeTrigger\.event\(\.\.\.\)/);
+    await expect(attempt()).rejects.toThrow(/extend WaldeApi to serve it over HTTP/);
   });
 
-  it('refuses a plain WaldeTask that carries a trigger the platform does not serve, such as a schedule', async () => {
+  it('accepts a plain WaldeTask that declares a schedule or an event trigger, which reach it through its queue', async () => {
+    const scheduled = plainTask('daily-digest', [{ kind: 'schedule', id: 'nightly', schedule: { type: 'daily', at: '08:00', timeZone: 'Europe/Rome' } }]);
+    const onEvents = plainTask('on-order', [{ kind: 'event', id: 'on-lead', name: 'lead.created' }, { kind: 'event', id: 'on-quote', name: 'quote.accepted' }]);
+    const descriptor = await new ReadCloudDescriptor(new CapturingRunner(outputWith([apiTask('alpha-api'), scheduled, onEvents]))).execute(INPUT);
+
+    expect(descriptor.tasks.map((task) => [task.name, task.kind, task.triggers])).toEqual([
+      ['alpha-api', 'api', [{ kind: 'http-api', routeName: 'alpha-api' }]],
+      ['daily-digest', 'task', [{ kind: 'schedule', id: 'nightly', schedule: { type: 'daily', at: '08:00', timeZone: 'Europe/Rome' } }]],
+      ['on-order', 'task', [{ kind: 'event', id: 'on-lead', name: 'lead.created' }, { kind: 'event', id: 'on-quote', name: 'quote.accepted' }]],
+    ]);
+  });
+
+  it('refuses a plain WaldeTask that declares an http-api trigger: it is never reached over HTTP', async () => {
     const runner = new CapturingRunner(outputWith([
-      { name: 'on-order', kind: 'task', triggers: [{ kind: 'platform-event' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE },
+      plainTask('on-order', [{ kind: 'http-api', routeName: 'on-order' }, { kind: 'event', id: 'on-lead', name: 'lead.created' }]),
     ]));
 
     await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/tasks\/on-order\.ts/);
-    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/only an API task is/);
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(/declares a task of kind "task" with no trigger/);
   });
 
   it('refuses an API task that declares no trigger, or more than one', async () => {
@@ -538,5 +551,41 @@ describe('ReadCloudDescriptor, pool federation settings and presets', () => {
         taskFilePaths: [{ filePath: `${TASKS_DIR}/alpha-api.ts`, sourceKind: 'tasks' }],
       }),
     ).resolves.toBeDefined();
+  });
+});
+
+describe('ReadCloudDescriptor file stores', () => {
+  const INVOICES = { name: 'invoices', access: 'private' as const, accept: ['application/pdf'], maxSizeBytes: 26214400, terminationProtection: true };
+  const AVATARS = { name: 'avatars', access: 'private' as const, accept: ['image/*'], maxSizeBytes: 10485760, terminationProtection: false };
+
+  function filesOutput(tasks: CloudTaskDescriptor[], files: CloudDescriptorRunOutput['files']): CloudDescriptorRunOutput {
+    return { ...outputWith(tasks), files };
+  }
+
+  it('returns the file stores sorted by name and lets a task grant one', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(filesOutput(
+      [apiTask('alpha-api', { permissions: [{ kind: 'files', name: 'invoices', capabilities: ['read', 'write'] }] })],
+      [INVOICES, AVATARS],
+    )));
+    const descriptor = await reader.execute(INPUT);
+    expect(descriptor.files).toEqual([AVATARS, INVOICES]);
+  });
+
+  it('answers no file stores when the runner predates them', async () => {
+    const descriptor = await new ReadCloudDescriptor(new CapturingRunner(outputWith([]))).execute(INPUT);
+    expect(descriptor.files).toEqual([]);
+  });
+
+  it('refuses two file store files that name one file store', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(filesOutput([], [INVOICES, INVOICES])));
+    await expect(reader.execute(INPUT)).rejects.toThrow(/Two file store files declare the file store "invoices"/);
+  });
+
+  it('refuses a task that grants a file store the files directory does not define', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(filesOutput(
+      [apiTask('alpha-api', { permissions: [{ kind: 'files', name: 'scans', capabilities: ['read'] }] })],
+      [INVOICES],
+    )));
+    await expect(reader.execute(INPUT)).rejects.toThrow(/grants the file store "scans", which the files directory does not define\. Create dev\/cloud\/src\/files\/scans\.ts/);
   });
 });

@@ -7,6 +7,7 @@ import { DeployBucketCredentials } from './deploy-bucket-credentials-provider';
 import type {
   CloudApiPermission,
   CloudChartDescriptor,
+  CloudFilesDescriptor,
   CloudLedgerDescriptor,
   CloudStoreDescriptor,
   CloudTaskDescriptor,
@@ -39,6 +40,9 @@ export type DeployManifestChart = CloudChartDescriptor;
 /** One ledger of the deploy manifest: its name, its chart's name and its termination protection. */
 export type DeployManifestLedger = CloudLedgerDescriptor;
 
+/** One file store of the deploy manifest: its name, `access`, `accept`, `maxSizeBytes` and termination protection. */
+export type DeployManifestFileStore = CloudFilesDescriptor;
+
 /** One user pool of the deploy manifest, with the project's default resolved and its federation settings. */
 export type DeployManifestUserPool = CloudUserPoolDescriptor;
 
@@ -62,7 +66,7 @@ export interface DeployManifestTask {
   readonly auth: CloudApiAuthRule;
   /** The environment entries the task declares, sorted by name; may be empty. */
   readonly environment: readonly CloudApiEnvironmentDeclaration[];
-  /** The triggers the task declares: each with its kind and, for `http-api`, its route name. */
+  /** The triggers the task declares: the HTTP route of an `api` task, or the schedule and event triggers of a plain task. */
   readonly triggers: readonly CloudTaskTriggerDescriptor[];
 }
 
@@ -72,20 +76,26 @@ export interface DeployManifestTask {
 export type DeployManifestFunction = DeployManifestTask;
 
 /**
- * The deploy manifest. The `2026-12-20` version carries the `ledgers`
+ * The deploy manifest. The `2026-12-21` version carries the `files`, the
+ * file stores the project declares, beside everything of `2026-12-20`, and
+ * a task's permissions may name a file store (kind `files`). The
+ * `2026-12-20` version carries the `ledgers`
  * beside everything of `2026-12-19`, and a task's permissions may name a
  * ledger. The `2026-12-19` version carries the `charts` beside
  * everything of `2026-12-18`, and a task's permissions may name a chart. The
  * `2026-12-18` version carries every store's `sortKey` and `indexes` beside
  * everything of `2026-12-17`. The `2026-12-17` version carries a `tasks` list where
  * every entry names its `kind`, its `triggers`, its `permissions` and its
- * `auth`, beside the `stores` (without access modes) and the `userPools`,
+ * everything of `2026-12-17`. The `2026-12-17` version carries a `tasks` list where
+ * every entry names its `kind`, its `triggers` (an `http-api` route, or
+ * `schedule` and `event` triggers under their ids), its `permissions` and
+ * its `auth`, beside the `stores` (without access modes) and the `userPools`
  * each with its `identityProviders` and `oauthCallbackPath`.
  * The platform also reads the older versions, whose `functions` it reads as
  * API tasks reached over HTTP, as long as they declare no store.
  */
 export interface DeployManifest {
-  apiVersion: '2026-12-20';
+  apiVersion: '2026-12-21';
   readonly tasks: readonly DeployManifestTask[];
   /** The store list of the descriptor without `exportComplete`, an array that may be empty. */
   readonly stores: readonly DeployManifestStore[];
@@ -93,6 +103,8 @@ export interface DeployManifest {
   readonly charts: readonly DeployManifestChart[];
   /** The ledgers the project declares, sorted by name; an array that may be empty. */
   readonly ledgers: readonly DeployManifestLedger[];
+  /** The file stores the project declares, sorted by name; an array that may be empty. */
+  readonly files: readonly DeployManifestFileStore[];
   /** The user pools the project declares, an array that may be empty. */
   readonly userPools: readonly DeployManifestUserPool[];
 }
@@ -106,6 +118,8 @@ export interface UploadDeployArtifactsInput {
   charts?: readonly CloudChartDescriptor[];
   /** The ledgers the project declares; absent means none. */
   ledgers?: readonly CloudLedgerDescriptor[];
+  /** The file stores the project declares; absent means none. */
+  files?: readonly CloudFilesDescriptor[];
   /** The user pools the project declares. */
   userPools: readonly CloudUserPoolDescriptor[];
   /** Each task's kind, triggers, grants, auth rule and environment entries, by task name. */

@@ -1,3 +1,4 @@
+import { SiteFilesFuture } from './site-files-future';
 import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import { Site, SiteState } from '@/sdk/domain/entities';
@@ -306,6 +307,21 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
     }
     return new SiteStoresFuture({
       storeAdminRepo: this.parent.storeAdminRepo,
+      siteId: this.siteId,
+    });
+  }
+
+  /**
+   * The site's file stores: `.list()`, and `.store({ name })` to list,
+   * read, write, download and delete its files. Never mediated.
+   */
+  files(): SiteFilesFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for file store operations');
+    }
+    return new SiteFilesFuture({
+      repository: this.parent.siteFilesRepo,
+      transfer: this.parent.siteFileTransfer,
       siteId: this.siteId,
     });
   }

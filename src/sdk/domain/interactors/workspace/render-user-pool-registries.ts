@@ -4,8 +4,15 @@ import { kebabToPascal, pascalToKebab } from '@/sdk/domain/entities/resource-nam
 import { EnsureApiRegistry } from '@/sdk/domain/interactors/workspace/ensure-api-registry';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 
+import {
+  UI_API_REGISTRY_RELATIVE_PATH,
+  UI_REGISTRY_CLOUD_IMPORT_PREFIX,
+  repairUiRegistryCloudImports,
+} from './ui-api-registry-paths';
+
+export { UI_API_REGISTRY_RELATIVE_PATH };
+
 export const CLOUD_USER_POOL_REGISTRY_RELATIVE_PATH = 'dev/cloud/src/walde-user-pool-registry.ts';
-export const UI_API_REGISTRY_RELATIVE_PATH = 'dev/ui/types/walde-cloud-api/index.d.ts';
 
 export const UI_USER_POOL_BLOCK_BEGIN = '// Begin Walde user pools (auto-managed)';
 export const UI_USER_POOL_BLOCK_END = '// End Walde user pools (auto-managed)';
@@ -147,11 +154,7 @@ export function renderUserPoolRegistries(
     ? `${CLOUD_REGISTRY_HEADER}\nexport {};\n`
     : `${CLOUD_REGISTRY_HEADER}\n${cloudBody.join('\n')}\n`;
 
-  const uiBody = renderAugmentationBlock(
-    sortedPools,
-    input.defaultPool,
-    '../../cloud/src',
-  );
+  const uiBody = renderAugmentationBlock(sortedPools, input.defaultPool, UI_REGISTRY_CLOUD_IMPORT_PREFIX);
   const uiRegistryBlock = uiBody.length === 0
     ? `${UI_USER_POOL_BLOCK_BEGIN}\n${UI_USER_POOL_BLOCK_END}`
     : `${UI_USER_POOL_BLOCK_BEGIN}\n${uiBody.join('\n')}\n${UI_USER_POOL_BLOCK_END}`;
@@ -175,7 +178,7 @@ function renderPresetApiBlock(presetApis: ReadonlyArray<PresetApiRegistryEntry>)
     if (!importedPresets.has(api.preset)) {
       importedPresets.add(api.preset);
       imports.push(
-        `import type { ${api.exportName} as ${presetAlias(api.preset, 'PresetApis')} } from '../../cloud/src/presets/${api.preset}';`,
+        `import type { ${api.exportName} as ${presetAlias(api.preset, 'PresetApis')} } from '${UI_REGISTRY_CLOUD_IMPORT_PREFIX}/presets/${api.preset}';`,
       );
     }
   }
@@ -197,7 +200,7 @@ function renderPresetApiBlock(presetApis: ReadonlyArray<PresetApiRegistryEntry>)
  * Replaces one delimited block of a file, or appends it at the end when
  * absent, leaving every other line untouched.
  */
-function mergeDelimitedBlock(existingContent: string, block: string, begin: string, end: string): string {
+export function mergeDelimitedBlock(existingContent: string, block: string, begin: string, end: string): string {
   const beginIndex = existingContent.indexOf(begin);
   const endIndex = existingContent.indexOf(end);
 
@@ -296,7 +299,7 @@ export async function writeUserPoolRegistries(params: {
   }
 
   const existingUi = await scaffoldingRepo.readFile(uiRegistryPath);
-  let mergedUi = existingUi;
+  let mergedUi = repairUiRegistryCloudImports(existingUi);
   if (pools.length > 0 || existingUi.includes(UI_USER_POOL_BLOCK_BEGIN)) {
     mergedUi = mergeUiUserPoolRegistryBlock(mergedUi, rendered.uiRegistryBlock);
   }

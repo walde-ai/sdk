@@ -7,13 +7,14 @@ import type {
   AuthSessionWriteContext,
   IAuthSessionStore,
 } from '@/sdk/domain/ports/out/auth-session-store';
+import type { WaldeAuthStorage } from '@/sdk/domain/ports/out/auth-storage';
 
 export const AUTH_STORAGE_KEY_PREFIX = 'walde.auth.';
 
 export interface StorageEventLike {
   readonly key: string | null;
   readonly newValue: string | null;
-  readonly storageArea?: Storage | null;
+  readonly storageArea?: WaldeAuthStorage | null;
 }
 
 export interface StorageEventTargetLike {
@@ -31,9 +32,9 @@ type StoreListener = (event: AuthSessionStoreChangeEvent) => void;
  * never fires in the writing tab), while unit tests with distinct fake Storage
  * objects stay isolated.
  */
-const SAME_TAB_SUBSCRIBERS = new WeakMap<Storage, Set<StoreListener>>();
+const SAME_TAB_SUBSCRIBERS = new WeakMap<WaldeAuthStorage, Set<StoreListener>>();
 
-function getSameTabSubscribers(storage: Storage): Set<StoreListener> {
+function getSameTabSubscribers(storage: WaldeAuthStorage): Set<StoreListener> {
   let listeners = SAME_TAB_SUBSCRIBERS.get(storage);
   if (listeners === undefined) {
     listeners = new Set<StoreListener>();
@@ -43,7 +44,8 @@ function getSameTabSubscribers(storage: Storage): Set<StoreListener> {
 }
 
 /**
- * `localStorage`-backed implementation of `IAuthSessionStore`.
+ * `localStorage`-backed implementation of `IAuthSessionStore`, also used over
+ * a `WaldeAuthStorage` passed to `MakeWalde({ authStorage })`.
  * Persists one `StoredAuthSessionV1` item per pool under `walde.auth.<pool>`,
  * removes corrupt or unknown-version items on read, delivers same-tab writes
  * across all `MakeWalde()` instances on the page, and delivers cross-tab
@@ -55,7 +57,7 @@ export class LocalStorageAuthSessionStore implements IAuthSessionStore {
   private storageListenerAttached = false;
 
   constructor(
-    private readonly storage: Storage,
+    private readonly storage: WaldeAuthStorage,
     private readonly eventTarget: StorageEventTargetLike | null,
   ) {
     this.boundStorageHandler = (event: StorageEventLike): void => {

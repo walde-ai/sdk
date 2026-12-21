@@ -1,23 +1,24 @@
-import { WaldeNetworkError } from '@/sdk/domain/errors';
+import { WaldeCloudApiError, WaldeNetworkError } from '@/sdk/domain/errors';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
 import { Future, Result, err, ok } from '@/std';
-import { WaldeApiRegistry } from '@/sdk/domain/entities/api';
+import type { WaldeApiInput, WaldeApiRegistry } from '@/sdk/domain/entities/api';
 
 const UNAUTHORIZED_CALL_MESSAGE =
   'Unauthorized: a valid session is required to call this API.';
 
 /**
  * Mapped type over WaldeApiRegistry. For each registered key K, exposes a
- * method accepting the registered input type and returning a
- * CloudApiCallFuture<TOutput>.
+ * method accepting the registered input type, deeply readonly through
+ * `WaldeApiInput` (a call never mutates its input, so `readonly T[]` fits),
+ * and returning a CloudApiCallFuture<TOutput> of the unchanged output type.
  *
  * When WaldeApiRegistry is empty (no APIs registered), this type is `{}`.
  */
 export type CloudApiFuture = {
   [K in keyof WaldeApiRegistry]: [WaldeApiRegistry[K]['input']] extends [undefined]
-    ? (input?: WaldeApiRegistry[K]['input']) => CloudApiCallFuture<WaldeApiRegistry[K]['output']>
-    : (input: WaldeApiRegistry[K]['input']) => CloudApiCallFuture<WaldeApiRegistry[K]['output']>;
+    ? (input?: WaldeApiInput<WaldeApiRegistry[K]['input']>) => CloudApiCallFuture<WaldeApiRegistry[K]['output']>
+    : (input: WaldeApiInput<WaldeApiRegistry[K]['input']>) => CloudApiCallFuture<WaldeApiRegistry[K]['output']>;
 };
 
 interface CloudApiResponse<TOutput> {
@@ -32,22 +33,38 @@ function toKebabCase(name: string): string {
     .toLowerCase();
 }
 
-function readMetadataError(response: unknown): string | undefined {
+function readMetadata(response: unknown): Record<string, unknown> | undefined {
   if (!response || typeof response !== 'object') {
     return undefined;
   }
 
   const metadata = (response as { metadata?: unknown }).metadata;
-  if (!metadata || typeof metadata !== 'object') {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
     return undefined;
   }
+  return metadata as Record<string, unknown>;
+}
 
-  const error = (metadata as { error?: unknown }).error;
-  return typeof error === 'string' ? error : undefined;
+/**
+ * The envelope's failure, when `metadata.error` is a string: the message,
+ * `metadata.errorId` when it is a string, and the whole metadata.
+ */
+function readEnvelopeError(response: unknown, statusCode: number | undefined): WaldeCloudApiError | undefined {
+  const metadata = readMetadata(response);
+  const error = metadata?.error;
+  if (typeof error !== 'string' || error === '') {
+    return undefined;
+  }
+  const errorId = typeof metadata?.errorId === 'string' ? metadata.errorId : undefined;
+  return new WaldeCloudApiError(error, { errorId, statusCode, metadata });
 }
 
 /**
  * Future for a single cloud API call.
+ *
+ * `resolve()` answers a failure as its message string, as it always has;
+ * `resolveDetailed()` answers the same failure as a `WaldeCloudApiError`
+ * that keeps the envelope's `errorId`, the status, and the whole metadata.
  */
 export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
   constructor(
@@ -61,6 +78,11 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
   }
 
   async resolve(): Promise<Result<TOutput, string>> {
+    const result = await this.resolveDetailed();
+    return result.isOk() ? result : err(result.unwrapErr().message);
+  }
+
+  async resolveDetailed(): Promise<Result<TOutput, WaldeCloudApiError>> {
     try {
       const kebabName = toKebabCase(this.apiName);
       const endpoint = `/_walde/api/${kebabName}`;
@@ -72,28 +94,28 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
         this.useGet
           ? await this.httpClient.get<CloudApiResponse<TOutput>>(endpoint, headers)
           : await this.httpClient.post<CloudApiResponse<TOutput>>(endpoint, this.input, headers);
-      const metadataError = readMetadataError(response);
-      if (metadataError) {
-        return err(metadataError);
+      const envelopeError = readEnvelopeError(response, undefined);
+      if (envelopeError) {
+        return err(envelopeError);
       }
       if (response && typeof response === 'object' && 'payload' in response) {
         return ok(response.payload);
       }
-      return err('Invalid cloud API response: missing payload');
+      return err(new WaldeCloudApiError('Invalid cloud API response: missing payload'));
     } catch (error) {
       if (error instanceof WaldeNetworkError) {
         const details = error.details;
-        const response = details?.response;
-        const metadataError = readMetadataError(response);
-        if (metadataError) {
-          return err(metadataError);
+        const statusCode = typeof details?.statusCode === 'number' ? details.statusCode : undefined;
+        const envelopeError = readEnvelopeError(details?.response, statusCode);
+        if (envelopeError) {
+          return err(envelopeError);
         }
-        if (details?.statusCode === 401) {
-          return err(UNAUTHORIZED_CALL_MESSAGE);
+        if (statusCode === 401) {
+          return err(new WaldeCloudApiError(UNAUTHORIZED_CALL_MESSAGE, { statusCode }));
         }
-        return err(error.message);
+        return err(new WaldeCloudApiError(error.message, { statusCode }));
       }
-      return err(error instanceof Error ? error.message : String(error));
+      return err(new WaldeCloudApiError(error instanceof Error ? error.message : String(error)));
     }
   }
 }

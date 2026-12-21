@@ -23,6 +23,15 @@ export {
 } from './sdk/infra/futures/user-pools-workspace-future';
 export type { UserPoolsWorkspaceParams } from './sdk/infra/futures/user-pools-workspace-future';
 export {
+  FilesWorkspaceFuture,
+  ScaffoldFilesFuture,
+  FileStoresWorkspaceFuture,
+  SyncFilesRegistriesFuture,
+} from './sdk/infra/futures/files-workspace-future';
+export type { FilesWorkspaceParams, FileStoresWorkspaceParams } from './sdk/infra/futures/files-workspace-future';
+export type { ScaffoldedFiles } from './sdk/domain/interactors/workspace/scaffold-files';
+export { renderFilesRegistries } from './sdk/domain/interactors/workspace/render-files-registries';
+export {
   LocalUserPoolFuture,
   LocalUserPoolUsersFuture,
   LocalUserPoolUserFuture,
@@ -40,6 +49,29 @@ export type { LocalUserPoolWorkspaceParams } from './sdk/infra/futures/local-use
 export type { IUserPoolAdminLog } from './sdk/infra/dev/local-file-user-pool-admin-engine';
 export type { LegacyStoreAccessFinding } from './sdk/domain/interactors/workspace/find-legacy-store-access';
 export { WaldeDevServer } from './sdk/infra/dev/walde-dev-server';
+export { LocalFileDeadLetterForwarder } from './sdk/infra/dev/local-file-dead-letter-forwarder';
+export { LocalTriggersFuture, LocalTriggerRunFuture } from './sdk/infra/futures/local-triggers-future';
+export type { LocalTriggersParams } from './sdk/infra/futures/local-triggers-future';
+export { LocalTriggerHttpClient, LOCAL_DEV_SERVER_PORT, LOCAL_TRIGGERS_ROUTE_PREFIX } from './sdk/infra/adapters/local-trigger-http-client';
+export type { LocalRouteRequest, LocalRouteResponse, LocalRouteRefusalMapping } from './sdk/infra/adapters/local-trigger-http-client';
+export type { LocalTriggerRunRequest, ILocalTriggerRunner } from './sdk/domain/ports/out/local-trigger-runner';
+export type { TriggerRunDocument, TriggerOutcomeDocument, LocalEventDelivery, LocalEventDispatchDocument } from './sdk/domain/entities/trigger-run';
+export { triggerRunExitCodeOf, triggerOutcomeDocumentOf } from './sdk/domain/entities/trigger-run';
+// The local event bus of `walde dev` (spec issues/2026-12-15-scheduled-event-triggers, part 3).
+export { LocalEventsFuture, LocalEventEmitFuture } from './sdk/infra/futures/local-events-future';
+export type { LocalEventsParams, LocalEventEmitRequest } from './sdk/infra/futures/local-events-future';
+export { LocalEventsHttpClient, LOCAL_EVENTS_ROUTE_PREFIX } from './sdk/infra/adapters/local-events-http-client';
+export type { LocalEventPublishRequest, ILocalEventPublisher } from './sdk/domain/ports/out/local-event-publisher';
+export { LocalEventDispatcher } from './sdk/infra/dev/local-event-dispatcher';
+export type { LocalEventSubscriber, LocalEventSubscriberTrigger, LocalEventDispatcherParams } from './sdk/infra/dev/local-event-dispatcher';
+export type { ILocalEventDispatcher, LocalEventDispatchInput } from './sdk/domain/ports/out/local-event-dispatcher';
+export { LocalTasksFuture, LocalTaskTriggersFuture } from './sdk/infra/futures/local-tasks-future';
+export type { LocalTasksParams } from './sdk/infra/futures/local-tasks-future';
+export type { LocalTaskTriggers, LocalTaskTrigger } from './sdk/domain/interactors/workspace/read-local-triggers';
+export { defaultEventTriggerIdOf, eventConstantNameOf, eventDefinitionFileStemOf } from './sdk/domain/interactors/workspace/scaffold-task';
+export type { ScaffoldTaskTrigger, ScaffoldTaskScheduleTrigger, ScaffoldTaskEventTrigger, ScaffoldTaskResult } from './sdk/domain/interactors/workspace/scaffold-task';
+export { EventEmitFuture, WaldeCloudEvents } from './sdk/infra/futures/cloud-event-future';
+export type { WaldeCloudResolved } from './sdk/infra/futures/walde-cloud-future';
 export type { WaldeDevServerParams } from './sdk/infra/dev/walde-dev-server';
 export {
   LOCAL_USER_POOL_API_VERSION,
@@ -77,6 +109,7 @@ export type {
   CreateLocalUserInput,
 } from './sdk/infra/dev/local-user-pool-store';
 export type { WaldeConfig } from './sdk/make-walde';
+export type { WaldeAuthStorage } from './sdk/domain/ports/out/auth-storage';
 export type { WaldeAdminConfig } from './sdk/make-walde-admin';
 
 // Backend notification publisher (node-only: AWS SDK)
@@ -179,12 +212,33 @@ export { JsonTaskLogger } from './sdk/infra/runtime/json-task-logger';
 export type { TaskLoggerBinding, TaskLoggerSeverity, TaskLogWriter } from './sdk/infra/runtime/json-task-logger';
 export { NodeTaskContextProvider, nodeTaskContextProvider } from './sdk/infra/runtime/node-task-context-provider';
 export { DefaultInvocationAdapterRegistryFactory } from './sdk/infra/runtime/default-invocation-adapter-registry';
-export { createTaskContext, invokeTask, RecordingTaskLogger } from './sdk/infra/runtime/task-testing';
+export type { DefaultTriggerSource } from './sdk/infra/runtime/default-invocation-adapter-registry';
+export { ScheduleInvocationAdapter } from './sdk/infra/runtime/schedule-invocation-adapter';
+export { EventInvocationAdapter } from './sdk/infra/runtime/event-invocation-adapter';
+export type { QueuedCompletionMeta, QueuedTriggerKind } from './sdk/infra/runtime/queued-invocation';
+export { SqsDeadLetterForwarder } from './sdk/infra/adapters/sqs-dead-letter-forwarder';
+export type { SqsClientFactory } from './sdk/infra/adapters/sqs-dead-letter-forwarder';
+export type { IDeadLetterForwarder, DeadLetterForward, DeadLetterRejection } from './sdk/domain/ports/out/dead-letter-forwarder';
+export { DEAD_LETTER_ATTRIBUTES, DEAD_LETTER_MESSAGE_MAX_CHARACTERS } from './sdk/domain/ports/out/dead-letter-forwarder';
+export {
+  createTaskContext,
+  invokeTask,
+  handleTask,
+  simulateSchedule,
+  simulateEvent,
+  RecordingTaskLogger,
+  RecordingDeadLetterForwarder,
+  createQueuedInvocationAdapters,
+} from './sdk/infra/runtime/task-testing';
 export type {
   CreateTaskContextParams,
   RecordingTaskContext,
   RecordedTaskLogEntry,
   InvokeTaskParams,
+  AnyInvocationAdapters,
+  QueuedInvocationAdapters,
+  SimulateScheduleParams,
+  SimulateEventParams,
 } from './sdk/infra/runtime/task-testing';
 export { ApiCallerGate } from './sdk/infra/runtime/api-caller-gate';
 export { OPEN_TASK_CALLER_GATE } from './sdk/domain/ports/out/task-caller-gate';
@@ -208,6 +262,7 @@ export type {
   ConversationResourceSummary,
   ConversationResourceAddInput,
   ConversationResourceAddResult,
+  ConversationResourceResolveHint,
 } from './sdk/domain/entities/conversation-resource';
 export type {
   UsageAllowances,

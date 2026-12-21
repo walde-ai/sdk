@@ -18,8 +18,12 @@ import { HttpChatSessionRepository } from './infra/adapters/repositories/http-ch
 import { HttpConversationsRepository } from './infra/adapters/repositories/http-conversations-repo';
 import { HttpConversationResourcesRepository } from './infra/adapters/repositories/http-conversation-resources-repo';
 import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
+import { HttpBillingRepository } from './infra/adapters/repositories/http-billing-repo';
+import { HttpAutoTopUpRepository } from './infra/adapters/repositories/http-auto-top-up-repo';
+import { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
 import { HttpChartAdminRepository } from './infra/adapters/repositories/http-chart-admin-repo';
+import { HttpSiteFilesRepository } from './infra/adapters/repositories/http-site-files-repo';
 import { HttpLedgerAdminRepository } from './infra/adapters/repositories/http-ledger-admin-repo';
 import { HttpSiteEnvironmentRepository } from './infra/adapters/repositories/http-site-environment-repo';
 import { HttpCloudApiDeploysRepository } from './infra/adapters/repositories/http-cloud-api-deploys-repo';
@@ -95,8 +99,12 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     conversationsRepo: new HttpConversationsRepository(apiClient),
     conversationResourcesRepo: new HttpConversationResourcesRepository(apiClient),
     usageRepo: new HttpUsageRepository(apiClient),
+    billingRepo: new HttpBillingRepository(apiClient),
+    autoTopUpRepo: new HttpAutoTopUpRepository(apiClient),
+    billingStandingRepo: new HttpBillingStandingRepository(apiClient),
     storeAdminRepo: new HttpStoreAdminRepository(apiClient),
     chartAdminRepo: new HttpChartAdminRepository(apiClient),
+    siteFilesRepo: new HttpSiteFilesRepository(apiClient),
     ledgerAdminRepo: new HttpLedgerAdminRepository(apiClient),
     siteEnvironmentRepo: new HttpSiteEnvironmentRepository(apiClient),
     cloudApiDeploysRepo: new HttpCloudApiDeploysRepository(apiClient),

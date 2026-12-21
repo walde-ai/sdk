@@ -17,6 +17,23 @@ export interface ConversationResourceSummary {
   readonly primary: boolean;
 }
 
+/** A git credential as the platform issues it: the scheme names how a consumer authenticates, the secret is that scheme's opaque payload. */
+export interface ConversationResourceCredential {
+  readonly scheme: string;
+  readonly secret: string;
+}
+
+/**
+ * Where to dial the clone URL's host when its name does not resolve: the
+ * host and port the URL carries and the address that serves them, read
+ * when the grant was issued.
+ */
+export interface ConversationResourceResolveHint {
+  readonly host: string;
+  readonly port: number;
+  readonly address: string;
+}
+
 /** The add operation's input: one resource ref (`type` and `id`, both non-empty). */
 export interface ConversationResourceAddInput {
   readonly type: 'project';
@@ -36,9 +53,19 @@ export interface ConversationResourceAddResult {
   readonly type: 'project';
   readonly id: string;
   readonly name: string;
-  /** `accessKey:::secretKey:::sessionToken`, consumed by the clone's credential helper. */
-  readonly credentials: string;
-  readonly region: string;
+  /** The grant's opaque credential; the clone's credential helper dispatches on its scheme. */
+  readonly credential: ConversationResourceCredential;
+  /** The certificate to pin for the clone URL's host, when the grant carries one. */
+  readonly trustedCertificatePem?: string;
+  /** The address to dial for the clone URL's host, when the grant carries one. */
+  readonly resolveHint?: ConversationResourceResolveHint;
+  /**
+   * The fields an API of the previous release answered instead of the
+   * credential. A container of that release reads them; this SDK reads
+   * the credential.
+   */
+  readonly credentials?: string;
+  readonly region?: string;
   readonly repositoryUrl: string;
   readonly branch: string;
   /** The local path the shared workspace layout rule assigns the project. */

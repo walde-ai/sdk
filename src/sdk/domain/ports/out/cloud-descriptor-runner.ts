@@ -3,6 +3,7 @@ import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/envir
 import type { WaldePermissionEntry } from '@/sdk/domain/entities/grant/walde-grant-set';
 import type { SiteUserPoolAttribute, SiteUserPoolGroup } from '@/sdk/domain/entities/site-user-pool';
 import type { StoreSchemaManifest } from '@/sdk/domain/entities/store-schema-export';
+import type { WaldeScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-provider';
 import type { WaldeUserPoolMfa, WaldeUserPoolPasswordPolicy } from '@/sdk/domain/entities/user-pool';
@@ -55,6 +56,19 @@ export interface CloudChartDescriptor {
 export interface CloudLedgerDescriptor {
   readonly name: string;
   readonly chart: string;
+  readonly terminationProtection: boolean;
+}
+
+/**
+ * One file store of the descriptor and the deploy manifest: its name and
+ * its four settings, `accept` as the store declares it (`['*\/*']` for
+ * `WaldeFiles.ANY_CONTENT_TYPE`).
+ */
+export interface CloudFilesDescriptor {
+  readonly name: string;
+  readonly access: 'private' | 'public';
+  readonly accept: readonly string[];
+  readonly maxSizeBytes: number;
   readonly terminationProtection: boolean;
 }
 
@@ -112,12 +126,30 @@ export interface CloudTaskSourceFile {
   readonly sourceKind: TaskSourceKind;
 }
 
-/** A trigger as the descriptor and the deploy manifest carry it. */
-export interface CloudTaskTriggerDescriptor {
-  readonly kind: string;
-  /** The route an `http-api` trigger is served at: the task's name. */
-  readonly routeName?: string;
-}
+/**
+ * A trigger as the descriptor and the deploy manifest of `2026-12-16` and
+ * later carry
+ * it: the HTTP request and its route, a schedule trigger under its id with
+ * its schedule and an optional static input, or an event trigger under its
+ * id with the event name it subscribes to.
+ */
+export type CloudTaskTriggerDescriptor =
+  | {
+      readonly kind: string;
+      /** The route an `http-api` trigger is served at: the task's name. */
+      readonly routeName?: string;
+    }
+  | {
+      readonly kind: 'schedule';
+      readonly id: string;
+      readonly schedule: WaldeScheduleSpec;
+      readonly input?: Record<string, unknown>;
+    }
+  | {
+      readonly kind: 'event';
+      readonly id: string;
+      readonly name: string;
+    };
 
 /**
  * One task of the descriptor: its name, its kind, the trigger descriptors it
@@ -148,6 +180,8 @@ export interface CloudDescriptor {
   readonly stores: readonly CloudStoreDescriptor[];
   readonly charts: readonly CloudChartDescriptor[];
   readonly ledgers: readonly CloudLedgerDescriptor[];
+  /** The file stores the project declares, sorted by name. */
+  readonly files: readonly CloudFilesDescriptor[];
   readonly userPools: readonly CloudUserPoolDescriptor[];
   readonly tasks: readonly CloudTaskDescriptor[];
   readonly warnings: readonly string[];
@@ -213,6 +247,8 @@ export interface CloudDescriptorRunInput {
   chartFilePaths?: readonly string[];
   /** The ledger files to read, as absolute paths; absent or empty when the ledgers directory is missing. */
   ledgerFilePaths?: readonly string[];
+  /** The file store files to read, as absolute paths; absent or empty when the files directory is missing. */
+  fileFilePaths?: readonly string[];
   /**
    * The preset files to read, as absolute paths: every `.ts` file directly
    * under the presets directory. Empty, or absent, when it is missing.
@@ -232,6 +268,8 @@ export interface CloudDescriptorRunOutput {
   charts?: CloudChartDescriptor[];
   /** The ledgers read; a runner that predates ledgers may omit the list. */
   ledgers?: CloudLedgerDescriptor[];
+  /** The file stores read; a runner that predates file stores may omit the list. */
+  files?: CloudFilesDescriptor[];
   userPools: RawCloudUserPoolDescriptor[];
   tasks: CloudTaskDescriptor[];
   /**

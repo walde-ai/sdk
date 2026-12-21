@@ -159,6 +159,7 @@ describe('PushCloudTasks', () => {
       userPoolFilePaths: [],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
     });
     expect(h.bundleInput()).toEqual({
@@ -189,6 +190,7 @@ describe('PushCloudApis', () => {
       userPoolFilePaths: ['/project/src/user-pools/users.ts'],
       chartFilePaths: [],
       ledgerFilePaths: [],
+      fileFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
     });
     expect(h.bundleInput()).toEqual({
@@ -263,6 +265,7 @@ describe('PushCloudApis', () => {
         authenticated: [],
         restricted: [],
       },
+      triggerSummary: [],
     });
   });
 

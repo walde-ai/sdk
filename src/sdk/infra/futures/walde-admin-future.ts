@@ -1,3 +1,8 @@
+import type { AutoTopUpRepository } from '@/sdk/domain/ports/out/auto-top-up-repository';
+import type { BillingStandingRepository } from '@/sdk/domain/ports/out/billing-standing-repository';
+import { AgentAvailabilityFuture } from './agent-availability-future';
+import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
+import type { ISiteFileTransfer } from '@/sdk/domain/ports/out/site-file-transfer';
 import { Future, Result } from '@/std';
 import { CredentialsFuture } from './credentials-future';
 import { SitesFuture } from './sites-future';
@@ -14,6 +19,7 @@ import { FormatsFuture } from './formats-future';
 import { TenantFuture } from './tenant-future';
 import { SessionContextFuture } from './session-context-future';
 import { UsageFuture } from './usage-future';
+import { BillingFuture } from './billing-future';
 import { WorkspaceFuture } from './workspace-future';
 import { ApiFuture } from './api-future';
 import { WebSocketFuture } from './web-socket-future';
@@ -32,6 +38,7 @@ import { ShareRepository } from '@/sdk/domain/ports/out/share-repository';
 import { ProfileRepository } from '@/sdk/domain/ports/out/profile-repository';
 import { SessionContextRepository } from '@/sdk/domain/ports/out/session-context-repository';
 import { UsageRepository } from '@/sdk/domain/ports/out/usage-repository';
+import type { BillingRepository } from '@/sdk/domain/ports/out/billing-repository';
 import { StoreAdminRepository } from '@/sdk/domain/ports/out/store-admin-repository';
 import type { ChartAdminRepository } from '@/sdk/domain/ports/out/chart-admin-repository';
 import type { LedgerAdminRepository } from '@/sdk/domain/ports/out/ledger-admin-repository';
@@ -90,11 +97,21 @@ interface WaldeAdminConfig {
   profileRepo: ProfileRepository;
   sessionContextRepo: SessionContextRepository;
   usageRepo: UsageRepository;
+  /** The customer billing routes (spec issues/2026-12-19-stripe-billing). */
+  billingRepo: BillingRepository;
+  /** The auto top-up routes (spec issues/2026-12-19-stripe-billing, spec-03); never mediated. */
+  autoTopUpRepo: AutoTopUpRepository;
+  /** The billing standing, settlement, and agent availability routes (spec-04); never mediated. */
+  billingStandingRepo: BillingStandingRepository;
   storeAdminRepo: StoreAdminRepository;
   /** The chart admin API; built from the API client when absent. */
   chartAdminRepo?: ChartAdminRepository;
   /** The ledger admin API; built from the API client when absent. */
   ledgerAdminRepo?: LedgerAdminRepository;
+  /** The file store admin API. */
+  siteFilesRepo?: SiteFilesRepository;
+  /** The node client's transfer of a file from or to disk; absent on the browser client. */
+  siteFileTransfer?: ISiteFileTransfer;
   siteEnvironmentRepo: SiteEnvironmentRepository;
   cloudApiDeploysRepo: CloudApiDeploysRepository;
   projectDeploymentsRepo: ProjectDeploymentsRepository;
@@ -238,6 +255,29 @@ export class WaldeAdmin extends Future<never, never> {
     return new UsageFuture({ parent: this, usageRepo: this.config.usageRepo });
   }
 
+  /**
+   * The billing subject (spec issues/2026-12-19-stripe-billing, spec-02):
+   * the plan, credits, card, details, and invoices of the tenant, for
+   * account owners. Never mediated: billing is live state.
+   */
+  billing(): BillingFuture {
+    return new BillingFuture({
+      billingRepo: this.config.billingRepo,
+      autoTopUpRepo: this.config.autoTopUpRepo,
+      billingStandingRepo: this.config.billingStandingRepo,
+    });
+  }
+
+  /**
+   * Whether agents can run for the caller's tenant (spec
+   * issues/2026-12-19-stripe-billing, spec-04): `paused` while the agents
+   * capability is off, `needs-credits` below the largest initial hold.
+   * Every tenant user may read it; never mediated.
+   */
+  agentAvailability(): AgentAvailabilityFuture {
+    return new AgentAvailabilityFuture({ billingStandingRepo: this.config.billingStandingRepo });
+  }
+
   chat(params: { chatId: string }): ChatFuture {
     return new ChatFuture({ parent: this, chatSessionRepo: this.config.chatSessionRepo, chatId: params.chatId });
   }
@@ -313,6 +353,18 @@ export class WaldeAdmin extends Future<never, never> {
       throw new WaldeConfigurationError('LedgerAdminRepository not configured on WaldeAdmin');
     }
     return this.config.ledgerAdminRepo;
+  }
+
+  get siteFilesRepo(): SiteFilesRepository {
+    if (!this.config.siteFilesRepo) {
+      throw new WaldeConfigurationError('SiteFilesRepository not configured on WaldeAdmin');
+    }
+    return this.config.siteFilesRepo;
+  }
+
+  /** The transfer of a file from or to disk, or `null` on the browser client. */
+  get siteFileTransfer(): ISiteFileTransfer | null {
+    return this.config.siteFileTransfer ?? null;
   }
 
   get chartAdminRepo(): ChartAdminRepository {

@@ -9,12 +9,18 @@ type StoreListener = (event: AuthSessionStoreChangeEvent) => void;
 
 /**
  * In-memory `IAuthSessionStore` used when `globalThis.localStorage` is absent
- * (such as Node processes calling `MakeWalde({ url })`). Keeps sessions for
- * the lifetime of the `WaldeFuture`.
+ * and no `authStorage` is passed (such as Node processes calling
+ * `MakeWalde({ url })`). Keeps sessions for the lifetime of the `WaldeFuture`
+ * and shares them between its `auth()` and `cloud()` facades.
  */
 export class MemoryAuthSessionStore implements IAuthSessionStore {
   private readonly sessions = new Map<string, StoredAuthSessionV1>();
   private readonly listeners = new Set<StoreListener>();
+
+  /** Whether any pool holds a session. */
+  isEmpty(): boolean {
+    return this.sessions.size === 0;
+  }
 
   read(pool: string): StoredAuthSessionV1 | null {
     const entry = this.sessions.get(pool);

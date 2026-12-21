@@ -147,4 +147,22 @@ describe('validateCloudPermissions', () => {
       );
     expect(unknownAttempt).toThrow(/unknown capability "set-password"/);
   });
+
+  it('accepts a grant of a defined file store, and refuses an undefined one, no capability, or an unknown capability', () => {
+    const grant = (capabilities: unknown[], name = 'invoices'): unknown =>
+      validateCloudPermissions(
+        STORES,
+        [{ name: 'alpha-api', file: '/project/src/apis/alpha-api.ts', permissions: [{ kind: 'files', name, capabilities: capabilities as never }] }],
+        USER_POOLS,
+        [],
+        [],
+        [{ name: 'invoices' }],
+      );
+    expect(() => grant(['read', 'write'])).not.toThrow();
+    expect(() => grant(['read'], 'scans')).toThrow(
+      'The Cloud API file "/project/src/apis/alpha-api.ts" grants the file store "scans", which the files directory does not define. Create dev/cloud/src/files/scans.ts or remove the grant.',
+    );
+    expect(() => grant([])).toThrow('grants the file store "invoices" with no capability');
+    expect(() => grant(['delete'])).toThrow('grants unknown capability "delete" on the file store "invoices"; available capabilities are read, write.');
+  });
 });

@@ -137,3 +137,18 @@ export async function listPresetFiles(presetsDirectoryPath: string): Promise<str
 export function presetsDirectoryBeside(userPoolsDirectoryPath: string): string {
   return path.join(path.dirname(userPoolsDirectoryPath), 'presets');
 }
+
+/**
+ * The file store files of the files directory (`dev/cloud/src/files`,
+ * beside the stores directory), enumerated with the rule `listStoreFiles`
+ * uses. A missing directory means no file stores.
+ */
+export const listFileStoreFiles: (filesDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The files directory of a project: `files`, the sibling of its stores
+ * directory under `dev/cloud/src`.
+ */
+export function filesDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'files');
+}

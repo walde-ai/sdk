@@ -16,6 +16,16 @@ import { ManifestFuture } from './manifest-future';
 import { FrontendContentsFuture } from './frontend-contents-future';
 import { FrontendAssetFuture } from './frontend-asset-future';
 import { CloudFuture } from './cloud-api-future';
+import type { WaldeFilesName, WaldeRegisteredFiles } from '@/sdk/domain/entities/files-registry';
+import { FrontendFilesFuture } from './frontend-files-future';
+import type { WaldeFilesAddressOf } from './frontend-files-future';
+import { FrontendFilesUploader } from './frontend-files-upload-future';
+import type { FrontendFilesUploadDependencies } from './frontend-files-upload-future';
+
+/** What `walde.files(...)` needs: the configured site origin, read with no I/O, and the upload's transport and clock. */
+export interface FrontendFilesDependencies extends FrontendFilesUploadDependencies {
+  readonly siteOrigin: string;
+}
 
 /**
  * Main Walde future class for frontend SDK operations
@@ -28,7 +38,8 @@ export class WaldeFuture extends Future<WaldeFuture, never> {
     private readonly contentMapper: FrontendContentDtoMapper,
     private readonly siteOrigin: SiteOriginSource,
     private readonly authDependencies: AuthDependencies,
-    private readonly cloudApiTokenSource: ICloudApiTokenSource
+    private readonly cloudApiTokenSource: ICloudApiTokenSource,
+    private readonly filesDependencies: FrontendFilesDependencies
   ) {
     super({ parent: undefined as never });
   }
@@ -79,6 +90,22 @@ export class WaldeFuture extends Future<WaldeFuture, never> {
       new FrontendAssetManifestReader(this.siteOrigin, this.cloudHttpClient),
       new AssetManifestDtoMapper()
     );
+  }
+
+  /**
+   * The site's file stores. `files('<name>')` of a public store answers the
+   * address of each file, `url(path)`, on the configured site origin with
+   * no I/O; on a private store `url` does not compile. The names come from
+   * the generated `WaldeFilesRegistry`. `files()` uploads a file with the
+   * upload target a handler minted: `upload(target, file)`.
+   */
+  files(): FrontendFilesUploader;
+  files<TName extends WaldeFilesName>(name: TName): WaldeFilesAddressOf<WaldeRegisteredFiles<TName>>;
+  files(name?: string): unknown {
+    if (name === undefined) {
+      return new FrontendFilesUploader(this.filesDependencies);
+    }
+    return new FrontendFilesFuture(this.filesDependencies.siteOrigin, name);
   }
 
   /**

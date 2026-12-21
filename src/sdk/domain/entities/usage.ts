@@ -67,6 +67,12 @@ export interface UsageSummary {
   readonly allowanceItems: readonly UsageAllowanceItem[];
   /** The period's project-month meter count — the occupancy the `projects` allowance counts. */
   readonly activeProjects: number;
+  /**
+   * The product name of the live subscription's plan (`Pro`); the empty
+   * string without one. The `2026-12-19` contract adds it; an answer of an
+   * earlier contract reads as the empty string.
+   */
+  readonly planName: string;
 }
 
 /** The platform categories a project's statement can carry, as the meter categories name them. */

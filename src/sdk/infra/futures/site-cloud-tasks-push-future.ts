@@ -11,6 +11,8 @@ import { BundleBuilder, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/ad
 import {
   listChartFiles,
   listLedgerFiles,
+  listFileStoreFiles,
+  filesDirectoryBeside,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
@@ -74,6 +76,8 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     const chartFilePaths = await listChartFiles(path.join(path.dirname(this.storesDirectoryPath), 'charts'));
     // Ledgers live beside the stores too: dev/cloud/src/ledgers.
     const ledgerFilePaths = await listLedgerFiles(path.join(path.dirname(this.storesDirectoryPath), 'ledgers'));
+    // File stores live beside the stores too: dev/cloud/src/files.
+    const fileFilePaths = await listFileStoreFiles(filesDirectoryBeside(this.storesDirectoryPath));
     const presetFilePaths = await this.resolvePresetFilePaths();
     const backend = this.parent.getConfig().backendCommunication;
     const s3ClientFactory = this.parent.getConfig().config.s3ClientFactory;
@@ -96,6 +100,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
       userPoolFilePaths,
       chartFilePaths,
       ledgerFilePaths,
+      fileFilePaths,
       ...(presetFilePaths.length > 0 ? { presetFilePaths } : {}),
       storesDirectoryPath: this.storesDirectoryPath,
     };

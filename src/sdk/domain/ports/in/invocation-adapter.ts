@@ -1,3 +1,4 @@
+import type { ITaskLogger, TaskExecution } from '@/sdk/domain/entities/task-context';
 import type { WaldeInputIssue } from '@/sdk/domain/entities/task-input';
 import type { BaseTriggerSource, TaskInvocation, TaskInvocationEvent, TaskTriggerSource } from '@/sdk/domain/entities/task-invocation';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
@@ -19,7 +20,7 @@ export interface InvocationRejection {
  * the event it could extract, the rejection, and that same metadata.
  */
 export type InvocationDecodeResult<
-  TSource extends BaseTriggerSource<string> = TaskTriggerSource,
+  TSource extends BaseTriggerSource<string, unknown> = TaskTriggerSource,
   TCompletionMeta = unknown,
 > =
   | {
@@ -36,16 +37,22 @@ export type InvocationDecodeResult<
 
 /**
  * What `complete` receives: the outcome of the execution, the event that
- * caused it, and the immutable metadata `decode` captured for that
- * invocation.
+ * caused it, the immutable metadata `decode` captured for that invocation,
+ * the execution the runtime bound it to, which names the task, and the
+ * logger of the invocation. An adapter that writes something of the task's
+ * own, as a dead letter, reads the task's name there and logs beside the
+ * invocation's own lines; both are absent when a caller completes an
+ * invocation outside a runtime.
  */
 export interface InvocationCompletionParams<
-  TSource extends BaseTriggerSource<string> = TaskTriggerSource,
+  TSource extends BaseTriggerSource<string, unknown> = TaskTriggerSource,
   TCompletionMeta = unknown,
 > {
   outcome: TaskExecutionOutcome<unknown>;
   event: TaskInvocationEvent<TSource>;
   completionMeta: TCompletionMeta;
+  readonly execution?: TaskExecution;
+  readonly logger?: ITaskLogger;
 }
 
 /**
@@ -58,7 +65,7 @@ export interface InvocationCompletionParams<
  * exchange, so overlapping invocations never see each other's data.
  */
 export interface IInvocationAdapter<
-  TSource extends BaseTriggerSource<string> = TaskTriggerSource,
+  TSource extends BaseTriggerSource<string, unknown> = TaskTriggerSource,
   TCompletion = unknown,
   TCompletionMeta = unknown,
 > {

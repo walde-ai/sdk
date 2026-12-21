@@ -7,8 +7,10 @@ import { ApiClient } from '@/sdk/infra/adapters/api-client';
  * stamp — the one field the entity omits. The SDK never branches on the
  * stamp, so a later dated contract answers the same entity.
  */
-interface UsageSummaryApiData extends UsageSummary {
+interface UsageSummaryApiData extends Omit<UsageSummary, 'planName'> {
   readonly apiVersion: string;
+  /** Added by the `2026-12-19` contract; absent from the earlier ones. */
+  readonly planName?: string;
 }
 
 /** The wire breakdown: the SDK entity plus the dated contract's version stamp. */
@@ -42,10 +44,14 @@ export class HttpUsageRepository implements UsageRepository {
     return this.mapBreakdownData(data);
   }
 
-  /** Passes the wire payload through, dropping only the version stamp. */
+  /**
+   * Passes the wire payload through, dropping only the version stamp. The
+   * `2026-12-19` contract is the `2026-12-14` shape plus `planName`, so an
+   * earlier answer reads with `planName` empty.
+   */
   private mapSummaryData(data: UsageSummaryApiData): UsageSummary {
-    const { apiVersion: _apiVersion, ...summary } = data;
-    return summary;
+    const { apiVersion: _apiVersion, planName, ...summary } = data;
+    return { ...summary, planName: typeof planName === 'string' ? planName : '' };
   }
 
   /** Passes the wire payload through, dropping only the version stamp. */

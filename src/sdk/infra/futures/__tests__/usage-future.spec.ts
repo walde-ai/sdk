@@ -45,6 +45,7 @@ const SUMMARY: UsageSummary = {
     },
   ],
   activeProjects: 2,
+  planName: 'Pro',
 };
 
 const BREAKDOWN: UsageBreakdown = {
@@ -225,7 +226,7 @@ describe('admin roots register the usage subject', () => {
 describe('the browser entry', () => {
   it('MakeWaldeAdmin wires usage().summary() to GET /v1/usage/summary behind the bearer token', async () => {
     const fetchImpl = vi.fn<FetchImplementation>().mockResolvedValue(
-      envelopeResponse(200, { payload: { apiVersion: '2026-12-14', ...SUMMARY }, metadata: {} }),
+      envelopeResponse(200, { payload: { apiVersion: '2026-12-19', ...SUMMARY }, metadata: {} }),
     );
 
     const summary = await makeBrowserAdmin(fetchImpl).usage().summary().resolve();

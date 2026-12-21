@@ -76,3 +76,32 @@ export function cognitoDomainPrefix(siteId: string, poolName: string): string {
 export function cognitoRedirectUri(domainPrefix: string, region: string): string {
   return `https://${domainPrefix}.auth.${region}.amazoncognito.com/oauth2/idpresponse`;
 }
+
+/**
+ * The name of a site's files bucket, which holds the files of every file
+ * store of the site: `<siteId>-files`. `packages/api` mirrors it in
+ * `files-naming.ts`, pinned by a parity test that transpiles this file.
+ */
+export function filesBucketName(siteId: string): string {
+  return `${siteId}-files`;
+}
+
+/**
+ * The key prefix of one file store inside the site's files bucket:
+ * `<access>/<storeName>/`, `private/` or `public/` by the store's access. A
+ * file's key is the prefix followed by its path. The distribution serves
+ * the `public/` root alone.
+ */
+export function filesPrefix(access: 'private' | 'public', storeName: string): string {
+  return `${access}/${storeName}/`;
+}
+
+/**
+ * The name of the role a task assumes to sign a download target:
+ * `CloudApiFilesSignerRole-<siteId>-<hash8>`, under the IAM path
+ * `/walde/cloud-api/`, where `hash8` is the last eight characters of the
+ * task's Lambda name.
+ */
+export function filesSignerRoleName(siteId: string, hash8: string): string {
+  return `CloudApiFilesSignerRole-${siteId}-${hash8}`;
+}

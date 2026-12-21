@@ -26,8 +26,22 @@ import type {
   WaldeLedgerBooksOperations,
   WaldeLedgerEntriesOperations,
 } from '@/sdk/domain/ports/in/ledger-operations';
+import type { WaldeFilesClass } from '@/sdk/domain/entities/files';
+import type { WaldeFilesCapability } from '@/sdk/domain/entities/files-grant';
+import type { WaldeFilesOperations } from '@/sdk/domain/ports/in/files-operations';
 
 declare const WALDE_CLOUD_GRANTS: unique symbol;
+
+// Every grant-typed surface below wraps its object type in
+// `[TParam] extends [Constraint] ? { ... } : never`. The condition always
+// holds, so the type is unchanged, but a resolved conditional carries no
+// type-alias identity. TypeScript relates two instantiations of one generic
+// alias through the variance it measures for the alias's parameters, and here
+// it measures covariance in the grant or capability union: that refuses a
+// client with more grants or capabilities where a helper expects fewer
+// (#1880). Without the alias the checker compares members: a granted
+// operation is assignable to `WaldeMissingPermission`, and the grant-triples
+// brand on `WaldeGrantedCloud` refuses a client missing a required grant.
 
 /**
  * The signature of an operation no grant covers. Its `this` parameter is a
@@ -124,11 +138,11 @@ type WaldeStoreTransactionOperationCapability = {
 export type WaldeGrantedStore<
   TStoreClass extends WaldeStoreClass,
   TCapabilities extends WaldeStoreCapability,
-> = {
+> = [TCapabilities] extends [WaldeStoreCapability] ? {
   [K in keyof WaldeStoreOperationCapability]: WaldeStoreOperationCapability[K] extends TCapabilities
     ? WaldeStoreOperations<TStoreClass>[K]
     : WaldeMissingPermission<WaldeStoreOperationCapability[K], 'store'>;
-};
+} : never;
 
 /**
  * The operations of one store inside a transaction callback, typed by the
@@ -138,11 +152,11 @@ export type WaldeGrantedStore<
 export type WaldeGrantedTransactionStore<
   TStoreClass extends WaldeStoreClass,
   TCapabilities extends WaldeStoreCapability,
-> = {
+> = [TCapabilities] extends [WaldeStoreCapability] ? {
   [K in keyof WaldeStoreTransactionOperationCapability]: WaldeStoreTransactionOperationCapability[K] extends TCapabilities
     ? WaldeStoreTransactionOperations<TStoreClass>[K]
     : WaldeMissingPermission<WaldeStoreTransactionOperationCapability[K], 'store'>;
-};
+} : never;
 
 /**
  * The `tx` a transaction callback receives: `tx.store(StoreClass)`, refused
@@ -177,11 +191,11 @@ type WaldeAccountOperationCapability = {
 export type WaldeGrantedAccount<
   TChartClass extends WaldeChartOfAccountsClass,
   TCapabilities extends WaldeChartCapability,
-> = {
+> = [TCapabilities] extends [WaldeChartCapability] ? {
   [K in keyof WaldeAccountOperationCapability]: WaldeAccountOperationCapability[K] extends TCapabilities
     ? WaldeAccountOperations<TChartClass>[K]
     : WaldeMissingPermission<WaldeAccountOperationCapability[K], 'chart'>;
-};
+} : never;
 
 /**
  * The operations of one book, typed by the handler's grants: `list` needs
@@ -190,21 +204,21 @@ export type WaldeGrantedAccount<
 export type WaldeGrantedChartBook<
   TChartClass extends WaldeChartOfAccountsClass,
   TCapabilities extends WaldeChartCapability,
-> = {
+> = [TCapabilities] extends [WaldeChartCapability] ? {
   [K in keyof WaldeChartBookOperationCapability]: WaldeChartBookOperationCapability[K] extends TCapabilities
     ? WaldeChartBookOperations<TChartClass>[K]
     : WaldeMissingPermission<WaldeChartBookOperationCapability[K], 'chart'>;
 } & {
   account(code: string): WaldeGrantedAccount<TChartClass, TCapabilities>;
-};
+} : never;
 
 /** The chart surface `this.cloud().chart(Chart)` returns. */
 export type WaldeGrantedChart<
   TChartClass extends WaldeChartOfAccountsClass,
   TCapabilities extends WaldeChartCapability,
-> = {
+> = [TCapabilities] extends [WaldeChartCapability] ? {
   book(id: string): WaldeGrantedChartBook<TChartClass, TCapabilities>;
-};
+} : never;
 
 type WaldeLedgerEntriesOperationCapability = {
   readonly post: 'post';
@@ -224,33 +238,57 @@ type WaldeLedgerBookOperationCapability = {
  * The entries of one book, typed by the handler's grants: `post` and
  * `reverse` need `post`, `get` and `list` need `read`.
  */
-export type WaldeGrantedLedgerEntries<TCapabilities extends WaldeLedgerCapability> = {
+export type WaldeGrantedLedgerEntries<TCapabilities extends WaldeLedgerCapability> = [TCapabilities] extends [WaldeLedgerCapability] ? {
   [K in keyof WaldeLedgerEntriesOperationCapability]: WaldeLedgerEntriesOperationCapability[K] extends TCapabilities
     ? WaldeLedgerEntriesOperations[K]
     : WaldeMissingPermission<WaldeLedgerEntriesOperationCapability[K], 'ledger'>;
-};
+} : never;
 
 /** One book of a ledger, typed by the handler's grants: every read needs `read`, and `entries()` is navigation. */
-export type WaldeGrantedLedgerBook<TCapabilities extends WaldeLedgerCapability> = {
+export type WaldeGrantedLedgerBook<TCapabilities extends WaldeLedgerCapability> = [TCapabilities] extends [WaldeLedgerCapability] ? {
   [K in keyof WaldeLedgerBookOperationCapability]: WaldeLedgerBookOperationCapability[K] extends TCapabilities
     ? WaldeLedgerBookOperations[K]
     : WaldeMissingPermission<WaldeLedgerBookOperationCapability[K], 'ledger'>;
 } & {
   entries(): WaldeGrantedLedgerEntries<TCapabilities>;
-};
+} : never;
 
 /** The ledger surface `this.cloud().ledger(Ledger)` returns. */
-export type WaldeGrantedLedger<TCapabilities extends WaldeLedgerCapability> = {
+export type WaldeGrantedLedger<TCapabilities extends WaldeLedgerCapability> = [TCapabilities] extends [WaldeLedgerCapability] ? {
   book(id: string): WaldeGrantedLedgerBook<TCapabilities>;
   books(): {
     list: 'read' extends TCapabilities ? WaldeLedgerBooksOperations['list'] : WaldeMissingPermission<'read', 'ledger'>;
   };
+} : never;
+
+type WaldeFilesOperationCapability = {
+  readonly put: 'write';
+  readonly delete: 'write';
+  readonly get: 'read';
+  readonly read: 'read';
+  readonly list: 'read';
+  readonly downloadTarget: 'read';
+  readonly uploadTarget: 'write';
 };
 
 /**
- * The handler client type returned by `this.cloud()`.
+ * The file store surface returned by `this.cloud().files(Store)`: each
+ * operation whose capability is granted keeps its signature from
+ * `WaldeFilesOperations`; every other becomes `WaldeMissingPermission`.
  */
-export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = {
+export type WaldeGrantedFiles<TCapabilities extends WaldeFilesCapability> = [TCapabilities] extends [WaldeFilesCapability] ? {
+  [K in keyof WaldeFilesOperationCapability]: WaldeFilesOperationCapability[K] extends TCapabilities
+    ? WaldeFilesOperations[K]
+    : WaldeMissingPermission<WaldeFilesOperationCapability[K], 'file store'>;
+} : never;
+
+/**
+ * The handler client type returned by `this.cloud()`. One client is
+ * assignable to another exactly when it covers every grant triple of the
+ * target, through the contravariant `[WALDE_CLOUD_GRANTS]` member; see the
+ * note on the alias-free wrapper at the top of this file.
+ */
+export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = [TGrant] extends [WaldeAnyGrant] ? {
   readonly [WALDE_CLOUD_GRANTS]: (triple: WaldeGrantTriples<TGrant>) => void;
   store<TStoreClass extends WaldeStoreClass>(
     this: [WaldeMatchingGrant<TGrant, 'store', TStoreClass>] extends [never]
@@ -282,6 +320,12 @@ export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = {
       : unknown,
     ledgerClass: TLedgerClass,
   ): WaldeGrantedLedger<WaldeGrantCapabilities<TGrant, 'ledger', TLedgerClass>>;
+  files<TFilesClass extends WaldeFilesClass>(
+    this: [WaldeMatchingGrant<TGrant, 'files', TFilesClass>] extends [never]
+      ? 'missing permission: add a grant of this file store to readonly permissions'
+      : unknown,
+    filesClass: TFilesClass,
+  ): WaldeGrantedFiles<WaldeGrantCapabilities<TGrant, 'files', TFilesClass>>;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     this: [WaldeMatchingGrant<TGrant, 'user-pool', TPoolClass>] extends [never]
       ? 'missing permission: add a grant of this user pool to readonly permissions'
@@ -291,7 +335,7 @@ export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = {
     TPoolClass,
     BuildUserPoolVerbBundle<TPoolClass, WaldeGrantCapabilities<TGrant, 'user-pool', TPoolClass>>
   >;
-};
+} : never;
 
 /**
  * The handler client type helpers name in their parameter annotations:

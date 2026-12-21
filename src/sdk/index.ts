@@ -74,12 +74,58 @@ export type {
 export { WaldeTask } from './domain/entities/task';
 export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './domain/entities/task-input';
 export { WaldeInput } from './domain/entities/task-input';
-export { WaldeTrigger } from './domain/entities/task-trigger';
-export type { TriggerKind } from './domain/entities/task-trigger';
+export { WaldeTrigger, SCHEDULE_BRAND, TRIGGER_BRAND, TRIGGER_PAYLOAD } from './domain/entities/task-trigger';
+export type {
+  TriggerKind,
+  IdentifiedTriggerKind,
+  IdentifiedTrigger,
+  TaskTrigger,
+  WaldeScheduleTrigger,
+  WaldeEventTrigger,
+  WaldeScheduleValue,
+} from './domain/entities/task-trigger';
+export type {
+  WaldeScheduleSpec,
+  IntervalScheduleSpec,
+  DailyScheduleSpec,
+  WeeklyScheduleSpec,
+  MonthlyScheduleSpec,
+  OnceScheduleSpec,
+  CronScheduleSpec,
+  ScheduleSpecType,
+  ScheduleIntervalUnit,
+} from './domain/entities/schedule-spec';
+export { validateScheduleSpec } from './domain/entities/schedule-spec';
+export type { ScheduleSpecValidation } from './domain/entities/schedule-spec';
+// A schedule, written as a sentence: `WaldeSchedule.daily().at('08:00').inTimeZone('Europe/Rome')`.
+// The builder validates each argument as it runs; a calendar schedule is a
+// step until `inTimeZone` completes it.
+export { WaldeSchedule, WALDE_WEEKDAYS, describeSchedule, renderScheduleSource } from './domain/entities/schedule';
+export type {
+  WaldeScheduleBuilder,
+  WaldeWeekday,
+  WaldeScheduleEveryStep,
+  WaldeScheduleAtStep,
+  WaldeScheduleWeeklyStep,
+  WaldeScheduleMonthlyStep,
+  WaldeScheduleTimeZoneStep,
+  WaldeScheduleOnceStep,
+  WaldeScheduleCronStep,
+} from './domain/entities/schedule';
+export { resolveLocalTime } from './domain/entities/resolve-local-time';
+export type { LocalTimeResolution } from './domain/entities/resolve-local-time';
+// An application event, defined once anywhere in the cloud package:
+// `WaldeEvent.define({ name, payload })`. The definition carries the brand,
+// the name and the structural schema of the payload; `readEventPayload`
+// validates a publication against it, as `events().emit` does.
+export { WaldeEvent, EVENT_BRAND, EVENT_NAME_PATTERN, isWaldeEventName, isWaldeEventDefinition, readEventPayload, EVENT_DATA_MAX_BYTES } from './domain/entities/walde-event';
+export type { WaldeEventDefinition, WaldeEventDefinitionInput, EventPayloadRead } from './domain/entities/walde-event';
 export type {
   BaseTriggerSource,
   TaskTriggerSource,
   HttpApiTriggerSource,
+  ScheduleTriggerSource,
+  EventTriggerSource,
   TaskInvocationEvent,
   TaskInvocation,
 } from './domain/entities/task-invocation';
@@ -89,6 +135,7 @@ export type {
   TaskExecution,
   ITaskLogger,
   ITaskCloud,
+  ITaskEvents,
   TaskContext,
   ApiTaskContext,
 } from './domain/entities/task-context';
@@ -109,7 +156,7 @@ export type {
 
 // Cloud API entities — the HTTP specialization of a Task
 export { WaldeApi } from './domain/entities/api';
-export type { WaldeApiRegistry } from './domain/entities/api';
+export type { WaldeApiInput, WaldeApiRegistry } from './domain/entities/api';
 export type { CloudDeployResult, CloudApiDeployResult } from './domain/entities/cloud-api-deploy-result';
 export type {
   CloudDeployState,
@@ -125,8 +172,11 @@ export { SiteDeploysListFuture } from './infra/futures/site-deploys-list-future'
 export { SiteDeployFuture } from './infra/futures/site-deploy-future';
 export { SiteDeployStatusFuture } from './infra/futures/site-deploy-status-future';
 export { WaldeCloudDeployError } from './domain/errors/walde-cloud-deploy-error';
+export { WaldeCloudApiError } from './domain/errors/walde-cloud-api-error';
+export type { WaldeCloudApiErrorDetails } from './domain/errors/walde-cloud-api-error';
 export { UNCONFIRMED_DEPLOY_WARNING } from './domain/interactors/cloud/push-cloud-tasks';
 export type { WaldeCloudDeployErrorDetails, WaldeCloudDeployOutcome } from './domain/errors/walde-cloud-deploy-error';
+export type { CloudDeployTriggerSummaryRow } from './domain/entities/cloud-deploy-result';
 
 // Deploy history — a project's changes and its stages' deployments (spec issues/2026-12-17-deploy-history)
 export type {
@@ -355,6 +405,52 @@ export type {
 export type { WaldeGrantedLedger, WaldeGrantedLedgerBook, WaldeGrantedLedgerEntries } from './domain/entities/grant/walde-cloud-types';
 export { WaldeLedgerAccessError } from './domain/errors/walde-ledger-access-error';
 export { LedgerDefinitionReader } from './domain/entities/ledger-definition-reader';
+// File stores — the authoring surface (spec issues/2026-12-18-file-storage
+// spec-01): a file store is a class extending `WaldeFiles` under
+// dev/cloud/src/files, and a handler reaches it through
+// `this.cloud().files(Store)`.
+export { WaldeFiles } from './domain/entities/files';
+export type { WaldeFilesClass, WaldeFilesAccess } from './domain/entities/files';
+export type { WaldeFilesGrant, WaldeFilesCapability } from './domain/entities/files-grant';
+export type {
+  WaldeFile,
+  WaldeFileSummary,
+  WaldeFileBody,
+  WaldeFilesPage,
+  WaldeDownloadTarget,
+  WaldeUploadTarget,
+} from './domain/entities/file';
+export type {
+  WaldeFilesOperations,
+  WaldeFilesListOperation,
+  WaldeFilesResolvable,
+  WaldeFilePutInput,
+  WaldeFileReadOptions,
+  WaldeUploadTargetOptions,
+} from './domain/ports/in/files-operations';
+// File stores, part 2 (spec issues/2026-12-18-file-storage spec-02): public
+// stores, browser uploads, and the frontend's walde.files(...).
+export { PUBLIC_SAFE_CONTENT_TYPES, PUBLIC_INLINE_CONTENT_TYPES } from './domain/entities/public-safe-content-types';
+export { FrontendFilesFuture, PUBLIC_FILES_ROUTE } from './infra/futures/frontend-files-future';
+export type { WaldeFilesRegistry, WaldeFilesName, WaldeRegisteredFiles } from './domain/entities/files-registry';
+export type {
+  WaldeFilesAddressOf,
+  WaldePublicFilesAddress,
+  WaldePrivateFilesAddress,
+  WaldePrivateFilesUrlRefusal,
+} from './infra/futures/frontend-files-future';
+export { FrontendFilesUploadFuture, FrontendFilesUploader } from './infra/futures/frontend-files-upload-future';
+export { POST_TARGET_FAILURES } from './infra/adapters/files/fetch-files-upload-transport';
+export type { WaldeGrantedFiles } from './domain/entities/grant/walde-cloud-types';
+export { WaldeFilesAccessError } from './domain/errors/walde-files-access-error';
+export { WaldeFilesError, WALDE_FILES_ERROR_REASONS } from './domain/errors/walde-files-error';
+export type { WaldeFilesErrorReason } from './domain/errors/walde-files-error';
+export { WaldeFilesEngineError } from './domain/errors/walde-files-engine-error';
+export { FilesDefinitionReader, isWaldeFilesClass } from './domain/entities/files-definition-reader';
+export { FilesDefinition, validateFilePath, FILE_PATH_RULE } from './domain/entities/files-definition';
+export { readFilesModule } from './domain/interactors/cloud/read-files-module';
+export { FilesFuture, FilesListFuture, FilesOperationFuture } from './infra/futures/files-future';
+export { filesBucketName, filesPrefix, filesSignerRoleName } from './domain/entities/resource-names';
 
 export { readApiPermissions } from './domain/interactors/cloud/read-api-permissions';
 
@@ -516,6 +612,14 @@ export { SiteTaskErrorFindFuture } from './infra/futures/site-task-error-find-fu
 export type { SiteStoreSummary, SiteStoreIndexSummary, SiteStoreIndexStatus, SiteStorePage, SiteStoreDocument } from './domain/entities/site-store';
 export type { StoreAdminRepository } from './domain/ports/out/store-admin-repository';
 export { SiteStoresFuture } from './infra/futures/site-stores-future';
+// File stores, part 3 (spec issues/2026-12-18-file-storage spec-03): the admin chains.
+export { SiteFilesFuture } from './infra/futures/site-files-future';
+export { SiteFileStoreFuture, SiteFilesListFuture, SiteFileOperationFuture } from './infra/futures/site-file-store-future';
+export type { SiteFileStore } from './domain/entities/site-file-store';
+export type { SiteFileDownload } from './domain/interactors/site-files/download-site-file';
+export type { SiteFilesRepository } from './domain/ports/out/site-files-repository';
+export type { ISiteFileTransfer } from './domain/ports/out/site-file-transfer';
+export { HttpSiteFilesRepository } from './infra/adapters/repositories/http-site-files-repo';
 export {
   SiteChartsFuture,
   SiteChartFuture,
@@ -678,7 +782,14 @@ export type {
   WaldeCloudEventEnvelope,
   NotificationAdminData,
 } from './domain/entities/walde-cloud-event';
-export { EVENT_ENVELOPE_VERSION, NOTIFICATION_ADMIN_OP } from './domain/entities/walde-cloud-event';
+export {
+  EVENT_ENVELOPE_VERSION,
+  NOTIFICATION_ADMIN_OP,
+  SCHEDULE_TICK_OP,
+  SITE_TARGET_PREFIX,
+  WALDE_PROBE_ATTRIBUTE,
+} from './domain/entities/walde-cloud-event';
+export { RESERVED_OP_PREFIXES } from './domain/entities/walde-event';
 export type { IEventPublisher } from './domain/ports/out/event-publisher';
 export type { TokenRefreshProvider } from './domain/ports/out/token-refresh-provider';
 
@@ -739,3 +850,74 @@ export {
 export { readPresetUserPool, userPoolDescriptorOf } from './domain/interactors/cloud/read-user-pool-module';
 export type { PresetApiRegistryEntry, UserPoolRegistryPresetSource } from './domain/interactors/workspace/render-user-pool-registries';
 export type { CloudPresetApiSource, CloudPresetUserPoolSource } from './domain/ports/out/cloud-descriptor-runner';
+
+// Billing — the customer billing chain admin.billing() (spec issues/2026-12-19-stripe-billing, spec-02); never mediated
+export type {
+  BillingCustomerType,
+  BillingTaxIdType,
+  BillingTaxIdStatus,
+  BillingAddress,
+  BillingTaxId,
+  BillingDetails,
+  BillingDetailsInput,
+  BillingTaxIdCheckInput,
+  BillingTaxIdCheckStatus,
+  BillingAllowance,
+  BillingPlanRef,
+  BillingCatalogPlan,
+  BillingManagedBy,
+  BillingPlan,
+  BillingScheduledChange,
+  BillingRenewal,
+  BillingPaymentMethod,
+  BillingStatus,
+  BillingCreditOffer,
+  BillingCountry,
+  BillingCatalog,
+  BillingQuoteKind,
+  BillingQuoteInput,
+  BillingQuoteLine,
+  BillingTaxTreatment,
+  BillingQuoteTax,
+  BillingQuote,
+  BillingPaymentMethodChoice,
+  BillingSubscribeInput,
+  BillingPlanChangeInput,
+  BillingCreditPurchaseInput,
+  BillingPaymentStatus,
+  BillingPayment,
+  BillingPlanChange,
+  BillingSetupIntent,
+  BillingPaymentMethodInput,
+  BillingInvoiceStatus,
+  BillingInvoice,
+  BillingInvoicesPage,
+  BillingInvoicesInput,
+} from './domain/entities/billing';
+export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './domain/errors/walde-billing-error';
+export type { WaldeBillingErrorReason } from './domain/errors/walde-billing-error';
+export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './infra/futures/billing-params';
+export { BillingFuture, BillingStatusFuture, BillingCatalogFuture, BillingDetailsFuture, BillingQuoteFuture, BillingPlanFuture, BillingCreditsFuture, BillingPaymentFuture, BillingPaymentMethodFuture, BillingInvoicesFuture, BillingInvoiceFuture, BillingOperationFuture } from './infra/futures/billing-future';
+export type { BillingRepository } from './domain/ports/out/billing-repository';
+export { HttpBillingRepository, BILLING_UNSUPPORTED_MESSAGE, BILLING_FORBIDDEN_MESSAGE } from './infra/adapters/repositories/http-billing-repo';
+export type { AutoTopUp, AutoTopUpState, AutoTopUpSettings, AutoTopUpSettingsInput, AutoTopUpFailureReason } from './domain/entities/auto-top-up';
+export { AutoTopUpFuture, AutoTopUpGetFuture, AutoTopUpSetFuture } from './infra/futures/auto-top-up-future';
+export type { AutoTopUpRepository } from './domain/ports/out/auto-top-up-repository';
+export { HttpAutoTopUpRepository } from './infra/adapters/repositories/http-auto-top-up-repo';
+// Billing spec-04: the standing, the settlement, and agent availability.
+export type {
+  AgentAvailability,
+  AgentAvailabilityState,
+  BillingSettlementLine,
+  BillingSettlementPayInput,
+  BillingSettlementPayment,
+  BillingSettlementPreview,
+  BillingStage,
+  BillingStanding,
+  BillingStandingItem,
+} from './domain/entities/billing-standing';
+export { BillingStandingFuture } from './infra/futures/billing-standing-future';
+export { BillingSettleFuture, BillingSettlePreviewFuture, BillingSettlePayFuture } from './infra/futures/billing-settle-future';
+export { AgentAvailabilityFuture } from './infra/futures/agent-availability-future';
+export type { BillingStandingRepository } from './domain/ports/out/billing-standing-repository';
+export { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';

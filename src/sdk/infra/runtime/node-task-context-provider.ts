@@ -14,17 +14,17 @@ import {
  * whatever it awaits — finds it, and nothing outside an invocation does.
  */
 export class NodeTaskContextProvider implements ITaskContextProvider {
-  private readonly storage: AsyncLocalStorage<TaskContext<BaseTriggerSource<string>>>;
+  private readonly storage: AsyncLocalStorage<TaskContext<BaseTriggerSource<string, unknown>>>;
 
   constructor() {
-    this.storage = new AsyncLocalStorage<TaskContext<BaseTriggerSource<string>>>();
+    this.storage = new AsyncLocalStorage<TaskContext<BaseTriggerSource<string, unknown>>>();
   }
 
-  current(): TaskContext<BaseTriggerSource<string>> | undefined {
+  current(): TaskContext<BaseTriggerSource<string, unknown>> | undefined {
     return this.storage.getStore();
   }
 
-  async run<TContext extends TaskContext<BaseTriggerSource<string>>, T>(
+  async run<TContext extends TaskContext<BaseTriggerSource<string, unknown>>, T>(
     context: TContext,
     work: () => Promise<T>,
   ): Promise<T> {

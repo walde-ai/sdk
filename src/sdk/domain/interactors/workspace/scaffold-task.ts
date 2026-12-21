@@ -2,20 +2,25 @@ import * as path from 'path';
 
 import { Result, err, ok } from '@/std';
 
+import type { WaldeSchedule } from '@/sdk/domain/entities/schedule';
+import { renderScheduleSource } from '@/sdk/domain/entities/schedule';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import { reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
+import { EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN, isWaldeEventName, reservedOpPrefixOf, RESERVED_OP_PREFIXES } from '@/sdk/domain/entities/walde-event';
 import { kebabToPascal, pascalToKebab } from '@/sdk/domain/entities/store-definition-reader';
 import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+import { TRIGGER_ID_PATTERN } from '@/sdk/domain/interactors/cloud/read-task-descriptor';
 
-import { EnsureApiRegistry, REGISTRY_RELATIVE_PATH } from './ensure-api-registry';
+import { buildBarrelContent, EnsureApiRegistry, REGISTRY_RELATIVE_PATH } from './ensure-api-registry';
 import { CONTRACTS_RELATIVE_PATH, relativeDirectoryOf } from './task-directories';
 import type { ScaffoldTaskDirectory } from './task-directories';
+import { UI_REGISTRY_CLOUD_IMPORT_PREFIX, repairUiRegistryCloudImports } from './ui-api-registry-paths';
 
 const CLOUD_PACKAGE_RELATIVE_PATH = 'dev/cloud/package.json';
 export const ZOD_VERSION_RANGE = '^4';
 
-/** The task kinds a task file can be scaffolded as today. */
-export const SCAFFOLDABLE_TASK_KINDS: readonly TaskKind[] = Object.freeze(['api'] as const);
+/** The task kinds a task file can be scaffolded as: an API, and a plain task under a schedule or an event trigger. */
+export const SCAFFOLDABLE_TASK_KINDS: readonly TaskKind[] = Object.freeze(['api', 'task'] as const);
 
 /**
  * A task name is the name of its file: one to sixty lowercase letters,
@@ -25,18 +30,64 @@ const TASK_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?$/;
 
 const PASCAL_NAME_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
 
+/** The trigger a plain task is scaffolded under: a schedule, or an application event. */
+export type ScaffoldTaskTrigger = ScaffoldTaskScheduleTrigger | ScaffoldTaskEventTrigger;
+
+/** A schedule trigger: the schedule the scaffold writes, built by the caller and rendered as the chain that produced it. */
+export interface ScaffoldTaskScheduleTrigger {
+  readonly kind: 'schedule';
+  /** The id of the trigger inside the task; `schedule` unless the developer names one. */
+  readonly id: string;
+  readonly schedule: WaldeSchedule;
+}
+
+/**
+ * An event trigger: the task runs when the application event of the name is
+ * published. The scaffold also writes the definition file of the event,
+ * `dev/cloud/src/contracts/<name with dots as dashes>.ts`, with an empty
+ * payload under a TODO, unless that file exists already.
+ */
+export interface ScaffoldTaskEventTrigger {
+  readonly kind: 'event';
+  /** The id of the trigger inside the task; `on-<name with dots as dashes>` unless the developer names one. */
+  readonly id: string;
+  /** The event name the trigger subscribes to. */
+  readonly eventName: string;
+}
+
+/** The id an event trigger takes unless the developer names one: `on-<event name with dots as dashes>`. */
+export function defaultEventTriggerIdOf(eventName: string): string {
+  return `on-${eventName.replace(/\./g, '-')}`;
+}
+
+/** The constant an event's definition is exported under: the event name in PascalCase (`order.created` is `OrderCreated`). */
+export function eventConstantNameOf(eventName: string): string {
+  return eventName
+    .split(/[.-]/)
+    .filter((segment) => segment.length > 0)
+    .map((segment) => segment.charAt(0).toUpperCase() + segment.slice(1))
+    .join('');
+}
+
+/** The stem of the file an event's definition lives in: the event name with dots as dashes. */
+export function eventDefinitionFileStemOf(eventName: string): string {
+  return eventName.replace(/\./g, '-');
+}
+
 export interface ScaffoldTaskParams {
   /** The task's PascalCase class name, which is the PascalCase form of its file's name (`ContactForm`). */
   name: string;
-  /** The kind of task to scaffold; `api` is the only kind supported today. */
+  /** The kind of task to scaffold: an API, or a plain task under a trigger. */
   kind: TaskKind;
   /** Absolute path to the project root (the folder containing walde.json) */
   targetPath: string;
   /** The directory the task file is written to; the canonical tasks directory when omitted. */
   directory?: ScaffoldTaskDirectory;
+  /** The trigger a plain task (`kind: 'task'`) is scaffolded under: required for that kind, refused for an API. */
+  trigger?: ScaffoldTaskTrigger;
 }
 
-/** What the scaffold wrote, for the caller to report: the three name forms and the directory chosen. */
+/** What the scaffold wrote, for the caller to report: the three name forms, the directory chosen, and the trigger of a plain task. */
 export interface ScaffoldTaskResult {
   /** The kebab-case file stem, which is the task's name. */
   kebab: string;
@@ -46,6 +97,19 @@ export interface ScaffoldTaskResult {
   camel: string;
   /** The directory the task file was written to. */
   directory: ScaffoldTaskDirectory;
+  /** The trigger a plain task was scaffolded under; absent for an API, which is reached over HTTP. */
+  trigger?: ScaffoldTaskResultTrigger;
+}
+
+/** The trigger the scaffold wrote, for the caller to report: a schedule as its sentence, an event as its name. */
+export interface ScaffoldTaskResultTrigger {
+  readonly kind: 'schedule' | 'event';
+  readonly id: string;
+  readonly description: string;
+  /** An event trigger alone: the name of the event it subscribes to. */
+  readonly eventName?: string;
+  /** An event trigger alone: the definition file the scaffold wrote, relative to the project root. */
+  readonly eventDefinitionFile?: string;
 }
 
 interface ScaffoldTaskNames {
@@ -91,6 +155,92 @@ function buildContractsContent(className: string, kebab: string): string {
     `export const ${className}OutputSchema = z.strictObject({});`,
     '',
     `export type ${className}Output = z.infer<typeof ${className}OutputSchema>;`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * The task file of a plain task under a schedule trigger: a `WaldeTask`
+ * subclass that takes no input and runs when its schedule says so. The
+ * schedule is rendered as the builder chain that produced it, so the file
+ * reads as the developer would have written it.
+ */
+function buildScheduledTaskContent(className: string, kebab: string, trigger: ScaffoldTaskScheduleTrigger): string {
+  return [
+    "import { WaldeInput, WaldeSchedule, WaldeTask, WaldeTrigger } from '@walde.ai/sdk';",
+    "import type { ScheduleTriggerSource } from '@walde.ai/sdk';",
+    '',
+    '// A scheduled task: on the deployed site it runs when its schedule says so, never over HTTP.',
+    `// Under \`walde dev\` it runs only through: walde task run ${kebab} --trigger ${trigger.id}`,
+    `export class ${className} extends WaldeTask<undefined, void, ScheduleTriggerSource> {`,
+    `  readonly inputSchema = WaldeInput.none();`,
+    `  readonly triggers = [`,
+    `    WaldeTrigger.schedule('${trigger.id}', ${renderScheduleSource(trigger.schedule.spec)}),`,
+    `  ];`,
+    '',
+    `  async handler(): Promise<void> {`,
+    `    throw new Error('Not implemented');`,
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The definition file of an application event (spec
+ * `issues/2026-12-15-scheduled-event-triggers`, part 3): the payload schema
+ * under a TODO, the type it infers, and the definition the publisher and
+ * every subscriber import.
+ */
+function buildEventDefinitionContent(eventName: string): string {
+  const constant = eventConstantNameOf(eventName);
+  const stem = eventDefinitionFileStemOf(eventName);
+  return [
+    `// ${stem}.ts — the application event ${eventName}`,
+    "import { WaldeEvent } from '@walde.ai/sdk';",
+    "import { z } from 'zod';",
+    '',
+    `// TODO: define the payload of ${eventName}. The publisher validates against this`,
+    '// schema before the event reaches the bus, and every subscriber validates it again',
+    '// on arrival. A change a subscriber deployed from an earlier push would refuse',
+    '// takes a new event name, by convention with a version suffix.',
+    `export const ${constant}PayloadSchema = z.strictObject({});`,
+    '',
+    `export type ${constant}Payload = z.infer<typeof ${constant}PayloadSchema>;`,
+    '',
+    `export const ${constant} = WaldeEvent.define({ name: '${eventName}', payload: ${constant}PayloadSchema });`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * The task file of a plain task under an event trigger: a `WaldeTask`
+ * subclass whose input is the event's payload, read from the definition the
+ * scaffold wrote beside it.
+ */
+function buildEventTaskContent(className: string, kebab: string, trigger: ScaffoldTaskEventTrigger): string {
+  const constant = eventConstantNameOf(trigger.eventName);
+  const stem = eventDefinitionFileStemOf(trigger.eventName);
+  return [
+    "import { WaldeTask, WaldeTrigger } from '@walde.ai/sdk';",
+    "import type { EventTriggerSource } from '@walde.ai/sdk';",
+    `import { ${constant}, ${constant}PayloadSchema } from '../contracts/${stem}';`,
+    `import type { ${constant}Payload } from '../contracts/${stem}';`,
+    '',
+    `// A task that runs when ${trigger.eventName} is published on the site, never over HTTP.`,
+    `// Under \`walde dev\` it runs only through: walde event emit ${trigger.eventName} --data '{...}'`,
+    `export class ${className} extends WaldeTask<${constant}Payload, void, EventTriggerSource<${constant}Payload>> {`,
+    `  readonly inputSchema = ${constant}PayloadSchema;`,
+    `  readonly triggers = [`,
+    `    WaldeTrigger.event('${trigger.id}', ${constant}),`,
+    `  ];`,
+    '',
+    `  async handler(input: ${constant}Payload): Promise<void> {`,
+    `    // Delivery is at least once: a handler keeps itself idempotent with this.context.event.id.`,
+    '    void input;',
+    `    throw new Error('Not implemented');`,
+    '  }',
+    '}',
     '',
   ].join('\n');
 }
@@ -191,8 +341,7 @@ function waldeTimestamp(): string {
  */
 function addEntryToRegistry(existing: string, names: ScaffoldTaskNames): string {
   const { className, kebab, camel } = names;
-  // Import path is relative from dev/ui/types/walde-cloud-api/ to dev/cloud/src/contracts/
-  const importLine = `import type { ${className}Input, ${className}Output } from '../../cloud/src/contracts/${kebab}';`;
+  const importLine = `import type { ${className}Input, ${className}Output } from '${UI_REGISTRY_CLOUD_IMPORT_PREFIX}/contracts/${kebab}';`;
   const entryLine = `    ${camel}: { input: ${className}Input; output: ${className}Output };`;
   const header = `// Auto-managed by Walde. Do not edit this file manually. Last updated: ${waldeTimestamp()}`;
 
@@ -310,26 +459,54 @@ export class ScaffoldTask {
       if (directory !== 'tasks' && directory !== 'apis') {
         return err(`Unknown task directory "${String(directory)}"; a task file lives under tasks or apis.`);
       }
-
-      const registryResult = await this.ensureApiRegistry.execute({ targetPath: params.targetPath, directory });
-      if (registryResult.isErr()) {
-        return err(registryResult.unwrapErr());
+      const plainTask = params.kind === 'task';
+      if (plainTask && params.trigger === undefined) {
+        return err('walde task create --kind task requires a trigger: pass the schedule it runs under, or the event it subscribes to.');
+      }
+      if (!plainTask && params.trigger !== undefined) {
+        return err('walde task create --kind api takes no trigger; an API is reached over HTTP.');
+      }
+      if (params.trigger?.kind === 'event') {
+        const eventName = params.trigger.eventName;
+        if (typeof eventName !== 'string' || !isWaldeEventName(eventName)) {
+          const reserved = typeof eventName === 'string' ? reservedOpPrefixOf(eventName) : undefined;
+          return err(reserved !== undefined
+            ? `walde task create --event "${eventName}" names an event of the "${reserved}" namespace, which belongs to the platform.`
+            : `walde task create --event must be an event name matching ${EVENT_NAME_PATTERN.source} and at most ${EVENT_NAME_MAX_LENGTH} characters; received "${String(eventName)}".`);
+        }
+        const definitionPath = path.join(params.targetPath, CONTRACTS_RELATIVE_PATH, `${eventDefinitionFileStemOf(eventName)}.ts`);
+        if (await this.scaffoldingRepo.fileExists(definitionPath)) {
+          return err(`An event definition already exists at ${path.relative(params.targetPath, definitionPath)}; import its constant and pass --trigger-id to add a trigger, or choose another --event.`);
+        }
       }
 
-      const zodResult = await ensureZodDependency(this.scaffoldingRepo, params.targetPath);
-      if (zodResult.isErr()) {
-        return err(zodResult.unwrapErr());
-      }
-
-      const registryPath = path.join(params.targetPath, REGISTRY_RELATIVE_PATH);
-      const registryContent = await this.scaffoldingRepo.readFile(registryPath);
-      const existingKeys = parseRegisteredKeys(registryContent);
-
-      if (existingKeys.has(names.camel)) {
+      if (params.trigger !== undefined && !TRIGGER_ID_PATTERN.test(params.trigger.id)) {
         return err(
-          `An API named '${names.camel}' already exists in WaldeApiRegistry. ` +
-            `Choose a different --name or edit the existing handler.`
+          `walde task create requires --trigger-id to be 1 to 30 lowercase letters, digits or dashes that never start or end with a dash; received "${params.trigger.id}".`,
         );
+      }
+      const registryPath = path.join(params.targetPath, REGISTRY_RELATIVE_PATH);
+      let registryContent = '';
+      if (!plainTask) {
+        const registryResult = await this.ensureApiRegistry.execute({ targetPath: params.targetPath, directory });
+        if (registryResult.isErr()) {
+          return err(registryResult.unwrapErr());
+        }
+
+        const zodResult = await ensureZodDependency(this.scaffoldingRepo, params.targetPath);
+        if (zodResult.isErr()) {
+          return err(zodResult.unwrapErr());
+        }
+
+        registryContent = await this.scaffoldingRepo.readFile(registryPath);
+        const existingKeys = parseRegisteredKeys(registryContent);
+
+        if (existingKeys.has(names.camel)) {
+          return err(
+            `An API named '${names.camel}' already exists in WaldeApiRegistry. ` +
+              `Choose a different --name or edit the existing handler.`
+          );
+        }
       }
 
       const existingFile = await this.findExistingTaskFile(params.targetPath, names.kebab);
@@ -339,22 +516,44 @@ export class ScaffoldTask {
         );
       }
 
-      const contractsPath = path.join(params.targetPath, CONTRACTS_RELATIVE_PATH, `${names.kebab}.ts`);
-      await this.scaffoldingRepo.createDirectory(path.dirname(contractsPath));
-      await this.scaffoldingRepo.writeFile(contractsPath, buildContractsContent(names.className, names.kebab));
-
       const taskDirectory = relativeDirectoryOf(directory);
       const taskPath = path.join(params.targetPath, taskDirectory, `${names.kebab}.ts`);
       await this.scaffoldingRepo.createDirectory(path.dirname(taskPath));
-      await this.scaffoldingRepo.writeFile(taskPath, buildApiTaskContent(names.className, names.kebab));
 
-      await this.scaffoldingRepo.writeFile(registryPath, addEntryToRegistry(registryContent, names));
+      if (params.trigger === undefined) {
+        const contractsPath = path.join(params.targetPath, CONTRACTS_RELATIVE_PATH, `${names.kebab}.ts`);
+        await this.scaffoldingRepo.createDirectory(path.dirname(contractsPath));
+        await this.scaffoldingRepo.writeFile(contractsPath, buildContractsContent(names.className, names.kebab));
+        await this.scaffoldingRepo.writeFile(taskPath, buildApiTaskContent(names.className, names.kebab));
+        await this.scaffoldingRepo.writeFile(registryPath, addEntryToRegistry(repairUiRegistryCloudImports(registryContent), names));
+        const barrelPath = path.join(params.targetPath, taskDirectory, 'index.ts');
+        const barrelContent = await this.scaffoldingRepo.readFile(barrelPath);
+        await this.scaffoldingRepo.writeFile(barrelPath, addBarrelExport(barrelContent, names));
+        return ok({ ...names, directory });
+      }
 
+      // A plain task: no registry entry; its trigger is what starts it.
+      const trigger = params.trigger;
+      let resultTrigger: ScaffoldTaskResultTrigger;
+      if (trigger.kind === 'schedule') {
+        await this.scaffoldingRepo.writeFile(taskPath, buildScheduledTaskContent(names.className, names.kebab, trigger));
+        resultTrigger = { kind: 'schedule', id: trigger.id, description: trigger.schedule.describe() };
+      } else {
+        const definitionRelativePath = `${CONTRACTS_RELATIVE_PATH}/${eventDefinitionFileStemOf(trigger.eventName)}.ts`;
+        const definitionPath = path.join(params.targetPath, definitionRelativePath);
+        await this.scaffoldingRepo.createDirectory(path.dirname(definitionPath));
+        await this.scaffoldingRepo.writeFile(definitionPath, buildEventDefinitionContent(trigger.eventName));
+        await this.scaffoldingRepo.writeFile(taskPath, buildEventTaskContent(names.className, names.kebab, trigger));
+        resultTrigger = { kind: 'event', id: trigger.id, description: trigger.eventName, eventName: trigger.eventName, eventDefinitionFile: definitionRelativePath };
+      }
       const barrelPath = path.join(params.targetPath, taskDirectory, 'index.ts');
+      // A workspace whose first task is a plain one holds no barrel yet.
+      if (!(await this.scaffoldingRepo.fileExists(barrelPath))) {
+        await this.scaffoldingRepo.writeFile(barrelPath, buildBarrelContent());
+      }
       const barrelContent = await this.scaffoldingRepo.readFile(barrelPath);
       await this.scaffoldingRepo.writeFile(barrelPath, addBarrelExport(barrelContent, names));
-
-      return ok({ ...names, directory });
+      return ok({ ...names, directory, trigger: resultTrigger });
     } catch (error) {
       return err(error instanceof Error ? error.message : 'Failed to scaffold the task');
     }

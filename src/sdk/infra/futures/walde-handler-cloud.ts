@@ -20,17 +20,44 @@ import { LedgerFuture } from './ledger-future';
 import { LedgerInteractorBackend } from './ledger-interactor-backend';
 import type { StoreTransactionBuilder } from './store-transaction-future';
 import { UserPoolFuture } from './user-pool-future';
+import type { WaldeFilesClass } from '@/sdk/domain/entities/files';
+import { FilesDefinitionReader } from '@/sdk/domain/entities/files-definition-reader';
+import type { WaldeFilesOperations } from '@/sdk/domain/ports/in/files-operations';
+import type { IFilesEngineFactory } from '@/sdk/domain/ports/out/files-engine';
+import type { IFilesTargetSigner } from '@/sdk/domain/ports/out/files-target-signer';
+import type { ITaskLogger } from '@/sdk/domain/entities/task-context';
+import { FilesFuture } from './files-future';
+
+/**
+ * What `this.cloud()` is bound to: the handler's validated grants and the
+ * resolvers of the active engines, the file store signer, and the logger
+ * of the invocation in progress. Each resolver is read when an operation
+ * resolves, so engines `walde dev` installs later are honoured.
+ */
+export interface WaldeHandlerCloudParams {
+  readonly grants: WaldeGrantSet;
+  readonly storeEngineFactory: () => IStoreEngineFactory;
+  readonly userPoolAdminEngineFactory: () => IUserPoolAdminEngineFactory;
+  readonly filesEngineFactory: () => IFilesEngineFactory;
+  readonly filesTargetSigner: () => IFilesTargetSigner;
+  readonly logger: () => ITaskLogger;
+}
 
 /**
  * Runtime client behind `WaldeApi.cloud()`, bound to one handler's validated
- * `WaldeGrantSet` and the active store and user-pool admin engine factories.
+ * `WaldeGrantSet` and the active store, user-pool admin and file store
+ * engine factories.
  */
 export class WaldeHandlerCloud implements IWaldeHandlerCloud {
-  constructor(
-    private readonly grants: WaldeGrantSet,
-    private readonly storeEngineFactoryResolver: () => IStoreEngineFactory,
-    private readonly userPoolAdminEngineFactoryResolver: () => IUserPoolAdminEngineFactory,
-  ) {}
+  private readonly grants: WaldeGrantSet;
+  private readonly storeEngineFactoryResolver: () => IStoreEngineFactory;
+  private readonly userPoolAdminEngineFactoryResolver: () => IUserPoolAdminEngineFactory;
+
+  constructor(private readonly params: WaldeHandlerCloudParams) {
+    this.grants = params.grants;
+    this.storeEngineFactoryResolver = params.storeEngineFactory;
+    this.userPoolAdminEngineFactoryResolver = params.userPoolAdminEngineFactory;
+  }
 
   store<TStoreClass extends WaldeStoreClass>(storeClass: TStoreClass): StoreFuture<TStoreClass> {
     const definition = new StoreDefinitionReader().fromClass(storeClass);
@@ -59,6 +86,17 @@ export class WaldeHandlerCloud implements IWaldeHandlerCloud {
   ledger<TLedgerClass extends WaldeLedgerClass>(ledgerClass: TLedgerClass): WaldeLedgerOperations {
     const definition = new LedgerDefinitionReader().fromClass(ledgerClass);
     return new LedgerFuture(new LedgerInteractorBackend({ engineFactory: this.storeEngineFactoryResolver, grants: this.grants }, definition)) as unknown as WaldeLedgerOperations;
+  }
+
+  /** Reach a file store: store, read, list and delete its files, and mint download targets. */
+  files<TFilesClass extends WaldeFilesClass>(filesClass: TFilesClass): WaldeFilesOperations {
+    const definition = new FilesDefinitionReader().fromClass(filesClass);
+    return new FilesFuture({
+      engineFactory: this.params.filesEngineFactory,
+      signer: this.params.filesTargetSigner,
+      logger: this.params.logger,
+      grants: this.grants,
+    }, definition);
   }
 
   userPool<TPoolClass extends WaldeUserPoolClass>(

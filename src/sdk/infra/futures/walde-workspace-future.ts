@@ -3,7 +3,7 @@ import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import { ScaffoldProjectWorkspace } from '@/sdk/domain/interactors/workspace/scaffold-project-workspace';
 import { ScaffoldApi } from '@/sdk/domain/interactors/workspace/scaffold-api';
 import type { ScaffoldTaskDirectory } from '@/sdk/domain/interactors/workspace/task-directories';
-import type { ScaffoldTaskResult } from '@/sdk/domain/interactors/workspace/scaffold-task';
+import type { ScaffoldTaskResult, ScaffoldTaskTrigger } from '@/sdk/domain/interactors/workspace/scaffold-task';
 import { ScaffoldTask } from '@/sdk/domain/interactors/workspace/scaffold-task';
 import { ScaffoldStore } from '@/sdk/domain/interactors/workspace/scaffold-store';
 import { ScaffoldChart } from '@/sdk/domain/interactors/workspace/scaffold-chart';
@@ -15,6 +15,10 @@ import { ScaffoldPreset } from '@/sdk/domain/interactors/workspace/scaffold-pres
 import { ReadPresetUserPools } from '@/sdk/domain/interactors/workspace/read-preset-user-pools';
 import { PresetWorkspaceFuture, type PresetWorkspaceParams } from './preset-workspace-future';
 import { SyncUserPoolRegistries } from '@/sdk/domain/interactors/workspace/sync-user-pool-registries';
+import { ScaffoldFiles } from '@/sdk/domain/interactors/workspace/scaffold-files';
+import { SyncFilesRegistries } from '@/sdk/domain/interactors/workspace/sync-files-registries';
+import { FileStoresWorkspaceFuture, FilesWorkspaceFuture } from './files-workspace-future';
+import type { FileStoresWorkspaceParams, FilesWorkspaceParams } from './files-workspace-future';
 import { FindLegacyStoreAccess } from '@/sdk/domain/interactors/workspace/find-legacy-store-access';
 import type { ICloudDescriptorRunner } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
@@ -36,6 +40,11 @@ import {
   UserPoolsWorkspaceFuture,
   type UserPoolsWorkspaceParams,
 } from './user-pools-workspace-future';
+import { LocalTriggersFuture, type LocalTriggersParams } from './local-triggers-future';
+import { LocalEventsFuture, type LocalEventsParams } from './local-events-future';
+import { LocalTasksFuture, type LocalTasksParams } from './local-tasks-future';
+import { LOCAL_DEV_SERVER_PORT, LocalTriggerHttpClient } from '@/sdk/infra/adapters/local-trigger-http-client';
+import { LocalEventsHttpClient } from '@/sdk/infra/adapters/local-events-http-client';
 
 export interface ScaffoldProjectParams {
   targetPath: string;
@@ -51,12 +60,14 @@ export interface ScaffoldApiParams {
 export interface ScaffoldTaskFutureParams {
   /** The task's PascalCase class name, e.g. "ContactForm" */
   name: string;
-  /** The kind of task; `api` is the only kind supported today. */
+  /** The kind of task: an API, or a plain task under a trigger. */
   kind: TaskKind;
   /** Absolute path to the project root (contains walde.json) */
   targetPath: string;
   /** The directory the task file is written to; the canonical tasks directory when omitted. */
   directory?: ScaffoldTaskDirectory;
+  /** The trigger a plain task is scaffolded under: required for `kind: 'task'`, refused for an API. */
+  trigger?: ScaffoldTaskTrigger;
 }
 
 /**
@@ -74,6 +85,8 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   private readonly scaffoldPresetInteractor: ScaffoldPreset;
   private readonly readPresetUserPoolsInteractor: ReadPresetUserPools;
   private readonly syncUserPoolRegistriesInteractor: SyncUserPoolRegistries;
+  private readonly scaffoldFilesInteractor: ScaffoldFiles;
+  private readonly syncFilesRegistriesInteractor: SyncFilesRegistries;
   private readonly findLegacyStoreAccessInteractor: FindLegacyStoreAccess;
   private readonly descriptorRunner: ICloudDescriptorRunner;
 
@@ -92,6 +105,8 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
       nodeExecutablePath: process.execPath,
     });
     this.syncUserPoolRegistriesInteractor = new SyncUserPoolRegistries(scaffoldingRepo, this.descriptorRunner);
+    this.scaffoldFilesInteractor = new ScaffoldFiles(scaffoldingRepo);
+    this.syncFilesRegistriesInteractor = new SyncFilesRegistries(scaffoldingRepo, this.descriptorRunner);
     this.readPresetUserPoolsInteractor = new ReadPresetUserPools(scaffoldingRepo, this.descriptorRunner);
     this.findLegacyStoreAccessInteractor = new FindLegacyStoreAccess(scaffoldingRepo);
   }
@@ -141,6 +156,23 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   }
 
   /**
+   * A file store to scaffold: `files({ name, path, access, accept }).scaffold().resolve()`
+   * writes `dev/cloud/src/files/<name>.ts` and refreshes the two file store registries.
+   */
+  files(params: FilesWorkspaceParams): FilesWorkspaceFuture {
+    return new FilesWorkspaceFuture(this.scaffoldFilesInteractor, params);
+  }
+
+  /**
+   * The project's file stores: `fileStores({ path }).sync().resolve()` evaluates
+   * them and regenerates the registries `walde.files('<name>')` is typed from;
+   * `.list()` evaluates them without writing.
+   */
+  fileStores(params: FileStoresWorkspaceParams): FileStoresWorkspaceFuture {
+    return new FileStoresWorkspaceFuture(this.syncFilesRegistriesInteractor, params);
+  }
+
+  /**
    * A user pool to scaffold: `userPool({ name, path, default }).scaffold().resolve()`
    * writes the pool file and updates both type registries.
    */
@@ -180,6 +212,45 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
    */
   cloud(params: CloudWorkspaceParams): CloudWorkspaceFuture {
     return new CloudWorkspaceFuture(this.findLegacyStoreAccessInteractor, params);
+  }
+
+  /**
+   * Local triggers over the running `walde dev`:
+   * `localTriggers({ port }).run({ taskName, triggerId, data }).resolve()`
+   * delivers a schedule tick through the dev server's trigger route, used
+   * by `walde task run`.
+   */
+  localTriggers(params: LocalTriggersParams): LocalTriggersFuture {
+    const port = params.port ?? LOCAL_DEV_SERVER_PORT;
+    return new LocalTriggersFuture(
+      { port },
+      new LocalTriggerHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }),
+    );
+  }
+
+  /**
+   * Local events over the running `walde dev`:
+   * `localEvents({ port }).emit({ name, data }).resolve()` publishes an
+   * application event through the dev server's event route, which delivers
+   * it to every task of the workspace that subscribes to the name, used by
+   * `walde event emit`.
+   */
+  localEvents(params: LocalEventsParams): LocalEventsFuture {
+    const port = params.port ?? LOCAL_DEV_SERVER_PORT;
+    return new LocalEventsFuture(
+      { port },
+      new LocalEventsHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }),
+    );
+  }
+
+  /**
+   * The tasks of the workspace, read the way the push reads them:
+   * `localTasks({ path }).triggers().resolve()` answers the triggers every
+   * task declares, so `walde event emit` can refuse a name nothing
+   * subscribes to before it asks the dev server for anything.
+   */
+  localTasks(params: LocalTasksParams): LocalTasksFuture {
+    return new LocalTasksFuture(params, this.descriptorRunner);
   }
 
   async resolve(): Promise<Result<WaldeWorkspaceFuture, string>> {

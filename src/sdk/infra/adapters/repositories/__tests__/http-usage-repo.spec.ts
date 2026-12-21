@@ -129,7 +129,18 @@ describe('HttpUsageRepository', () => {
       allowances: { storageGb: 20, egressGb: 100, projects: 5, apiRequests: 10000, apiComputeGbHours: 2 },
       allowanceItems: WIRE_ALLOWANCE_ITEMS,
       activeProjects: 2,
+      planName: '',
     });
+    expect('apiVersion' in summary).toBe(false);
+  });
+
+  it('getSummary reads the 2026-12-19 contract as a superset: planName passes through, and a v2 answer reads as the empty string', async () => {
+    const { repo } = makeRepo({ ...WIRE_SUMMARY, apiVersion: '2026-12-19', planName: 'Pro' });
+
+    const summary = await repo.getSummary();
+
+    expect(summary.planName).toBe('Pro');
+    expect(summary.activeProjects).toBe(2);
     expect('apiVersion' in summary).toBe(false);
   });
 

@@ -1,3 +1,5 @@
+import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
+import { SiteFilesFuture } from './site-files-future';
 import { Future, Result, ok, err } from '@/std';
 import { Site, SiteState } from '@/sdk/domain/entities';
 import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
@@ -47,6 +49,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   private readonly storeAdminRepo?: StoreAdminRepository;
   private readonly chartAdminRepo?: ChartAdminRepository;
   private readonly ledgerAdminRepo?: LedgerAdminRepository;
+  private readonly siteFilesRepo?: SiteFilesRepository;
   private readonly siteEnvironmentRepo?: SiteEnvironmentRepository;
   private readonly cloudApiDeploysRepo?: CloudApiDeploysRepository;
   private readonly siteTaskErrorRepo?: SiteTaskErrorRepository;
@@ -64,6 +67,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     cloudApiDeploysRepo?: CloudApiDeploysRepository,
     chartAdminRepo?: ChartAdminRepository,
     ledgerAdminRepo?: LedgerAdminRepository,
+    siteFilesRepo?: SiteFilesRepository,
   ) {
     super({ parent: undefined as never });
     this.sitesRepo = sitesRepo;
@@ -72,6 +76,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     this.storeAdminRepo = storeAdminRepo;
     this.chartAdminRepo = chartAdminRepo;
     this.ledgerAdminRepo = ledgerAdminRepo;
+    this.siteFilesRepo = siteFilesRepo;
     this.siteEnvironmentRepo = siteEnvironmentRepo;
     this.cloudApiDeploysRepo = cloudApiDeploysRepo;
     this.siteTaskErrorRepo = siteTaskErrorRepo;
@@ -117,6 +122,18 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
       throw new WaldeConfigurationError('LedgerAdminRepository not configured on BrowserSiteFuture');
     }
     return this.ledgerAdminRepo;
+  }
+
+  /**
+   * The site's file stores: `.list()`, and `.store({ name })` to list, read,
+   * download a target for, and delete its files. A put from disk and a
+   * download to a path answer the not-supported sentence here. Never mediated.
+   */
+  files(): SiteFilesFuture {
+    if (!this.siteFilesRepo) {
+      throw new WaldeConfigurationError('SiteFilesRepository not configured on BrowserSiteFuture');
+    }
+    return new SiteFilesFuture({ repository: this.siteFilesRepo, transfer: null, siteId: this.siteId });
   }
 
   private requireChartAdminRepo(): ChartAdminRepository {

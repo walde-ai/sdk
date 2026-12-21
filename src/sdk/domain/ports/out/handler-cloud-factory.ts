@@ -7,6 +7,8 @@ import type { WaldeLedgerOperations } from '@/sdk/domain/ports/in/ledger-operati
 import type { WaldeGrantSet } from '@/sdk/domain/entities/grant/walde-grant-set';
 import type { WaldeStoreOperations, WaldeStoreTransactionFuture } from '@/sdk/domain/ports/in/store-operations';
 import type { WaldeUserPoolOperations } from '@/sdk/domain/ports/in/user-pool-operations';
+import type { WaldeFilesClass } from '@/sdk/domain/entities/files';
+import type { WaldeFilesOperations } from '@/sdk/domain/ports/in/files-operations';
 
 /**
  * Runtime handler client returned behind `WaldeApi.cloud()`.
@@ -16,6 +18,7 @@ export interface IWaldeHandlerCloud {
   transaction(build: (tx: unknown) => unknown): WaldeStoreTransactionFuture;
   chart<TChartClass extends WaldeChartOfAccountsClass>(chartClass: TChartClass): WaldeChartOperations<TChartClass>;
   ledger<TLedgerClass extends WaldeLedgerClass>(ledgerClass: TLedgerClass): WaldeLedgerOperations;
+  files<TFilesClass extends WaldeFilesClass>(filesClass: TFilesClass): WaldeFilesOperations;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     poolClass: TPoolClass,
   ): WaldeUserPoolOperations<TPoolClass>;

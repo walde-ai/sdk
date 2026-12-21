@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { none, some } from '@/std';
-import { WaldeNetworkError } from '@/sdk/domain/errors';
+import { WaldeCloudApiError, WaldeNetworkError } from '@/sdk/domain/errors';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import type { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
 import { CloudFuture } from '../cloud-api-future';
@@ -104,5 +104,120 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
     const forbidden = await api.getMyCart().resolve();
     expect(forbidden.isErr()).toBe(true);
     expect(forbidden.unwrapErr()).toBe('Forbidden: Only the owner may read it.');
+  });
+});
+
+type DetailedCall = {
+  resolve: () => Promise<{ isErr(): boolean; unwrapErr(): unknown }>;
+  resolveDetailed: () => Promise<{ isOk(): boolean; isErr(): boolean; unwrap(): unknown; unwrapErr(): WaldeCloudApiError }>;
+};
+
+function apiWith(get: () => Promise<unknown>): { failTask: () => DetailedCall } {
+  const httpClient = { get: vi.fn(get), post: vi.fn() } as unknown as FrontendHttpClient;
+  const tokenSource: ICloudApiTokenSource = { getToken: vi.fn(async () => none()) };
+  return new CloudFuture(httpClient, tokenSource).api() as unknown as { failTask: () => DetailedCall };
+}
+
+const internalError500 = (): WaldeNetworkError =>
+  new WaldeNetworkError('HTTP 500: Internal Server Error', new Error('HTTP 500'), {
+    statusCode: 500,
+    response: {
+      payload: {},
+      metadata: {
+        error: 'Internal error (error id Bx7c1hzGliAEJ0Q=)',
+        errorId: 'Bx7c1hzGliAEJ0Q=',
+        reason: 'example',
+      },
+    },
+  });
+
+describe('CloudApiCallFuture keeps the envelope error fields (#1882)', () => {
+  it('resolveDetailed keeps errorId, the status, and the whole metadata of a 500 envelope', async () => {
+    const api = apiWith(async () => {
+      throw internalError500();
+    });
+
+    const result = await api.failTask().resolveDetailed();
+
+    expect(result.isErr()).toBe(true);
+    const failure = result.unwrapErr();
+    expect(failure).toBeInstanceOf(WaldeCloudApiError);
+    expect(failure.message).toBe('Internal error (error id Bx7c1hzGliAEJ0Q=)');
+    expect(failure.errorId).toBe('Bx7c1hzGliAEJ0Q=');
+    expect(failure.statusCode).toBe(500);
+    expect(failure.metadata).toEqual({
+      error: 'Internal error (error id Bx7c1hzGliAEJ0Q=)',
+      errorId: 'Bx7c1hzGliAEJ0Q=',
+      reason: 'example',
+    });
+  });
+
+  it('resolve still answers the metadata.error string for the same failure', async () => {
+    const api = apiWith(async () => {
+      throw internalError500();
+    });
+
+    const result = await api.failTask().resolve();
+
+    expect(result.isErr()).toBe(true);
+    expect(result.unwrapErr()).toBe('Internal error (error id Bx7c1hzGliAEJ0Q=)');
+  });
+
+  it('keeps errorId of an envelope error answered with a 2xx status', async () => {
+    const api = apiWith(async () => ({ payload: {}, metadata: { error: 'Broken', errorId: 'id-1' } }));
+
+    const failure = (await api.failTask().resolveDetailed()).unwrapErr();
+
+    expect(failure.message).toBe('Broken');
+    expect(failure.errorId).toBe('id-1');
+    expect(failure.statusCode).toBeUndefined();
+  });
+
+  it('answers a 400 refusal without an id, and ignores a non-string errorId', async () => {
+    const api = apiWith(async () => {
+      throw new WaldeNetworkError('HTTP 400: Bad Request', new Error('HTTP 400'), {
+        statusCode: 400,
+        response: { payload: {}, metadata: { error: 'Invalid input: name is required', errorId: 42 } },
+      });
+    });
+
+    const failure = (await api.failTask().resolveDetailed()).unwrapErr();
+
+    expect(failure.message).toBe('Invalid input: name is required');
+    expect(failure.errorId).toBeUndefined();
+    expect(failure.statusCode).toBe(400);
+  });
+
+  it('answers a raw gateway 401 and a body-less network failure with the status and empty metadata', async () => {
+    const unauthorized = apiWith(async () => {
+      throw new WaldeNetworkError('HTTP 401: Unauthorized', new Error('HTTP 401'), {
+        statusCode: 401,
+        response: { message: 'Unauthorized' },
+      });
+    });
+    const gateway = (await unauthorized.failTask().resolveDetailed()).unwrapErr();
+    expect(gateway.message).toBe('Unauthorized: a valid session is required to call this API.');
+    expect(gateway.statusCode).toBe(401);
+    expect(gateway.errorId).toBeUndefined();
+    expect(gateway.metadata).toEqual({});
+
+    const badGateway = apiWith(async () => {
+      throw new WaldeNetworkError('HTTP 502: Bad Gateway for /x', new Error('HTTP 502'), {
+        statusCode: 502,
+        response: null,
+      });
+    });
+    const failure = (await badGateway.failTask().resolveDetailed()).unwrapErr();
+    expect(failure.message).toBe('HTTP 502: Bad Gateway for /x');
+    expect(failure.statusCode).toBe(502);
+  });
+
+  it('resolveDetailed answers the payload on success', async () => {
+    const api = apiWith(async () => ({ payload: { done: true }, metadata: {} }));
+
+    const result = await api.failTask().resolveDetailed();
+
+    expect(result.isOk()).toBe(true);
+    expect(result.unwrap()).toEqual({ done: true });
   });
 });

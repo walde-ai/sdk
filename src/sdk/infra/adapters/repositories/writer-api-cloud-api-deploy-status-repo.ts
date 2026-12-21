@@ -1,4 +1,4 @@
-import type { CloudDeployChanges } from '@/sdk/domain/entities/cloud-deploy-changes';
+import { cloudDeployChangesFromWire } from '@/sdk/domain/entities/cloud-deploy-changes';
 import type { CloudDeployPlatformState, CloudDeployStatus, CloudDeploySummary } from '@/sdk/domain/entities/cloud-deploy-status';
 import { BackendCommunication } from '@/sdk/domain/ports/out/backend-communication';
 import type {
@@ -17,7 +17,8 @@ export interface CloudApiDeployWireRow {
   message?: string;
   storeName?: string;
   userPoolName?: string;
-  changes?: CloudDeployChanges;
+  /** The counts of a completed deploy; an older platform omits the newer counts. */
+  changes?: Readonly<Record<string, unknown>>;
 }
 
 interface CloudApiDeployWire {
@@ -36,7 +37,7 @@ export function cloudDeploySummaryFromWire(wire: CloudApiDeployWireRow): CloudDe
     ...(wire.message !== undefined ? { message: wire.message } : {}),
     ...(wire.storeName !== undefined ? { storeName: wire.storeName } : {}),
     ...(wire.userPoolName !== undefined ? { userPoolName: wire.userPoolName } : {}),
-    ...(wire.changes !== undefined ? { changes: { ...wire.changes } } : {}),
+    ...(wire.changes !== undefined && wire.changes !== null && typeof wire.changes === 'object' ? { changes: cloudDeployChangesFromWire(wire.changes) } : {}),
   };
 }
 

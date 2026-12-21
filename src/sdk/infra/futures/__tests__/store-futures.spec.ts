@@ -228,10 +228,12 @@ describe('WaldeHandlerCloud / this.cloud().store(...)', () => {
     expect(allowedRead.unwrap().isNone()).toBe(true);
 
     // A client bound directly to an empty grant set refuses reads too.
-    const emptyClient = new WaldeHandlerCloud(
-      WaldeGrantSet.fromPermissions([], 'EmptyApi'),
-      () => installLocalEngine(),
-    );
+    const emptyClient = new WaldeHandlerCloud({
+      grants: WaldeGrantSet.fromPermissions([], 'EmptyApi'),
+      storeEngineFactory: () => installLocalEngine(),
+      userPoolAdminEngineFactory: (): never => null as never,
+      filesEngineFactory: (): never => null as never, filesTargetSigner: (): never => null as never, logger: (): never => null as never,
+    });
     const refusedRead = await emptyClient.store(SealedStore).get({ id: 'a' }).resolve();
     expect(refusedRead.unwrapErr()).toBeInstanceOf(WaldeStoreAccessError);
   });

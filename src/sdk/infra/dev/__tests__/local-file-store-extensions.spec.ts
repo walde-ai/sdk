@@ -85,11 +85,12 @@ function factory(): LocalFileStoreEngineFactory {
 
 function cloud(...permissions: unknown[]): WaldeHandlerCloud {
   const engines = factory();
-  return new WaldeHandlerCloud(
-    WaldeGrantSet.fromPermissions(permissions, 'InvoicesApi'),
-    () => engines,
-    () => ({}) as IUserPoolAdminEngineFactory,
-  );
+  return new WaldeHandlerCloud({
+    grants: WaldeGrantSet.fromPermissions(permissions, 'InvoicesApi'),
+    storeEngineFactory: () => engines,
+    userPoolAdminEngineFactory: () => ({}) as IUserPoolAdminEngineFactory,
+    filesEngineFactory: (): never => null as never, filesTargetSigner: (): never => null as never, logger: (): never => null as never,
+  });
 }
 
 function invoice(invoiceId: string, extra: Partial<Record<string, unknown>> = {}): Record<string, unknown> {

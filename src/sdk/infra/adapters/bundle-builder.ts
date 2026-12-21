@@ -9,6 +9,7 @@ import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
 import { BundleTaskInput, BundleBuilderInput, CloudTaskBundle, IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import { findCloudPackageDirectory } from '@/sdk/infra/adapters/cloud-package-directory';
 import { debugLog } from '@/std';
+import { taskLambdaName } from '@/sdk/infra/adapters/task-lambda-name';
 
 /**
  * How many tasks one esbuild call bundles. Every entry of a call holds its
@@ -38,10 +39,6 @@ function kebabToPascal(name: string): string {
     .split('-')
     .map(part => part.length > 0 ? part[0].toUpperCase() + part.slice(1) : '')
     .join('');
-}
-
-function hashHex(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
 }
 
 function bundleHash(bundle: Uint8Array): string {
@@ -305,7 +302,7 @@ export class BundleBuilder implements IBundleBuilder {
     const name = task.presetApi === undefined ? parsed.name : task.name;
     // The Lambda is named after the task, not its kind, its trigger or its
     // file, so a live Lambda is updated in place by every later push.
-    const lambdaName = `${siteId}-${hashHex(name).slice(0, 8)}`;
+    const lambdaName = taskLambdaName(siteId, name);
     const sdkNodeModulePath = escapePathForImport(resolveSdkNodeModulePath(task.filePath));
     const filePath = path.resolve(task.filePath);
     // Sorted by preset name, so every bundle of one push imports the presets

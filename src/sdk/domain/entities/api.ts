@@ -39,8 +39,8 @@ export abstract class WaldeApi<TInput = undefined, TOutput = void> extends Walde
   /** An API is always of kind `api`. */
   readonly taskKind = 'api' as const;
 
-  /** An API has exactly one trigger: the HTTP request. */
-  readonly triggers: readonly WaldeTrigger<'http-api'>[] = Object.freeze([WaldeTrigger.httpApi()]);
+  /** An API has exactly one trigger: the HTTP request, whose input is the request body alone. */
+  readonly triggers: readonly WaldeTrigger<'http-api', never>[] = Object.freeze([WaldeTrigger.httpApi()]);
 
   /**
    * The authentication and authorization rule for this Cloud API, built with
@@ -83,3 +83,29 @@ export abstract class WaldeApi<TInput = undefined, TOutput = void> extends Walde
  */
 // eslint-disable-next-line @typescript-eslint/no-empty-interface
 export interface WaldeApiRegistry {}
+
+/** The leaves `WaldeApiInput` keeps as they are: primitives, dates, and functions. */
+type WaldeApiInputLeaf =
+  | string
+  | number
+  | boolean
+  | bigint
+  | symbol
+  | null
+  | undefined
+  | Date
+  | ((...args: never[]) => unknown);
+
+/**
+ * The type a Cloud API call accepts for a registered input `T`: `T` with every
+ * array, tuple, and object property made `readonly`, at every depth. A call
+ * never mutates its input, so a caller holding `readonly T[]` (a Vue store's
+ * usual choice) passes it as it is, and a mutable value still fits, because a
+ * mutable array is assignable to a readonly one. Element and property types
+ * are unchanged, so a wrong value is still refused. Unions are mapped member
+ * by member, and primitives (branded ones included), dates, and functions are
+ * kept. The registry's output types are not mapped.
+ */
+export type WaldeApiInput<T> = T extends WaldeApiInputLeaf
+  ? T
+  : { readonly [K in keyof T]: WaldeApiInput<T[K]> };

@@ -127,9 +127,18 @@ function correlationIdOf(event: Record<string, unknown>): string {
 /**
  * Whether `rawEvent` is an API Gateway HTTP API (v2) event, or a bare
  * `{ body }` object: the shape a handler is also invoked with directly.
+ *
+ * A record of an AWS event is neither, though it carries a `body` too: the
+ * records Lambda delivers from SQS, DynamoDB, Kinesis and S3 all name their
+ * `eventSource`. Without this rule the HTTP adapter, first in the registry,
+ * would claim every record of a task's queues before the adapter of its
+ * trigger is asked.
  */
 export function isApiGatewayV2Event(rawEvent: unknown): boolean {
   if (!isRecord(rawEvent)) {
+    return false;
+  }
+  if (typeof rawEvent.eventSource === 'string') {
     return false;
   }
   if (isRecord(rawEvent.requestContext) && isRecord(rawEvent.requestContext.http)) {

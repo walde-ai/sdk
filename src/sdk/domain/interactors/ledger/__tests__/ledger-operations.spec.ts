@@ -57,7 +57,7 @@ function localFactory(): IStoreEngineFactory {
 }
 
 function cloudOf(permissions: unknown[], factory: IStoreEngineFactory = localFactory()): WaldeHandlerCloud {
-  return new WaldeHandlerCloud(WaldeGrantSet.fromPermissions(permissions, 'Billing'), () => factory, noUserPools);
+  return new WaldeHandlerCloud({ grants: WaldeGrantSet.fromPermissions(permissions, 'Billing'), storeEngineFactory: () => factory, userPoolAdminEngineFactory: noUserPools, filesEngineFactory: (): never => null as never, filesTargetSigner: (): never => null as never, logger: (): never => null as never });
 }
 
 function unwrap<T>(result: Result<T, WaldeError>): T {

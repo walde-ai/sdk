@@ -8,7 +8,7 @@ import { WaldeStore } from '@/sdk/domain/entities/store';
 import type { StoreAttributes, StoreDefinition, StoreKey } from '@/sdk/domain/entities/store-definition';
 import { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeInput } from '@/sdk/domain/entities/task-input';
-import { TRIGGER_BRAND, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
+import { TRIGGER_BRAND, TRIGGER_PAYLOAD, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import type { WaldeTrigger as WaldeTriggerDescriptor } from '@/sdk/domain/entities/task-trigger';
 import type { BaseTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
@@ -24,7 +24,8 @@ import { setDefaultWaldeStoreEngineFactory } from '@/sdk/make-walde-cloud';
 
 import { createTaskHandler, WaldeTaskHandler } from '../walde-task-handler';
 import type { LambdaProxyResult } from '../../runtime/http-api-invocation-adapter';
-import { createTaskContext, invokeTask, RecordingTaskLogger } from '../../runtime/task-testing';
+import { tickEnvelope } from '../../runtime/__tests__/queued-fixtures';
+import { RecordingDeadLetterForwarder, createTaskContext, invokeTask, RecordingTaskLogger } from '../../runtime/task-testing';
 import type { RecordingTaskContext } from '../../runtime/task-testing';
 
 /**
@@ -484,12 +485,111 @@ describe('invokeTask over an isolated test trigger', () => {
     expect(refused).toMatchObject({ kind: 'rejected', reason: 'invalid-input', message: 'Invalid input: orderId (expected a string orderId)' });
   });
 
-  it('leaves the production default registry serving the HTTP trigger alone', async () => {
+  it('leaves the production default registry serving the HTTP trigger, then the schedule and event triggers', async () => {
     const { DefaultInvocationAdapterRegistryFactory } = await import('../../runtime/default-invocation-adapter-registry');
 
     const registry = new DefaultInvocationAdapterRegistryFactory().create();
 
-    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api']);
+    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api', 'schedule', 'event']);
     expect(registry.find({ kind: 'test-webhook', event: 'x', delivery: 'd' })).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// An SQS event reaches the handler as Lambda delivers it: a batch of records
+// from one of the task's execution queues (spec
+// issues/2026-12-15-scheduled-event-triggers, part 1). The platform creates
+// the mappings with a batch size of 1, so the handler unwraps the one record
+// and refuses any other count.
+// ---------------------------------------------------------------------------
+
+/** An adapter that recognizes exactly one raw event by identity, and records its completion. */
+class IdentityAdapter implements IInvocationAdapter<BaseTriggerSource<string, unknown>, string, Record<string, never>> {
+  readonly triggerKind = 'test-identity' as const;
+  readonly completed: Array<{ rawEventGot: unknown; outcomeKind: string; executionTaskName: string | undefined }> = [];
+
+  constructor(private readonly rawEvent: unknown) {}
+
+  canHandle(candidate: unknown): boolean {
+    return candidate === this.rawEvent;
+  }
+
+  decode(rawEvent: unknown): InvocationDecodeResult<BaseTriggerSource<string, unknown>, Record<string, never>> {
+    void rawEvent;
+    return {
+      ok: true,
+      invocation: {
+        event: Object.freeze({ id: 'exec-1', occurredAt: '2026-12-16T09:14:02.511Z', source: Object.freeze({ kind: 'test-identity' }) }),
+        input: undefined,
+      },
+      completionMeta: {},
+    };
+  }
+
+  complete(params: { outcome: { kind: string }; event: { id: string }; completionMeta: Record<string, never>; execution?: { taskName: string } }): string {
+    this.completed.push({ rawEventGot: this.rawEvent, outcomeKind: params.outcome.kind, executionTaskName: params.execution?.taskName });
+    return 'completed';
+  }
+}
+
+class OnIdentity extends WaldeTask<undefined, void> {
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [{ [TRIGGER_BRAND]: true as const, kind: 'test-identity' as const, [TRIGGER_PAYLOAD]: undefined }];
+
+  async handler(): Promise<void> {}
+}
+
+describe('WaldeTaskHandler.handle with an SQS event', () => {
+  const record = (id: string): Record<string, unknown> => ({
+    messageId: id,
+    body: '{}',
+    // A record of a FIFO queue names its message group: the trigger that produced the tick.
+    attributes: { ApproximateReceiveCount: '1', MessageGroupId: 'nightly' },
+    messageAttributes: {},
+    eventSource: 'aws:sqs',
+    eventSourceARN: 'arn:aws:sqs:eu-central-1:123456789012:k3v9q2m7xw1p0zr8t4yb-9a0b1c2d-schedules.fifo',
+    awsRegion: 'eu-central-1',
+  });
+
+  function handlerOf(rawEvent: unknown): { handler: WaldeTaskHandler; adapter: IdentityAdapter } {
+    const adapter = new IdentityAdapter(rawEvent);
+    return { handler: createTaskHandler(new OnIdentity(), { taskName: 'on-identity', defaultTaskKind: 'task', userPools: [], adapters: new InvocationAdapterRegistry([adapter]) }), adapter };
+  }
+
+  it('unwraps the one record of an SQS event and hands the record, not the event, to the runtime', async () => {
+    const only = record('msg-1');
+    const { handler, adapter } = handlerOf(only);
+
+    await expect(handler.handle({ Records: [only] })).resolves.toBe('completed');
+    expect(adapter.completed[0]).toMatchObject({ outcomeKind: 'succeeded', executionTaskName: 'on-identity' });
+  });
+
+  it('throws a configuration error for a batch of more records, acknowledging none of them', async () => {
+    const { handler, adapter } = handlerOf(record('msg-1'));
+
+    await expect(handler.handle({ Records: [record('msg-1'), record('msg-2')] })).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(handler.handle({ Records: [record('msg-1'), record('msg-2')] })).rejects.toThrow(/2 records; the platform creates a task's event source mappings with a batch size of 1/);
+    await expect(handler.handle({ Records: [] })).rejects.toBeInstanceOf(WaldeConfigurationError);
+    expect(adapter.completed).toEqual([]);
+  });
+
+  it('leaves an event of another transport as it is', async () => {
+    const http = { httpMethod: 'GET', requestContext: { http: {} } };
+    const { handler } = handlerOf(http);
+
+    await expect(handler.handle(http)).resolves.toBe('completed');
+  });
+
+  it('builds the default registry over the dead-letter forwarder given, so a record of an undeclared trigger is forwarded through it', async () => {
+    const forwarder = new RecordingDeadLetterForwarder();
+    const handler = createTaskHandler(new OnIdentity(), { taskName: 'on-identity', defaultTaskKind: 'task', userPools: [], deadLetterForwarder: forwarder });
+
+    // The record came from a schedule queue, so the schedule adapter decodes it, the
+    // HTTP adapter leaving it alone though it carries a body; the task declares no schedule trigger.
+    const tick = record('msg-1');
+    tick.body = tickEnvelope({ data: undefined });
+    await expect(handler.handle({ Records: [tick] })).resolves.toBeUndefined();
+
+    expect(forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'trigger-not-declared', taskName: 'on-identity', trigger: 'nightly', messageGroupId: 'nightly' })]);
   });
 });

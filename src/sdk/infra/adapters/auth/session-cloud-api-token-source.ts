@@ -9,19 +9,29 @@ interface PublicManifestApiEntry {
 }
 
 /**
- * Browser-side token source for `walde.cloud().api()`. Reads the memoized
- * public manifest's `apis` entry for the target API, walks its accepted pools
- * in declaration order, and returns the fresh ID token of the first pool with
- * an active session (refreshing within 5 minutes of expiry via Part 3's
- * `ResolveSessionTokens`).
+ * Token source for `walde.cloud().api()`, in the browser and in Node. Reads
+ * the memoized public manifest's `apis` entry for the target API, walks its
+ * accepted pools in declaration order, and returns the fresh ID token of the
+ * first pool with an active session (refreshing within 5 minutes of expiry via
+ * `ResolveSessionTokens`). It reads the sessions of the same session registry
+ * the instance's `auth()` futures write, so a sign-in through `auth()` is seen
+ * by every later `cloud().api()` call of that `MakeWalde()` instance.
+ *
+ * `mayHoldSession`, when given, is asked first: answering `false` (an
+ * in-memory store nothing has signed in to) skips the manifest read, so an
+ * anonymous call costs no extra request.
  */
 export class SessionCloudApiTokenSource implements ICloudApiTokenSource {
   constructor(
     private readonly manifestReader: IUserPoolManifestReader,
     private readonly resolveSessionTokens: ResolveSessionTokens,
+    private readonly mayHoldSession: () => boolean = (): boolean => true,
   ) {}
 
   async getToken(apiName: string): Promise<Option<string>> {
+    if (!this.mayHoldSession()) {
+      return none();
+    }
     const manifestResult = await this.manifestReader.read();
     if (manifestResult.isErr()) {
       return none();
@@ -55,16 +65,6 @@ export class SessionCloudApiTokenSource implements ICloudApiTokenSource {
       }
     }
 
-    return none();
-  }
-}
-
-/**
- * Token source injected when no browser session store exists (such as a Node
- * process): never reads the public manifest and always resolves to no token.
- */
-export class NoopCloudApiTokenSource implements ICloudApiTokenSource {
-  async getToken(_apiName: string): Promise<Option<string>> {
     return none();
   }
 }

@@ -25,6 +25,22 @@ import type { ChartDefinition } from '@/sdk/domain/entities/chart-definition';
 import { LedgerDefinitionReader } from '@/sdk/domain/entities/ledger-definition-reader';
 import type { LedgerDefinition } from '@/sdk/domain/entities/ledger-definition';
 import type { StoreDefinition } from '@/sdk/domain/entities/store-definition';
+import { FilesDefinitionReader } from '@/sdk/domain/entities/files-definition-reader';
+import type { FilesDefinition } from '@/sdk/domain/entities/files-definition';
+import { LocalFilesEngine } from '@/sdk/infra/dev/local-files-engine';
+import { LocalFilesEngineFactory } from '@/sdk/infra/dev/local-files-engine-factory';
+import {
+  LOCAL_FILES_ROUTE_PREFIX,
+  LOCAL_UPLOAD_FIELDS,
+  LocalFilesTargetSigner,
+  generateLocalFilesSigningKey,
+} from '@/sdk/infra/dev/local-files-target-signer';
+import { multipartBoundaryOf, readMultipartForm } from '@/sdk/infra/dev/local-multipart-form';
+import { PUBLIC_INLINE_CONTENT_TYPES } from '@/sdk/domain/entities/public-safe-content-types';
+
+/** The bytes an upload's form may carry beside the file: the fields and the boundaries. */
+const LOCAL_UPLOAD_FORM_OVERHEAD_BYTES = 64 * 1024;
+import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
 import type { UserPoolDefinition } from '@/sdk/domain/entities/user-pool-definition';
 import {
   UserPoolDefinitionReader,
@@ -50,6 +66,8 @@ import { kebabToPascal } from '@/sdk/domain/entities/store-definition-reader';
 import {
   listChartFiles,
   listLedgerFiles,
+  listFileStoreFiles,
+  filesDirectoryBeside,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
@@ -70,16 +88,44 @@ import { LocalConfigurationSource } from '@/sdk/infra/adapters/local-configurati
 import { createTaskHandler } from '@/sdk/infra/lambda/walde-task-handler';
 import type { RuntimeTaskInstance } from '@/sdk/infra/runtime/task-runtime';
 import type { LambdaProxyResult } from '@/sdk/infra/runtime/http-api-invocation-adapter';
+import { WaldeTask } from '@/sdk/domain/entities/task';
+import { SCHEDULE_BRAND, TRIGGER_BRAND, type WaldeScheduleValue } from '@/sdk/domain/entities/task-trigger';
+import { EVENT_BRAND, isWaldeEventName, reservedOpPrefixOf } from '@/sdk/domain/entities/walde-event';
+import { EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN } from '@/sdk/domain/entities/walde-event';
+import { describeSchedule } from '@/sdk/domain/entities/schedule';
+import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
+import { triggerOutcomeDocumentOf, type LocalEventDispatchDocument, type TriggerRunDocument } from '@/sdk/domain/entities/trigger-run';
+import type { WaldeScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
+import { validateScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
+import { TRIGGER_ID_PATTERN } from '@/sdk/domain/interactors/cloud/read-task-descriptor';
+import type { IInvocationAdapter } from '@/sdk/domain/ports/in/invocation-adapter';
+import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
+import { DefaultInvocationAdapterRegistryFactory, type DefaultTriggerSource } from '@/sdk/infra/runtime/default-invocation-adapter-registry';
+import { LocalFileDeadLetterForwarder } from '@/sdk/infra/dev/local-file-dead-letter-forwarder';
+import { buildLocalEventDeliveryRecord, buildLocalApplicationEventEnvelope, buildLocalScheduleTickRecord } from '@/sdk/infra/dev/local-trigger-record';
+import { LOCAL_TRIGGERS_ROUTE_PREFIX } from '@/sdk/infra/adapters/local-trigger-http-client';
+import { LOCAL_EVENTS_ROUTE_PREFIX } from '@/sdk/infra/adapters/local-events-http-client';
+import { localEventDispatcherSlot } from '@/sdk/infra/adapters/local-event-dispatcher-slot';
+import { LocalEventDispatcher } from '@/sdk/infra/dev/local-event-dispatcher';
+import type { LocalEventSubscriber } from '@/sdk/infra/dev/local-event-dispatcher';
+import { OutcomeRecordingAdapter } from '@/sdk/infra/dev/outcome-recording-adapter';
+import { describeTriggerOutcome } from '@/sdk/infra/dev/trigger-outcome-description';
 import {
   setDefaultWaldeAuthSources,
   setDefaultWaldeCloudConfigSource,
   setDefaultWaldeConfigurationSource,
+  setDefaultWaldeFilesEngineFactory,
+  setDefaultWaldeFilesTargetSigner,
   setDefaultWaldeStoreEngineFactory,
   setDefaultWaldeUserPoolAdminEngineFactory,
+  setLocalEventDispatcher,
 } from '@/sdk/make-walde-cloud';
 
 const API_ROUTE_PREFIX = '/_walde/api/';
 const USER_POOLS_MANIFEST_PATH = '/_walde/manifests/user-pools.json';
+
+/** What publishes an event the event route delivers: the terminal, through `walde event emit`. */
+const CLI_EVENT_SOURCE = 'cli';
 
 interface WaldeDevServerResponse {
   payload: unknown;
@@ -102,6 +148,77 @@ interface ServedTask {
   readonly taskName: string;
   readonly defaultTaskKind: TaskKind;
   readonly filePath: string;
+}
+
+/** One trigger of a local task the dev server can deliver by hand. */
+interface LocalTrigger {
+  readonly id: string;
+  readonly kind: 'schedule' | 'event';
+  /** The trigger as a sentence: `WaldeSchedule.describe()` for a schedule, the event name for an event. */
+  readonly description: string;
+  /** The schedule of a schedule trigger. */
+  readonly schedule?: WaldeScheduleValue;
+  /** The event name an event trigger subscribes to. */
+  readonly eventName?: string;
+}
+
+/**
+ * A plain task of the task directories: it has no route, and is
+ * instantiated only when one of its triggers is run through
+ * `walde task run`, as a schedule never fires on a timer locally.
+ */
+interface LocalTriggerTask {
+  readonly taskConstructor: TaskConstructor;
+  readonly taskName: string;
+  readonly filePath: string;
+  readonly triggers: readonly LocalTrigger[];
+}
+
+/** The outcome document of a trigger run as the route refuses it: the message, and the code of what was not declared. */
+interface TriggerRouteRefusal {
+  readonly error: string;
+  readonly code: 'unknown-task' | 'unknown-trigger' | 'invalid-body' | 'event-needs-data';
+}
+
+/** The refusal of the event route: the message, and the code of what was wrong. */
+interface EventRouteRefusal {
+  readonly error: string;
+  readonly code: 'unknown-event' | 'invalid-body';
+}
+
+/** What the dev server answers to one delivery: the document, or a refusal with its status. */
+type TriggerRouteAnswer =
+  | { readonly kind: 'run'; readonly document: TriggerRunDocument }
+  | { readonly kind: 'refused'; readonly status: 404 | 400; readonly refusal: TriggerRouteRefusal };
+
+/** What the event route answers: the deliveries of the publication, or a refusal with its status. */
+type EventRouteAnswer =
+  | { readonly kind: 'delivered'; readonly document: LocalEventDispatchDocument }
+  | { readonly kind: 'refused'; readonly status: 404 | 400; readonly refusal: EventRouteRefusal };
+
+/** The outcome of a run as the server's own log line states it. */
+function describeOutcome(document: TriggerRunDocument): string {
+  return describeTriggerOutcome(document.outcome, document.deadLetter);
+}
+
+/** How a `Local trigger:` line says a trigger is delivered by hand: a schedule runs, an event is emitted. */
+function triggerDeliveryHint(localTask: { readonly taskName: string }, trigger: LocalTrigger): string {
+  if (trigger.kind === 'event') {
+    return `emit: walde event emit ${trigger.eventName} --data '{…}'`;
+  }
+  return `run: walde task run ${localTask.taskName} --trigger ${trigger.id}`;
+}
+
+/** An event trigger, with the name it subscribes to; every event trigger the dev server keeps names one. */
+type LocalEventTrigger = LocalTrigger & { readonly kind: 'event'; readonly eventName: string };
+
+function isEventTrigger(trigger: LocalTrigger): trigger is LocalEventTrigger {
+  return trigger.kind === 'event' && typeof trigger.eventName === 'string';
+}
+
+/** Whether a value is a plain JSON object: an array, `null` and every other value are not. */
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export interface WaldeDevServerTasksParams {
@@ -185,15 +302,20 @@ function realPathThroughMissing(targetPath: string): string {
 export class WaldeDevServer {
   private readonly tasksDirectories: readonly string[];
   private readonly servedTasks: Map<string, ServedTask>;
+  private readonly localTriggerTasks: Map<string, LocalTriggerTask>;
   private readonly routeAuthRules: Map<string, CloudApiAuthRule>;
   private localUserPools: readonly LoadedLocalUserPool[] = [];
   private presets: readonly PresetDefinition[] = [];
   private localAuthServer: LocalAuthServer | null = null;
+  private fileStores: ReadonlyMap<string, FilesDefinition> = new Map();
+  private localFilesEngine: LocalFilesEngine | null = null;
+  private localFilesSigner: LocalFilesTargetSigner | null = null;
   private httpServer: http.Server | null = null;
 
   constructor(private readonly params: WaldeDevServerParams) {
     this.tasksDirectories = isLegacyParams(params) ? [params.apisDirectory] : params.tasksDirectories;
     this.servedTasks = new Map<string, ServedTask>();
+    this.localTriggerTasks = new Map<string, LocalTriggerTask>();
     this.routeAuthRules = new Map<string, CloudApiAuthRule>();
   }
 
@@ -204,6 +326,7 @@ export class WaldeDevServer {
     const storeDefinitions = await this.loadStores();
     const chartDefinitions = await this.loadCharts();
     const ledgerDefinitions = await this.loadLedgers(chartDefinitions);
+    const filesDefinitions = await this.loadFileStores();
     this.localUserPools = await this.loadUserPools();
     const signingKeys = new LocalSigningKeys({
       localUserPoolRoot: this.params.localUserPoolRoot,
@@ -211,8 +334,11 @@ export class WaldeDevServer {
     this.installLocalAuthSources(this.localUserPools, signingKeys);
     this.localAuthServer = this.buildLocalAuthServer(this.localUserPools, signingKeys);
     await this.localAuthServer.initialize();
+    // Before any task module loads: a module that publishes an event while
+    // it loads must find the dispatcher installed.
+    this.installLocalEventDispatcher();
     await this.loadTasks();
-    this.validateRoutePermissions(storeDefinitions, chartDefinitions, ledgerDefinitions);
+    this.validateRoutePermissions(storeDefinitions, chartDefinitions, ledgerDefinitions, filesDefinitions);
     this.validateAndSummarizeRouteAuth();
 
     const server = http.createServer(async (request, response) => {
@@ -237,6 +363,32 @@ export class WaldeDevServer {
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
+  }
+
+  /**
+   * Installs the local event dispatcher through the cloud factory's
+   * composition seam, so an application event a handler publishes under
+   * `walde dev` — through `this.context.cloud.events().emit(...)`, which the
+   * local configuration routes to `ConsoleEventPublisher` — is delivered to
+   * the tasks of this process that subscribe to its name, as a deployed
+   * site delivers it through its queues. The tasks are read at each
+   * dispatch, since they are loaded after this runs.
+   */
+  private installLocalEventDispatcher(): void {
+    setLocalEventDispatcher(new LocalEventDispatcher({
+      subscribers: (): readonly LocalEventSubscriber[] => [...this.localTriggerTasks.values()]
+        .map((localTask) => ({
+          taskName: localTask.taskName,
+          taskConstructor: localTask.taskConstructor,
+          eventTriggers: localTask.triggers
+            .filter((trigger): trigger is LocalTrigger & { readonly eventName: string } => trigger.kind === 'event' && trigger.eventName !== undefined)
+            .map((trigger) => ({ id: trigger.id, name: trigger.eventName })),
+        }))
+        .filter((subscriber) => subscriber.eventTriggers.length > 0),
+      userPools: (): readonly WaldeUserPoolClass[] => this.localUserPools.map((entry) => entry.definition.poolClass),
+      deadLetterRoot: this.deadLetterRoot(),
+      displayPath: (targetPath: string): string => this.displayPath(targetPath),
+    }));
   }
 
   /**
@@ -371,6 +523,256 @@ export class WaldeDevServer {
       console.log(`Local ledger: ${definition.name} on chart ${definition.chart.name} (${this.displayPath(path.join(this.params.localStoreRoot, '.ledger', `${definition.name}-journal`))})`);
     }
     return definitions;
+  }
+
+  /**
+   * Load every file store file of `dev/cloud/src/files`, beside the stores
+   * directory, with the reader the push uses, and install the local engine
+   * and signer through the composition seams before any handler module
+   * loads. Each store keeps its files under
+   * `dev/cloud/.walde/files/<store>/<path>`, the `files` directory beside
+   * the local store root, and a download target is an address of this
+   * server, `/_walde/files/<store>/<path>`, signed under a key the process
+   * generates at start.
+   */
+  private async loadFileStores(): Promise<FilesDefinition[]> {
+    const reader = new FilesDefinitionReader();
+    const definitions: FilesDefinition[] = [];
+    const filesByName = new Map<string, string>();
+    const root = this.localFilesRoot();
+    for (const filePath of await listFileStoreFiles(filesDirectoryBeside(this.params.storesDirectory))) {
+      const loadedModule: unknown = await import(pathToFileURL(filePath).href);
+      const definition = reader.fromModule(loadedModule as object, filePath);
+      this.claimName(filesByName, 'file store', definition.name, filePath);
+      definitions.push(definition);
+      console.log(`Local file store: ${definition.name} (${this.displayPath(path.join(root, definition.name))})`);
+    }
+    const now = (): Date => new Date();
+    this.fileStores = new Map(definitions.map((definition) => [definition.name, definition]));
+    this.localFilesEngine = new LocalFilesEngine({ root, now });
+    this.localFilesSigner = new LocalFilesTargetSigner({
+      origin: `http://localhost:${this.params.port}`,
+      key: generateLocalFilesSigningKey(),
+      now,
+    });
+    setDefaultWaldeFilesEngineFactory(new LocalFilesEngineFactory({ root, definitions, now }));
+    setDefaultWaldeFilesTargetSigner(this.localFilesSigner);
+    return definitions;
+  }
+
+  /** `dev/cloud/.walde/files`: the `files` directory beside the local store root. */
+  private localFilesRoot(): string {
+    return path.join(path.dirname(this.params.localStoreRoot), 'files');
+  }
+
+  /**
+   * The files route of `walde dev`, `/_walde/files/<store>/<path>`:
+   *
+   * - `GET` or `HEAD` serves a file: a public store's without a token, as
+   *   the site's distribution does, and a private store's with the token of
+   *   a download target a handler minted (`?waldeExpires=&waldeToken=`).
+   * - `POST` takes an upload with the form of an upload target a handler
+   *   minted, enforcing what the storage enforces of a POST policy.
+   * - `OPTIONS` answers the preflight of a page on another origin.
+   *
+   * A token that does not verify, or an expiry in the past, answers `403`;
+   * an upload whose size or content type the store refuses answers `400`;
+   * a store the files directory does not define or a missing file answers
+   * `404`.
+   */
+  private async handleFilesRequest(request: http.IncomingMessage, requestPath: string, method: string, response: http.ServerResponse): Promise<void> {
+    const url = new URL(requestPath, 'http://localhost');
+    const segments = url.pathname.slice(LOCAL_FILES_ROUTE_PREFIX.length).split('/').map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return '';
+      }
+    });
+    const [store, ...pathSegments] = segments;
+    const filePath = pathSegments.join('/');
+    const signer = this.localFilesSigner;
+    const engine = this.localFilesEngine;
+    const definition = this.fileStores.get(store ?? '');
+    const refuse = (statusCode: number, error: string, code?: string): void => {
+      response.statusCode = statusCode;
+      response.setHeader('Cache-Control', 'no-store');
+      response.setHeader('Access-Control-Allow-Origin', '*');
+      if (code === undefined) {
+        response.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        response.end(error);
+      } else {
+        // The storage answers a refused upload with an S3 error document; the
+        // SDK's upload reads the same shape from both.
+        response.setHeader('Content-Type', 'application/xml');
+        response.end(`<?xml version="1.0" encoding="UTF-8"?>\n<Error><Code>${code}</Code><Message>${error}</Message></Error>`);
+      }
+      this.logRequest(url.pathname, statusCode);
+    };
+    if (method === 'OPTIONS') {
+      response.statusCode = 204;
+      response.setHeader('Access-Control-Allow-Origin', '*');
+      response.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST');
+      response.setHeader('Access-Control-Allow-Headers', '*');
+      response.end();
+      this.logRequest(url.pathname, 204);
+      return;
+    }
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'POST') {
+      refuse(404, 'Not found');
+      return;
+    }
+    if (signer === null || engine === null) {
+      refuse(404, 'Not found');
+      return;
+    }
+    if (method === 'POST') {
+      await this.handleFilesUpload({ request, response, url, store: store ?? '', filePath, definition, signer, engine, refuse });
+      return;
+    }
+    const publicRead = definition !== undefined && definition.access === 'public'
+      && !url.searchParams.has('waldeToken') && !url.searchParams.has('waldeExpires');
+    if (!publicRead) {
+      const verified = signer.verify({
+        store: store ?? '',
+        path: filePath,
+        expires: url.searchParams.get('waldeExpires') ?? '',
+        token: url.searchParams.get('waldeToken') ?? '',
+      });
+      if (!verified) {
+        refuse(403, 'Forbidden: the download target is not valid or has expired.');
+        return;
+      }
+    }
+    if (definition === undefined) {
+      refuse(404, 'Not found');
+      return;
+    }
+    try {
+      definition.validatePath(filePath);
+    } catch {
+      refuse(404, 'Not found');
+      return;
+    }
+    let found: Awaited<ReturnType<LocalFilesEngine['metadataOf']>>;
+    let body: Buffer | null = null;
+    try {
+      found = await engine.metadataOf({ store: definition.name, path: filePath });
+      if (found.isSome() && method === 'GET') {
+        body = await fs.readFile(engine.fileOf({ store: definition.name, path: filePath }));
+      }
+    } catch (error) {
+      // A damaged sidecar or an unreadable file: the developer reads why in the terminal.
+      console.log(`Local file store ${definition.name}: serving "${filePath}" failed: ${error instanceof Error ? error.message : String(error)}`);
+      refuse(500, 'The local file could not be read.');
+      return;
+    }
+    if (found.isNone()) {
+      refuse(404, 'Not found');
+      return;
+    }
+    const contentType = found.value.metadata.contentType;
+    response.statusCode = 200;
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Content-Type', contentType);
+    response.setHeader('Content-Length', String(found.value.size));
+    response.setHeader('Access-Control-Allow-Origin', '*');
+    if (publicRead) {
+      // The headers the site's distribution adds to a public file.
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      if (!PUBLIC_INLINE_CONTENT_TYPES.includes(contentType.split(';')[0].trim().toLowerCase())) {
+        response.setHeader('Content-Disposition', 'attachment');
+      }
+    }
+    response.end(body ?? undefined);
+    this.logRequest(url.pathname, 200);
+  }
+
+  /**
+   * Take an upload posted with a local upload target: refuse a body whose
+   * `Content-Length` is over the store's `maxSizeBytes` (plus the form's
+   * own bytes) before reading it, read the form, verify the token and the
+   * expiry (`403`), check the file part's size and the signed content type
+   * against the store (`400`), and store the file under the signed content
+   * type, answering `204` as the storage does.
+   */
+  private async handleFilesUpload(input: {
+    readonly request: http.IncomingMessage;
+    readonly response: http.ServerResponse;
+    readonly url: URL;
+    readonly store: string;
+    readonly filePath: string;
+    readonly definition: FilesDefinition | undefined;
+    readonly signer: LocalFilesTargetSigner;
+    readonly engine: LocalFilesEngine;
+    readonly refuse: (statusCode: number, error: string, code?: string) => void;
+  }): Promise<void> {
+    const { request, response, url, store, filePath, definition, signer, engine, refuse } = input;
+    if (definition === undefined) {
+      refuse(404, 'Not found');
+      return;
+    }
+    const declaredLength = Number(request.headers['content-length']);
+    if (request.headers['content-length'] === undefined || !Number.isInteger(declaredLength) || declaredLength < 0) {
+      refuse(400, 'An upload carries a Content-Length.', 'MissingContentLength');
+      return;
+    }
+    if (declaredLength > definition.maxSizeBytes + LOCAL_UPLOAD_FORM_OVERHEAD_BYTES) {
+      request.resume();
+      refuse(400, `Your proposed upload exceeds the maximum allowed size of ${definition.maxSizeBytes} bytes.`, 'EntityTooLarge');
+      return;
+    }
+    const boundary = multipartBoundaryOf(request.headers['content-type']);
+    if (boundary === null) {
+      request.resume();
+      refuse(400, 'An upload is a multipart/form-data form.', 'MalformedPOSTRequest');
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) {
+      chunks.push(chunk as Buffer);
+    }
+    const form = readMultipartForm(Buffer.concat(chunks), boundary);
+    if (form === null || form.file === null) {
+      refuse(400, 'The body of your POST request is not well-formed multipart/form-data with a file field.', 'MalformedPOSTRequest');
+      return;
+    }
+    const contentType = form.fields.get(LOCAL_UPLOAD_FIELDS.contentType) ?? '';
+    const verified = signer.verifyUpload({
+      store,
+      path: filePath,
+      expires: form.fields.get(LOCAL_UPLOAD_FIELDS.expires) ?? '',
+      token: form.fields.get(LOCAL_UPLOAD_FIELDS.token) ?? '',
+      contentType,
+    });
+    if (!verified) {
+      refuse(403, 'Invalid according to Policy: the upload target is not valid or has expired.', 'AccessDenied');
+      return;
+    }
+    const size = form.file.bytes.byteLength;
+    if (size > definition.maxSizeBytes) {
+      refuse(400, `Your proposed upload exceeds the maximum allowed size of ${definition.maxSizeBytes} bytes.`, 'EntityTooLarge');
+      return;
+    }
+    if (size < 1) {
+      refuse(400, 'Your proposed upload is smaller than the minimum allowed size of 1 byte.', 'EntityTooSmall');
+      return;
+    }
+    if (definition.validateContentType(contentType, filePath) !== null) {
+      refuse(400, `The file store "${definition.name}" does not accept the content type "${contentType}".`, 'InvalidPolicyDocument');
+      return;
+    }
+    const stored = await engine.put({ store: definition.name, prefix: definition.prefix, path: filePath, body: new Uint8Array(form.file.bytes), contentType });
+    if (stored.isErr()) {
+      console.log(`Local file store ${definition.name}: storing "${filePath}" failed: ${stored.unwrapErr().message}`);
+      refuse(500, 'The local file could not be stored.');
+      return;
+    }
+    response.statusCode = 204;
+    response.setHeader('Cache-Control', 'no-store');
+    response.setHeader('Access-Control-Allow-Origin', '*');
+    response.end();
+    this.logRequest(url.pathname, 204);
   }
 
   /**
@@ -565,10 +967,17 @@ export class WaldeDevServer {
    * PascalCase; a file of the legacy directory that exports its handler
    * under another name is still found, as it always was. Two files naming
    * one task cannot both be served at one route, so the server refuses to
-   * start and names both. Only an API task has a route here: `walde dev`
-   * has no scheduler and no event source, so a task of another kind is
-   * listed and left unmounted. An API task whose route API Gateway reserves
-   * (`ping`, `sping`) refuses the start, as the push refuses it.
+   * start and names both.
+   *
+   * An API task gets its route, and one whose route API Gateway reserves
+   * (`ping`, `sping`) refuses the start, as the push refuses it. A plain
+   * task — a class that extends `WaldeTask` — has none: `walde dev` has no
+   * scheduler and no deployed subscriptions, so it is kept with the triggers
+   * it declares, one `Local trigger:` line is printed per trigger with the
+   * command that delivers it, and the task is instantiated again each time
+   * one runs. A task whose triggers break the push's rules refuses to start
+   * with the push's message, so what `walde dev` serves is what a push
+   * accepts.
    */
   private async loadTasks(): Promise<void> {
     const filesByName = new Map<string, string>();
@@ -673,28 +1082,154 @@ export class WaldeDevServer {
         // it; any other class is read as its directory reads it.
         const extendsWaldeApi = Object.prototype.isPrototypeOf.call(WaldeApi.prototype, taskConstructor.prototype);
         const defaultTaskKind: TaskKind = extendsWaldeApi || taskSourceKindOfDirectory(directory) === 'apis' ? 'api' : 'task';
-        if (defaultTaskKind !== 'api') {
+        if (defaultTaskKind === 'api') {
+          // The deployed site could never serve this route, so the local one
+          // refuses it too rather than answer what production cannot.
+          const reservedReason = reservedHttpApiRouteReason(taskName);
+          if (reservedReason !== null) {
+            throw new WaldeConfigurationError(
+              `The API task ${this.displayPath(filePath)} cannot be served: ${reservedReason}`,
+              { file: filePath, routeName: taskName },
+            );
+          }
+
+          this.servedTasks.set(taskName, { taskConstructor, taskName, defaultTaskKind, filePath });
+          continue;
+        }
+
+        if (!Object.prototype.isPrototypeOf.call(WaldeTask.prototype, taskConstructor.prototype)) {
           console.log(`Local task: ${taskName} has no trigger walde dev serves, so it is not mounted (${this.displayPath(filePath)})`);
           continue;
         }
 
-        // The deployed site could never serve this route, so the local one
-        // refuses it too rather than answer what production cannot.
-        const reservedReason = reservedHttpApiRouteReason(taskName);
-        if (reservedReason !== null) {
-          throw new WaldeConfigurationError(
-            `The API task ${this.displayPath(filePath)} cannot be served: ${reservedReason}`,
-            { file: filePath, routeName: taskName },
-          );
+        const triggers = this.localTriggersOf(new taskConstructor(), taskName, filePath);
+        if (triggers.length === 0) {
+          console.log(`Local task: ${taskName} declares no trigger walde dev delivers, so it is not mounted (${this.displayPath(filePath)})`);
+          continue;
         }
-
-        this.servedTasks.set(taskName, { taskConstructor, taskName, defaultTaskKind, filePath });
+        this.localTriggerTasks.set(taskName, { taskConstructor, taskName, filePath, triggers });
       }
+    }
+
+    for (const localTask of [...this.localTriggerTasks.values()].sort((left, right) => left.taskName.localeCompare(right.taskName))) {
+      for (const trigger of localTask.triggers) {
+        console.log(`Local trigger: ${localTask.taskName}/${trigger.id}  ${trigger.kind}  ${trigger.description}  (${triggerDeliveryHint(localTask, trigger)})`);
+      }
+    }
+    if (this.localTriggerTasks.size > 0) {
+      console.log('Local triggers do not run by themselves; walde task run delivers through this server.');
+    }
+    if ([...this.localTriggerTasks.values()].some((localTask) => localTask.triggers.some((trigger) => trigger.kind === 'event'))) {
+      console.log('Local events: this.context.cloud.events().emit(...) and walde event emit deliver to the subscribed tasks of this process.');
     }
   }
 
   /**
-   * Instantiate each loaded route once, read its declared permissions, and
+   * The triggers of a plain task the dev server can deliver: a schedule
+   * trigger under its id, with the schedule's text, and an event trigger
+   * under its id, with the event's name. The push's rules apply here too,
+   * with its messages: two triggers of one task never share an id, an id
+   * is well formed, a schedule carries the brand of the builder and a spec
+   * the platform's rule accepts, and an event carries the brand of
+   * `WaldeEvent.define` and a name that is well formed and reserved to
+   * nobody, subscribed to by no sibling trigger of the task.
+   */
+  private localTriggersOf(instance: RuntimeTaskInstance, taskName: string, filePath: string): readonly LocalTrigger[] {
+    const declared = (instance as { triggers?: unknown }).triggers;
+    if (!Array.isArray(declared)) {
+      return [];
+    }
+    const file = this.displayPath(filePath);
+    const seenIds = new Set<string>();
+    const eventNames = new Map<string, string>();
+    const triggers: LocalTrigger[] = [];
+    for (const entry of declared) {
+      const trigger = entry as Record<PropertyKey, unknown>;
+      const kind = trigger?.kind;
+      if (trigger === null || typeof trigger !== 'object' || trigger[TRIGGER_BRAND] !== true || typeof kind !== 'string') {
+        throw new WaldeConfigurationError(
+          `The task file "${file}" declares a trigger that no WaldeTrigger factory created; declare triggers with the WaldeTrigger factories, as \`readonly triggers = [WaldeTrigger.httpApi()]\`.`,
+          { file: filePath },
+        );
+      }
+      if (kind !== 'schedule' && kind !== 'event') {
+        continue;
+      }
+      const id = trigger.id;
+      if (typeof id !== 'string' || !TRIGGER_ID_PATTERN.test(id)) {
+        throw new WaldeConfigurationError(
+          `The task file "${file}" declares ${kind === 'event' ? 'an' : 'a'} ${kind} trigger with an invalid id ${id === undefined ? 'nothing' : `"${String(id)}"`}; an id is 1 to 30 lowercase letters, digits or dashes that never start or end with a dash.`,
+          { file: filePath, triggerKind: kind, triggerId: id },
+        );
+      }
+      if (seenIds.has(id)) {
+        throw new WaldeConfigurationError(
+          `The task file "${file}" declares the trigger id "${id}" more than once; two triggers of one task never share an id.`,
+          { file: filePath, triggerKind: kind, triggerId: id },
+        );
+      }
+      seenIds.add(id);
+      if (kind === 'event') {
+        triggers.push(this.localEventTriggerOf(trigger, id, eventNames, file, filePath));
+        continue;
+      }
+      const schedule = trigger.schedule as WaldeScheduleValue;
+      if (schedule === null || typeof schedule !== 'object' || (schedule as unknown as Record<PropertyKey, unknown>)[SCHEDULE_BRAND] !== true) {
+        throw new WaldeConfigurationError(
+          `The task file "${file}" declares the trigger "${id}" without a schedule built by WaldeSchedule; declare it with WaldeTrigger.schedule("${id}", WaldeSchedule...)`,
+          { file: filePath, triggerKind: 'schedule', triggerId: id },
+        );
+      }
+      const validation = validateScheduleSpec(schedule.spec);
+      if (!validation.ok) {
+        throw new WaldeConfigurationError(
+          `The task file "${file}" declares the trigger "${id}" whose "${validation.field}" ${validation.message}.`,
+          { file: filePath, triggerKind: 'schedule', triggerId: id, field: validation.field },
+        );
+      }
+      triggers.push({ id, kind: 'schedule', description: describeSchedule(validation.spec as WaldeScheduleSpec), schedule });
+    }
+    return triggers;
+  }
+
+  /** An event trigger of a local task: its definition carries the event brand, and its name breaks none of the push's rules. */
+  private localEventTriggerOf(
+    trigger: Record<PropertyKey, unknown>,
+    id: string,
+    eventNames: Map<string, string>,
+    file: string,
+    filePath: string,
+  ): LocalTrigger {
+    const definition = trigger.event as Record<PropertyKey, unknown> | null | undefined;
+    if (definition === null || definition === undefined || typeof definition !== 'object' || definition[EVENT_BRAND] !== true) {
+      throw new WaldeConfigurationError(
+        `The task file "${file}" declares the trigger "${id}" without an event built by WaldeEvent; declare it with WaldeTrigger.event("${id}", WaldeEvent.define({...}))`,
+        { file: filePath, triggerKind: 'event', triggerId: id },
+      );
+    }
+    const name = definition.name;
+    if (typeof name !== 'string' || !isWaldeEventName(name)) {
+      const reserved = typeof name === 'string' ? reservedOpPrefixOf(name) : undefined;
+      throw new WaldeConfigurationError(
+        reserved !== undefined
+          ? `The task file "${file}" declares the trigger "${id}" with the reserved event name "${String(name)}"; the prefixes notification. and walde. belong to the platform.`
+          : `The task file "${file}" declares the trigger "${id}" with an invalid event name ${name === undefined ? 'nothing' : `"${String(name)}"`}; an event name matches ${EVENT_NAME_PATTERN.source} and is at most ${EVENT_NAME_MAX_LENGTH} characters.`,
+        { file: filePath, triggerKind: 'event', triggerId: id, eventName: name },
+      );
+    }
+    const otherTrigger = eventNames.get(name);
+    if (otherTrigger !== undefined) {
+      throw new WaldeConfigurationError(
+        `The task file "${file}" declares the trigger "${id}" with the event name "${name}", which the trigger "${otherTrigger}" of the same task already subscribes to; the runtime routes an event to a trigger by its name.`,
+        { file: filePath, triggerKind: 'event', triggerId: id, eventName: name, otherTriggerId: otherTrigger },
+      );
+    }
+    eventNames.set(name, id);
+    return Object.freeze({ id, kind: 'event', description: name, eventName: name });
+  }
+
+  /**
+   * Instantiate each loaded task once, read its declared permissions, and
    * cross-check them against the loaded stores using the exact rule set the
    * push runs. Any refusal throws `WaldeConfigurationError` before the server
    * starts listening.
@@ -703,13 +1238,16 @@ export class WaldeDevServer {
     storeDefinitions: readonly StoreDefinition[],
     chartDefinitions: readonly ChartDefinition[] = [],
     ledgerDefinitions: readonly LedgerDefinition[] = [],
+    filesDefinitions: readonly FilesDefinition[] = [],
   ): void {
-    const apis = [...this.servedTasks.values()].map((servedTask) => {
-      const instance = new servedTask.taskConstructor();
+    const served = [...this.servedTasks.values()].map((servedTask) => ({ constructor: servedTask.taskConstructor, name: servedTask.taskName, filePath: servedTask.filePath }));
+    const local = [...this.localTriggerTasks.values()].map((localTask) => ({ constructor: localTask.taskConstructor, name: localTask.taskName, filePath: localTask.filePath }));
+    const apis = [...served, ...local].map((task) => {
+      const instance = new task.constructor();
       const permissions = readApiPermissions(instance);
       return {
-        name: servedTask.taskName,
-        file: this.displayPath(servedTask.filePath),
+        name: task.name,
+        file: this.displayPath(task.filePath),
         permissions,
       };
     });
@@ -719,6 +1257,7 @@ export class WaldeDevServer {
       this.localUserPools.map((entry) => entry.definition),
       chartDefinitions,
       ledgerDefinitions,
+      filesDefinitions,
     );
   }
 
@@ -823,6 +1362,21 @@ export class WaldeDevServer {
       return;
     }
 
+    if (pathname.startsWith(LOCAL_FILES_ROUTE_PREFIX)) {
+      await this.handleFilesRequest(request, requestPath, method, response);
+      return;
+    }
+
+    if (pathname.startsWith(LOCAL_EVENTS_ROUTE_PREFIX)) {
+      await this.handleEventRequest(pathname, method, request, response);
+      return;
+    }
+
+    if (pathname.startsWith(LOCAL_TRIGGERS_ROUTE_PREFIX)) {
+      await this.handleTriggerRequest(pathname, method, request, response);
+      return;
+    }
+
     const routeMatch = pathname.match(/^\/_walde\/api\/([a-z0-9-]+)$/);
 
     if (!routeMatch) {
@@ -891,6 +1445,230 @@ export class WaldeDevServer {
       }
     }
     return normalized;
+  }
+
+  /**
+   * The event route, `POST /_walde/dev/events/<name>`: one publication of
+   * an application event, which `walde event emit` posts to. The body is
+   * the payload of the event; the answer is the id of the publication and
+   * one delivery per task of the workspace that subscribes to the name, in
+   * task name order, each with the task, its trigger, the outcome document
+   * of its run and, when a refusal was dead-lettered, the file it went to.
+   * A body that is not a JSON object answers 400, and a name nothing
+   * subscribes to answers 404, naming what the workspace subscribes to.
+   */
+  private async handleEventRequest(pathname: string, method: string, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    const match = pathname.match(/^\/_walde\/dev\/events\/([a-z0-9.-]+)$/);
+    if (match === null || method !== 'POST') {
+      this.writeJsonResponse(response, 404, { payload: {}, metadata: { error: 'Not found' } });
+      this.logRequest(pathname, 404);
+      return;
+    }
+    const [, eventName] = match;
+    try {
+      const answer = await this.dispatchLocalEvent(eventName, await this.readRawBody(request));
+      if (answer.kind === 'refused') {
+        this.writeFlatJsonResponse(response, answer.status, answer.refusal);
+        this.logRequest(pathname, answer.status);
+        return;
+      }
+      this.writeFlatJsonResponse(response, 200, answer.document);
+      this.logRequest(pathname, 200);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      this.writeFlatJsonResponse(response, 500, { error: message });
+      this.logRequest(pathname, 500);
+    }
+  }
+
+  /**
+   * Publishes one event to the tasks of this process: the body, a JSON
+   * object, is the payload of an envelope the event route publishes as
+   * `cli`, and the local dispatcher delivers it as it delivers a handler's
+   * publication, through each subscriber's own record and runtime.
+   */
+  private async dispatchLocalEvent(eventName: string, rawBody: string | undefined): Promise<EventRouteAnswer> {
+    const subscribed = [...this.localTriggerTasks.values()]
+      .filter((localTask) => localTask.triggers.some((trigger) => isEventTrigger(trigger) && trigger.eventName === eventName));
+    if (subscribed.length === 0) {
+      const names = [...new Set(
+        [...this.localTriggerTasks.values()].flatMap((localTask) => localTask.triggers.filter(isEventTrigger).map((trigger) => trigger.eventName)),
+      )].sort();
+      return {
+        kind: 'refused',
+        status: 404,
+        refusal: {
+          code: 'unknown-event',
+          error: `No task subscribes to ${eventName}. ${names.length > 0 ? `Subscribed events: ${names.join(', ')}.` : 'This workspace subscribes to none.'}`,
+        },
+      };
+    }
+    let data: unknown;
+    try {
+      data = rawBody === undefined ? undefined : JSON.parse(rawBody);
+    } catch {
+      return { kind: 'refused', status: 400, refusal: { code: 'invalid-body', error: 'The body of an event publication must be JSON: the payload of the event.' } };
+    }
+    if (!isJsonObject(data)) {
+      return { kind: 'refused', status: 400, refusal: { code: 'invalid-body', error: 'The body of an event publication must be a JSON object: the payload of the event.' } };
+    }
+
+    const now = new Date();
+    const envelope = buildLocalApplicationEventEnvelope({ name: eventName, data, source: CLI_EVENT_SOURCE, now });
+    const dispatcher = localEventDispatcherSlot();
+    if (dispatcher === null) {
+      throw new Error('The dev server installed no local event dispatcher.');
+    }
+    const delivered = await dispatcher.dispatch({ envelope });
+    return {
+      kind: 'delivered',
+      document: { eventId: envelope.id ?? '', delivered: delivered.map((delivery) => ({ task: delivery.task, triggerId: delivery.triggerId, outcome: delivery.outcome, ...(delivery.deadLetter !== undefined ? { deadLetter: delivery.deadLetter } : {}) })) },
+    };
+  }
+
+  /**
+   * The trigger route, `POST /_walde/dev/triggers/<task>/<triggerId>`: the
+   * delivery of one local trigger, which `walde task run` posts to. The
+   * body, when given, replaces the input of the delivery: the schedule's
+   * static input, or the payload of an event trigger, which needs one; the
+   * answer is the outcome document of the run.
+   */
+  private async handleTriggerRequest(pathname: string, method: string, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    const match = pathname.match(/^\/_walde\/dev\/triggers\/([a-z0-9-]+)\/([a-z0-9-]+)$/);
+    if (match === null || method !== 'POST') {
+      this.writeJsonResponse(response, 404, { payload: {}, metadata: { error: 'Not found' } });
+      this.logRequest(pathname, 404);
+      return;
+    }
+    const [, taskName, triggerId] = match;
+    try {
+      const answer = await this.runLocalTrigger(taskName, triggerId, await this.readRawBody(request));
+      if (answer.kind === 'refused') {
+        this.writeFlatJsonResponse(response, answer.status, answer.refusal);
+        this.logRequest(pathname, answer.status);
+        return;
+      }
+      this.writeFlatJsonResponse(response, 200, answer.document);
+      this.logRequest(pathname, 200);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unexpected error';
+      this.writeFlatJsonResponse(response, 500, { error: message });
+      this.logRequest(pathname, 500);
+    }
+  }
+
+  /**
+   * Runs one trigger the way a deployed queue would deliver it: the record
+   * of the Task's schedule queue, or of its event queue for an event
+   * trigger, goes through `createTaskHandler` over the production adapter
+   * of the kind, so a refusal is dead-lettered to the trigger's file under
+   * `dev/cloud/.walde/dead-letters/` and an outcome Lambda would retry is
+   * reported instead. The outcome is captured on its way to the adapter's
+   * completion, whatever that completion then does.
+   */
+  private async runLocalTrigger(taskName: string, triggerId: string, rawBody: string | undefined): Promise<TriggerRouteAnswer> {
+    const localTask = this.localTriggerTasks.get(taskName);
+    if (localTask === undefined) {
+      const names = [...this.localTriggerTasks.keys()].sort();
+      return {
+        kind: 'refused',
+        status: 404,
+        refusal: { code: 'unknown-task', error: `Task "${taskName}" declares no trigger walde dev delivers. ${names.length > 0 ? `Tasks with triggers here: ${names.join(', ')}.` : 'This workspace declares none.'}` },
+      };
+    }
+    const trigger = localTask.triggers.find((candidate) => candidate.id === triggerId);
+    if (trigger === undefined) {
+      const ids = localTask.triggers.map((candidate) => candidate.id).sort();
+      return {
+        kind: 'refused',
+        status: 404,
+        refusal: { code: 'unknown-trigger', error: `Task "${taskName}" declares no trigger "${triggerId}". Its triggers: ${ids.length > 0 ? `${ids.join(', ')}.` : 'none.'}` },
+      };
+    }
+
+    let data: unknown;
+    if (trigger.kind === 'schedule') {
+      data = trigger.schedule?.input;
+    }
+    if (rawBody !== undefined) {
+      try {
+        data = JSON.parse(rawBody);
+      } catch {
+        return { kind: 'refused', status: 400, refusal: { code: 'invalid-body', error: 'The body of a trigger delivery must be JSON.' } };
+      }
+    }
+    if (trigger.kind === 'event' && !isJsonObject(data)) {
+      // Without a body the refusal carries the message the CLI prints for a
+      // run of an event trigger without a payload.
+      const withoutPayload = rawBody === undefined;
+      return {
+        kind: 'refused',
+        status: 400,
+        refusal: {
+          code: withoutPayload ? 'event-needs-data' : 'invalid-body',
+          error: withoutPayload ? 'An event trigger needs --data with the event payload.' : 'The body of an event trigger delivery must be a JSON object: the payload of the event.',
+        },
+      };
+    }
+
+    const forwarder = new LocalFileDeadLetterForwarder(this.deadLetterRoot());
+    let outcome: TaskExecutionOutcome<unknown> | undefined;
+    const adapters = new DefaultInvocationAdapterRegistryFactory().create({ deadLetterForwarder: forwarder });
+    const recorded = new InvocationAdapterRegistry<DefaultTriggerSource, unknown, unknown>(
+      adapters.all().map((adapter) => (adapter.triggerKind === trigger.kind ? new OutcomeRecordingAdapter(adapter, (captured) => { outcome = captured; }) : adapter)),
+    );
+
+    // A fresh instance per delivery, as a cold Lambda start is per invocation.
+    const taskInstance = new localTask.taskConstructor();
+    const handler = createTaskHandler(taskInstance, {
+      taskName,
+      defaultTaskKind: 'task',
+      userPools: this.localUserPools.map((entry) => entry.definition.poolClass),
+      adapters: recorded,
+    });
+    const now = new Date();
+    const record = isEventTrigger(trigger)
+      ? this.localEventRecordOf(taskName, trigger, data as Record<string, unknown>, now)
+      : buildLocalScheduleTickRecord({ taskName, triggerId, data, now });
+    try {
+      await handler.handle(record);
+    } catch (error) {
+      // The completion throws for an outcome Lambda would redeliver; the
+      // outcome was captured before it did, and anything else is a fault.
+      if (outcome === undefined) {
+        throw error;
+      }
+    }
+    if (outcome === undefined) {
+      throw new Error(`The ${trigger.kind} adapter completed a delivery without an outcome.`);
+    }
+
+    const deadLetter = forwarder.lastWritten();
+    const document: TriggerRunDocument = {
+      task: taskName,
+      triggerId,
+      triggerKind: trigger.kind,
+      outcome: triggerOutcomeDocumentOf(outcome),
+      ...(deadLetter !== null ? { deadLetter: this.displayPath(deadLetter) } : {}),
+    };
+    console.log(`Local trigger run: ${taskName}/${triggerId} (${trigger.kind}): ${describeOutcome(document)}`);
+    return { kind: 'run', document };
+  }
+
+  /**
+   * The record of an event trigger's delivery: the publication of the
+   * event, with the body of the request as its payload, as a record of the
+   * Task's event queue. The run is the terminal's, so the publisher is
+   * `cli`.
+   */
+  private localEventRecordOf(taskName: string, trigger: LocalEventTrigger, data: Record<string, unknown>, now: Date): unknown {
+    const envelope = buildLocalApplicationEventEnvelope({ name: trigger.eventName, data, source: CLI_EVENT_SOURCE, now });
+    return buildLocalEventDeliveryRecord({ taskName, envelope, now });
+  }
+
+  /** Where the dead letters of local runs go: `<cloud>/.walde/dead-letters`, beside the local stores and user pools. */
+  private deadLetterRoot(): string {
+    return path.join(path.dirname(this.params.environmentFile), '.walde', 'dead-letters');
   }
 
   private async invokeSharedHandler(
@@ -968,6 +1746,16 @@ export class WaldeDevServer {
     response: http.ServerResponse,
     statusCode: number,
     body: WaldeDevServerResponse
+  ): void {
+    response.setHeader('Cache-Control', 'no-store');
+    this.writeRawJsonResponse(response, statusCode, body);
+  }
+
+  /** A flat JSON document, the trigger route's answer, which no cache may keep. */
+  private writeFlatJsonResponse(
+    response: http.ServerResponse,
+    statusCode: number,
+    body: unknown
   ): void {
     response.setHeader('Cache-Control', 'no-store');
     this.writeRawJsonResponse(response, statusCode, body);
