@@ -6,7 +6,7 @@ import { WaldeUserError } from './walde-user-error';
  * Thrown when authentication-related operations fail due to:
  * - No valid credentials available
  * - No refresh token available
- * - Credentials file not found
+ * - Credentials file not found, or stored credentials that cannot be accessed or parsed
  * 
  * This indicates the user needs to authenticate or re-authenticate
  * with the system before proceeding.

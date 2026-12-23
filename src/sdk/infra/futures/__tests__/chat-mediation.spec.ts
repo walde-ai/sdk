@@ -21,6 +21,7 @@ const summaries: ChatSessionSummary[] = [
     title: 'A thread',
     lastMessagePreview: 'hello',
     terminated: false,
+    waitingSince: '',
   },
 ];
 

@@ -1,5 +1,5 @@
 import type { Result } from '@/std';
-import type { WaldeCloudApiError } from '@/sdk/domain/errors';
+import type { WaldeCloudApiError, WaldeError } from '@/sdk/domain/errors';
 import type { CloudApiCallFuture } from '../cloud-api-future';
 
 type Equals<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -20,3 +20,6 @@ const metadata: Readonly<Record<string, unknown>> = failure.metadata;
 void id;
 void status;
 void metadata;
+
+// #1959: the cause of a call without an answer.
+assertTrue<Equals<typeof failure.cause, WaldeError | undefined>>();

@@ -469,3 +469,175 @@ describe('UserPoolSession', () => {
     unsub();
   });
 });
+
+const USER_CLAIMS = { sub: 'sub-1', email: 'ada@example.com', email_verified: true, 'cognito:username': 'ada@example.com' };
+const STAFF: UserPoolConfig = { ...POOL, name: 'staff', default: false, userPoolId: 'local_Staff', clientId: 'staffclient1234567890abcde' };
+const SESSION_KEY = 'walde.auth.users';
+const DEFAULT_POOL_KEY = 'walde.default-user-pool';
+
+function readerOf(pools: readonly UserPoolConfig[]): IUserPoolManifestReader {
+  const manifest: UserPoolManifest = { pools, apis: {} };
+  return {
+    read: async () => ok(manifest),
+    resolvePool: async (name) => ok(pools.find((pool) => (name === undefined ? pool.default : pool.name === name))!),
+    peekManifest: () => null, // not read yet: a new page load
+  };
+}
+
+function offlineReader(): IUserPoolManifestReader {
+  const offline = async (): Promise<Result<never, WaldeNetworkError>> => err(new WaldeNetworkError('offline', new Error('offline')));
+  return { read: offline, resolvePool: offline, peekManifest: () => null };
+}
+
+/** A session as another tab, or an earlier page load, left it in the storage. */
+function storeSession(storage: Storage, pool: UserPoolConfig, refreshToken: string, expiresAt: number): void {
+  new LocalStorageAuthSessionStore(storage, null).write(
+    pool.name,
+    {
+      apiVersion: STORED_AUTH_SESSION_API_VERSION,
+      userPoolId: pool.userPoolId,
+      clientId: pool.clientId,
+      idToken: makeFakeJwt(USER_CLAIMS),
+      accessToken: `access-of-${refreshToken}`,
+      refreshToken,
+      expiresAt,
+    },
+    { isDefaultPool: pool.default },
+  );
+}
+
+interface SessionUnderTest {
+  readonly selector?: string;
+  readonly storage: Storage;
+  readonly events?: FakeEventTarget;
+  readonly reader: IUserPoolManifestReader;
+  readonly onRefresh?: () => Promise<Result<RefreshedTokensResponse, any>>;
+  readonly revoked?: Array<{ readonly pool: string; readonly refreshToken: string }>;
+}
+
+function sessionOver(params: SessionUnderTest): UserPoolSession {
+  return new UserPoolSession({
+    poolSelector: params.selector,
+    manifestReader: params.reader,
+    identityProvider: {
+      ...makeFakeProvider(params.onRefresh ?? (async () => err(new WaldeNetworkError('offline', new Error('offline'))))),
+      revokeToken: async ({ pool, refreshToken }) => {
+        params.revoked?.push({ pool: pool.name, refreshToken });
+        return ok(undefined);
+      },
+    },
+    sessionStore: new LocalStorageAuthSessionStore(params.storage, params.events ?? null),
+    refreshLock: new InProcessAuthRefreshLock(),
+    clock: new FakeClock(),
+    userMapper: new IdTokenUserMapper(),
+  });
+}
+
+const FAR = 1_700_000_000_000 + 3600 * 1000;
+const SOON = 1_700_000_000_000 + 60 * 1000;
+
+describe('UserPoolSession across tabs (#1959)', () => {
+  it.each([
+    ['the default pool', undefined],
+    ['a named pool', 'users'],
+  ])('tells a tab that cannot read the manifest that %s was signed out in another one', async (_, selector) => {
+    const storage = new FakeStorage();
+    const events = new FakeEventTarget();
+    storeSession(storage, POOL, 'refresh-1', FAR);
+    storeSession(storage, STAFF, 'refresh-staff', FAR);
+    const seen: Array<Option<WaldeUser<string>>> = [];
+    sessionOver({ selector, storage, events, reader: offlineReader() }).onChange((user) => seen.push(user));
+
+    // The other tab signs both pools out: every item is gone before this tab hears of any.
+    storage.clear();
+    events.dispatch({ key: 'walde.auth.staff', newValue: null, storageArea: storage });
+    for (let i = 0; i < 10; i += 1) {
+      await Promise.resolve();
+    }
+    expect(seen).toEqual([]);
+    events.dispatch({ key: SESSION_KEY, newValue: null, storageArea: storage });
+
+    expect(seen.map((user) => user.isNone())).toEqual([true]);
+  });
+
+  it('keeps the storage empty when another tab signs out during a refresh', async () => {
+    const storage = new FakeStorage();
+    storeSession(storage, POOL, 'refresh-1', SOON);
+    const session = sessionOver({
+      storage,
+      reader: readerOf([POOL]),
+      onRefresh: async () => {
+        storage.removeItem(SESSION_KEY);
+        return ok({ idToken: makeFakeJwt(USER_CLAIMS), accessToken: 'access-2', expiresIn: 3600 });
+      },
+    });
+
+    expect((await session.resolveTokens()).unwrap().isNone()).toBe(true);
+
+    expect(storage.getItem(SESSION_KEY)).toBeNull();
+  });
+
+  it.each([
+    ['answers new tokens', async () => ok({ idToken: makeFakeJwt(USER_CLAIMS), accessToken: 'access-2', expiresIn: 3600 })],
+    ['is refused', async () => err(new WaldeAuthFlowError('session-expired', 'expired'))],
+    ['fails on the network', async () => err(new WaldeNetworkError('offline', new Error('offline')))],
+  ])('keeps the session of a sign-in made during a refresh that %s', async (_, answer) => {
+    const storage = new FakeStorage();
+    storeSession(storage, POOL, 'refresh-1', SOON);
+    const session = sessionOver({
+      storage,
+      reader: readerOf([POOL]),
+      onRefresh: async () => {
+        storeSession(storage, POOL, 'refresh-2', FAR);
+        return await answer();
+      },
+    });
+
+    const tokens = (await session.resolveTokens()).unwrap();
+
+    expect(tokens.isSome() && tokens.value.accessToken).toBe('access-of-refresh-2');
+    expect(JSON.parse(storage.getItem(SESSION_KEY) ?? '{}')).toMatchObject({ refreshToken: 'refresh-2' });
+  });
+});
+
+describe('UserPoolSession.signOut() of a site that changed its default pool (#1959)', () => {
+  it('signs the recorded default and the new one out, each at the pool that issued it', async () => {
+    const storage = new FakeStorage();
+    storeSession(storage, STAFF, 'refresh-staff', FAR);
+    storeSession(storage, POOL, 'refresh-1', FAR);
+    const revoked: Array<{ readonly pool: string; readonly refreshToken: string }> = [];
+    const pools = [{ ...POOL, default: false }, { ...STAFF, default: true }];
+
+    const result = await sessionOver({ storage, reader: readerOf(pools), revoked }).signOut();
+
+    expect(result.isOk()).toBe(true);
+    expect(storage.length).toBe(0);
+    expect(revoked).toEqual([
+      { pool: 'users', refreshToken: 'refresh-1' },
+      { pool: 'staff', refreshToken: 'refresh-staff' },
+    ]);
+  });
+
+  it('succeeds without a revocation when the site no longer publishes the pool of the session', async () => {
+    const storage = new FakeStorage();
+    storeSession(storage, POOL, 'refresh-1', FAR);
+    const revoked: Array<{ readonly pool: string; readonly refreshToken: string }> = [];
+
+    const result = await sessionOver({ storage, reader: readerOf([{ ...STAFF, default: true }]), revoked }).signOut();
+
+    expect(result.isOk()).toBe(true);
+    expect(storage.length).toBe(0);
+    expect(revoked).toEqual([]);
+  });
+
+  it('removes the default pool record of a session the app removed itself', async () => {
+    const storage = new FakeStorage();
+    storeSession(storage, POOL, 'refresh-1', FAR);
+    storage.removeItem(SESSION_KEY);
+    expect(storage.getItem(DEFAULT_POOL_KEY)).not.toBeNull();
+
+    await sessionOver({ storage, reader: offlineReader() }).signOut();
+
+    expect(storage.length).toBe(0);
+  });
+});

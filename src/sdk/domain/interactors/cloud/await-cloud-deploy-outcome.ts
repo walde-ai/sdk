@@ -6,9 +6,10 @@ import type { ICloudApiDeployStatusReader } from '@/sdk/domain/ports/out/cloud-a
 export const CLOUD_DEPLOY_POLL_INTERVAL_MS = 2_000;
 /**
  * How long the push waits for an outcome: the deploy's durable execution
- * timeout (10 minutes), which covers its wait for the site's lease.
+ * timeout (20 minutes), which covers its wait for the site's lease. A deploy
+ * that runs out of time records it about two minutes earlier.
  */
-export const CLOUD_DEPLOY_OUTCOME_TIMEOUT_MS = 600_000;
+export const CLOUD_DEPLOY_OUTCOME_TIMEOUT_MS = 1_200_000;
 /** Consecutive status reads that may fail before the push gives up. */
 export const CLOUD_DEPLOY_STATUS_READ_ATTEMPTS = 3;
 

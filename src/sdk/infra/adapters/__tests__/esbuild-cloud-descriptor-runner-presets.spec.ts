@@ -50,8 +50,19 @@ function scaffoldCloudPackage(files: Record<string, string>): ScaffoldedCloudPac
   };
 }
 
+/** A temporary root of its own for one runner: no other runner, in this worker or another, writes to it. */
+function createTemporaryRoot(): string {
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'walde-descriptor-presets-spec-temp-'));
+  TEMP_ROOTS.push(temporaryRoot);
+  return temporaryRoot;
+}
+
 function runnerWithTimeout(timeoutMs: number): EsbuildCloudDescriptorRunner {
-  return new EsbuildCloudDescriptorRunner({ timeoutMs, nodeExecutablePath: process.execPath });
+  return new EsbuildCloudDescriptorRunner({
+    timeoutMs,
+    nodeExecutablePath: process.execPath,
+    temporaryRootDirectory: createTemporaryRoot(),
+  });
 }
 
 const AUTH_PRESET = [

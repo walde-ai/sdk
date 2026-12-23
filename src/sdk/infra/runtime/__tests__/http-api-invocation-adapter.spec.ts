@@ -234,14 +234,19 @@ describe('HttpApiInvocationAdapter.complete', () => {
     ['unmatched-invocation', 'Task GreetApi received an invocation that no trigger adapter recognizes.'],
   ] as const;
 
-  const INTERNAL_ERROR = { payload: {}, metadata: { error: 'Internal error (error id req-1)', errorId: 'req-1' } };
+  const INTERNAL_ERROR = { payload: {}, metadata: { error: 'Internal error (error id req-1)', errorId: 'req-1', code: 'internal' } };
+  const MISCONFIGURED_ERROR = { payload: {}, metadata: { error: 'Task misconfigured (error id req-1)', errorId: 'req-1', code: 'misconfigured' } };
 
-  it.each(MISCONFIGURATIONS)('answers a misconfiguration (%s) with 500, Internal error and the error id, never its message', (reason, message) => {
+  // #1942: a task deployed without a required environment value answered the
+  // same Internal error as a crash, so a frontend could not tell the two apart.
+  it.each(MISCONFIGURATIONS)('answers a misconfiguration (%s) with 500, the code misconfigured and the error id, never its message', (reason, message) => {
     const response = complete({ kind: 'misconfigured', reason, message, error: new Error(message) });
 
     expect(response.statusCode).toBe(500);
     expect(response.headers).toEqual(HEADERS);
-    expect(JSON.parse(response.body)).toEqual(INTERNAL_ERROR);
+    expect(JSON.parse(response.body)).toEqual(MISCONFIGURED_ERROR);
+    expect(response.body).not.toContain('TOKEN');
+    expect(response.body).not.toContain('GreetApi');
   });
 
   // #1752: a handler's exception reached anonymous callers word for word.
@@ -273,9 +278,9 @@ describe('HttpApiInvocationAdapter.complete', () => {
     });
 
     expect(failed.statusCode).toBe(500);
-    expect(JSON.parse(failed.body)).toEqual({ payload: {}, metadata: { error: 'boom', errorId: 'req-1' } });
+    expect(JSON.parse(failed.body)).toEqual({ payload: {}, metadata: { error: 'boom', errorId: 'req-1', code: 'internal' } });
     expect(misconfigured.statusCode).toBe(500);
-    expect(JSON.parse(misconfigured.body)).toEqual({ payload: {}, metadata: { error: message, errorId: 'req-1' } });
+    expect(JSON.parse(misconfigured.body)).toEqual({ payload: {}, metadata: { error: message, errorId: 'req-1', code: 'misconfigured' } });
   });
 
   it('answers an unauthenticated caller with 401, the Bearer challenge and the message in the metadata', () => {

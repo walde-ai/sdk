@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.10.0](https://github.com/accelerates-it/walde/compare/v0.9.1...v0.10.0) (2026-12-23)
+
+
+### Features
+
+* GitHub integration (2/2): GitHub sync ([#1952](https://github.com/accelerates-it/walde/issues/1952)) ([8203bae](https://github.com/accelerates-it/walde/commit/8203bae8443ab4001bc4164577f3efda9f783f6b))
+* **hub,ux,api,sdk:** hub UX — shared components, navigation, Inbox and Needs you ([#1996](https://github.com/accelerates-it/walde/issues/1996)) ([f956719](https://github.com/accelerates-it/walde/commit/f9567193aea48ff7a4a0a6feed117e66ba00e78a))
+
+
+### Bug Fixes
+
+* **api,cdk,sdk,cli,docs:** a cloud code deploy that runs out of time records why, has twice the time, and creates its stores four at a time ([#1972](https://github.com/accelerates-it/walde/issues/1972)) ([52f2f6c](https://github.com/accelerates-it/walde/commit/52f2f6c01dc9833392a0a8ff3a5e833309bdc774))
+* **api,sdk,cli,docs:** a value saved while a cloud deploy runs reaches the task Lambdas before the deploy ends ([#1953](https://github.com/accelerates-it/walde/issues/1953)) ([#1954](https://github.com/accelerates-it/walde/issues/1954)) ([9cd5905](https://github.com/accelerates-it/walde/commit/9cd5905c51a6abf06cae510a87a89debfd9c83f0))
+* **sdk,cli,docs:** warn about required environment entries without a value after every deploy, and answer misconfigured tasks with the code misconfigured ([#1947](https://github.com/accelerates-it/walde/issues/1947)) ([b36a5c0](https://github.com/accelerates-it/walde/commit/b36a5c0573c9ff7ae2d0ac743e0c65d2df322909)), closes [#1942](https://github.com/accelerates-it/walde/issues/1942)
+* **sdk,docs:** a deployed .webmanifest, font, WebP image or module script is served with its own content type ([#1970](https://github.com/accelerates-it/walde/issues/1970)) ([54b0f31](https://github.com/accelerates-it/walde/commit/54b0f3191e7ea7f5f509e38c60d94a63a8383ea8))
+* **sdk,docs:** offline is a WaldeNetworkError, no call goes out without its token, and signOut always clears the session ([#1977](https://github.com/accelerates-it/walde/issues/1977)) ([c4e26b2](https://github.com/accelerates-it/walde/commit/c4e26b2fa082be6cd287ddbba8b9c24bbc7b2f56)), closes [#1959](https://github.com/accelerates-it/walde/issues/1959)
+* **sdk,em-cli,docs:** only a missing credentials file is reported as not found ([#1967](https://github.com/accelerates-it/walde/issues/1967)) ([02f48d6](https://github.com/accelerates-it/walde/commit/02f48d6baf0f67f18fcfddd8ff83452614fcfec3))
+* **sdk:** the cloud descriptor runner takes its temporary root, and its test reads only that root ([#1968](https://github.com/accelerates-it/walde/issues/1968)) ([a069921](https://github.com/accelerates-it/walde/commit/a069921ddf10c1ed0c88aa0157fb4535708e237b))
+
 ## [0.9.1](https://github.com/accelerates-it/walde/compare/v0.9.0...v0.9.1) (2026-12-21)
 
 

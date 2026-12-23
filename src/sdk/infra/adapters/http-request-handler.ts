@@ -1,4 +1,6 @@
-import { WaldeNetworkError, WaldeUnexpectedError } from '@/sdk/domain/errors';
+import { WaldeError, WaldeNetworkError, WaldeUnexpectedError } from '@/sdk/domain/errors';
+
+const REQUEST_FAILED_MESSAGE = 'HTTP request failed';
 
 /**
  * Interface for HTTP request handling
@@ -28,7 +30,24 @@ export function globalFetch(input: RequestInfo | URL, init?: RequestInit): Promi
 }
 
 /**
- * Core HTTP request handler implementation
+ * The error of a request that got no complete answer: the site could not be
+ * reached, or its answer broke off. It carries no `statusCode`, which tells it
+ * from a failing answer. An error the injected fetch already classified stays
+ * as it is.
+ */
+function toTransportError(error: unknown, url: string): WaldeError {
+  if (error instanceof WaldeError) {
+    return error;
+  }
+  const cause = error instanceof Error ? error : new Error(String(error));
+  return new WaldeNetworkError(REQUEST_FAILED_MESSAGE, cause, { url });
+}
+
+/**
+ * Core HTTP request handler implementation. A request without a complete
+ * answer and an answer with a failing status throw `WaldeNetworkError`;
+ * anything else that fails, such as a body that is not the JSON its content
+ * type names, throws `WaldeUnexpectedError`.
  */
 export class CoreHttpRequestHandler implements HttpRequestHandler {
   private readonly baseUrl: string;
@@ -83,7 +102,7 @@ export class CoreHttpRequestHandler implements HttpRequestHandler {
     const url = `${this.baseUrl}${config.endpoint}`;
 
     try {
-      const response = await this.fetchImpl(url, {
+      const response = await this.send(url, {
         method: config.method,
         headers: config.headers,
         body: config.body ? JSON.stringify(config.body) : undefined,
@@ -110,18 +129,34 @@ export class CoreHttpRequestHandler implements HttpRequestHandler {
         );
       }
 
+      const data = await this.readBody(response, url);
       const contentType = response.headers.get('content-type');
       if (contentType && contentType.includes('application/json')) {
-        const data = await response.text();
         return data ? JSON.parse(data) : (null as T);
       } else {
-        return (await response.text()) as T;
+        return data as T;
       }
     } catch (error) {
       if (error instanceof WaldeNetworkError) {
         throw error;
       }
-      throw new WaldeUnexpectedError('HTTP request failed', error as Error);
+      throw new WaldeUnexpectedError(REQUEST_FAILED_MESSAGE, error as Error);
+    }
+  }
+
+  private async send(url: string, init: RequestInit): Promise<Response> {
+    try {
+      return await this.fetchImpl(url, init);
+    } catch (error) {
+      throw toTransportError(error, url);
+    }
+  }
+
+  private async readBody(response: Response, url: string): Promise<string> {
+    try {
+      return await response.text();
+    } catch (error) {
+      throw toTransportError(error, url);
     }
   }
 }

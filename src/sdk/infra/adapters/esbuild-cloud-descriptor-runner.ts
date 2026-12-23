@@ -1,7 +1,6 @@
 import { spawn } from 'child_process';
 import { promises as fs, readFileSync } from 'fs';
 import { createRequire } from 'module';
-import os from 'os';
 import path from 'path';
 
 import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
@@ -40,6 +39,8 @@ export interface EsbuildCloudDescriptorRunnerParams {
   timeoutMs: number;
   /** The Node binary the child runs with: the one executing the push. */
   nodeExecutablePath: string;
+  /** The directory each run creates its own temporary directory under; it must exist. */
+  temporaryRootDirectory: string;
 }
 
 interface ChildOutcome {
@@ -430,7 +431,7 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
   async run(input: CloudDescriptorRunInput): Promise<CloudDescriptorRunOutput> {
     const cloudPackageDirectory = requireCloudPackageDirectory(input.storesDirectoryPath);
     const sdkEntryPath = resolveSdkEntryPath(cloudPackageDirectory);
-    const tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), TEMP_DIRECTORY_PREFIX));
+    const tempDirectory = await fs.mkdtemp(path.join(this.params.temporaryRootDirectory, TEMP_DIRECTORY_PREFIX));
     try {
       const entryPath = path.join(tempDirectory, 'walde-cloud-descriptor.entry.js');
       const bundlePath = path.join(tempDirectory, 'walde-cloud-descriptor.bundle.js');

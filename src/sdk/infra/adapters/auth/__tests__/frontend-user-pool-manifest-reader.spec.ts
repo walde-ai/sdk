@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { ok } from '@/std';
 import { WaldeConfigurationError, WaldeNetworkError } from '@/sdk/domain/errors';
 import type { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
+import { NOT_A_MANIFEST_REASON } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
 import type { HttpRequestHandler } from '../../http-request-handler';
 import { UserPoolManifestDtoMapper } from '../../../mappers/dto/user-pool-manifest-dto-mapper';
 import {
@@ -133,6 +134,23 @@ describe('UserPoolManifestDtoMapper & FrontendUserPoolManifestReader', () => {
     expect(third.isOk()).toBe(true);
     expect(third.unwrap().name).toBe('staff');
     expect(calls).toBe(2);
+  });
+
+  it.each([
+    ['a page', '<!DOCTYPE html>'],
+    ['an empty body', null],
+  ])('says that %s in place of the manifest is none', async (_, answer) => {
+    const reader = new FrontendUserPoolManifestReader(
+      makeOriginSource('https://site.example.com'),
+      { get: async () => answer } as unknown as HttpRequestHandler,
+      new UserPoolManifestDtoMapper(),
+    );
+
+    const error = (await reader.read()).unwrapErr();
+
+    expect(error).toBeInstanceOf(WaldeNetworkError);
+    expect(error.message).toBe('Failed to read user-pools manifest from "https://site.example.com": response was not valid JSON.');
+    expect(error.details).toEqual({ origin: 'https://site.example.com', reason: NOT_A_MANIFEST_REASON });
   });
 
   it('maps 404 to WaldeConfigurationError with the exact no-pools message, and names unknown pools', async () => {

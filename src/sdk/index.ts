@@ -237,7 +237,9 @@ export type {
   SiteEnvironmentPropagation,
   SiteEnvironmentPropagationState,
   SiteEnvironmentSize,
+  UnconfiguredRequiredEntry,
 } from './domain/entities/site-environment';
+export { unconfiguredRequiredEntriesOf } from './domain/entities/site-environment';
 export type { SiteEnvironmentRepository } from './domain/ports/out/site-environment-repository';
 export {
   SiteEnvironmentFuture,
@@ -651,7 +653,7 @@ export { SiteCloudTasksFuture } from './infra/futures/site-cloud-tasks-future';
 export type { SiteCloudTasksDirectoriesParams, SiteCloudTasksFileParams } from './infra/futures/site-cloud-tasks-future';
 export { SiteCloudTasksDirectoryFuture } from './infra/futures/site-cloud-tasks-directory-future';
 export { SiteCloudTaskFileFuture } from './infra/futures/site-cloud-task-file-future';
-export { SiteCloudTasksPushFuture } from './infra/futures/site-cloud-tasks-push-future';
+export { SiteCloudTasksPushFuture, type SiteCloudTasksPushOptions } from './infra/futures/site-cloud-tasks-push-future';
 export { SiteCloudApiFuture } from './infra/futures/site-cloud-api-future';
 export { SiteCloudApiFileFuture } from './infra/futures/site-cloud-api-file-future';
 export { SiteCloudApiDirectoryFuture } from './infra/futures/site-cloud-api-directory-future';
@@ -921,3 +923,35 @@ export { BillingSettleFuture, BillingSettlePreviewFuture, BillingSettlePayFuture
 export { AgentAvailabilityFuture } from './infra/futures/agent-availability-future';
 export type { BillingStandingRepository } from './domain/ports/out/billing-standing-repository';
 export { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';
+
+// Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
+export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './domain/entities/open-item';
+export { OpenItemsFuture, OpenItemsListFuture } from './infra/futures/open-items-future';
+export type { OpenItemsRepository } from './domain/ports/out/open-items-repository';
+export { HttpOpenItemsRepository } from './infra/adapters/repositories/http-open-items-repo';
+
+// GitHub — the result types and the error of admin.github() and project({ id }).github() (spec issues/2026-12-18-github-integration, spec-02); never mediated
+export type {
+  GitHubAccountType,
+  GitHubRepositorySelection,
+  GitHubInstallation,
+  GitHubSetupAction,
+  GitHubAuthorizationInput,
+  GitHubAuthorizationCompletion,
+  GitHubAuthorization,
+  GitHubRepositorySummary,
+  GitHubConnectionState,
+  GitHubSyncDirection,
+  GitHubLastSync,
+  GitHubConnectedRepository,
+  GitHubConnection,
+  GitHubRepositoryChoice,
+  GitHubConnectInput,
+  GitHubSyncMode,
+} from './domain/entities/github';
+export { WaldeGithubError, WALDE_GITHUB_ERROR_REASONS, isWaldeGithubErrorReason } from './domain/errors/walde-github-error';
+export type { WaldeGithubErrorReason } from './domain/errors/walde-github-error';
+export { GitHubFuture, GitHubOperationFuture, GitHubAuthorizationFuture, GitHubInstallationsFuture, GitHubInstallationFuture, GitHubRepositoriesFuture } from './infra/futures/github-future';
+export { ProjectGitHubFuture } from './infra/futures/project-github-future';
+export type { GitHubIntegrationRepository } from './domain/ports/out/github-integration-repository';
+export { HttpGitHubRepository, GITHUB_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-github-repo';

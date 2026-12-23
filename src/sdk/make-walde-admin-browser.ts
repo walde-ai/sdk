@@ -19,6 +19,8 @@ import { HttpConversationsRepository } from './infra/adapters/repositories/http-
 import { HttpConversationResourcesRepository } from './infra/adapters/repositories/http-conversation-resources-repo';
 import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
 import { HttpBillingRepository } from './infra/adapters/repositories/http-billing-repo';
+import { HttpOpenItemsRepository } from './infra/adapters/repositories/http-open-items-repo';
+import { HttpGitHubRepository } from './infra/adapters/repositories/http-github-repo';
 import { HttpAutoTopUpRepository } from './infra/adapters/repositories/http-auto-top-up-repo';
 import { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
@@ -102,6 +104,8 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     billingRepo: new HttpBillingRepository(apiClient),
     autoTopUpRepo: new HttpAutoTopUpRepository(apiClient),
     billingStandingRepo: new HttpBillingStandingRepository(apiClient),
+    githubRepo: new HttpGitHubRepository(apiClient),
+    openItemsRepo: new HttpOpenItemsRepository(apiClient),
     storeAdminRepo: new HttpStoreAdminRepository(apiClient),
     chartAdminRepo: new HttpChartAdminRepository(apiClient),
     siteFilesRepo: new HttpSiteFilesRepository(apiClient),

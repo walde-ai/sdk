@@ -50,8 +50,19 @@ function scaffoldCloudPackage(files: Record<string, string>): ScaffoldedCloudPac
   };
 }
 
+/** A temporary root of its own for one runner: no other runner, in this worker or another, writes to it. */
+function createTemporaryRoot(): string {
+  const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'walde-descriptor-spec-temp-'));
+  TEMP_ROOTS.push(temporaryRoot);
+  return temporaryRoot;
+}
+
 function runnerWithTimeout(timeoutMs: number): EsbuildCloudDescriptorRunner {
-  return new EsbuildCloudDescriptorRunner({ timeoutMs, nodeExecutablePath: process.execPath });
+  return new EsbuildCloudDescriptorRunner({
+    timeoutMs,
+    nodeExecutablePath: process.execPath,
+    temporaryRootDirectory: createTemporaryRoot(),
+  });
 }
 
 const DEFAULT_STORE = [
@@ -60,6 +71,14 @@ const DEFAULT_STORE = [
   'export class LeadsStore extends WaldeStore {',
   "  static readonly partitionKey = 'email';",
   '}',
+  '',
+].join('\n');
+
+/** A store module that records, beside the package.json, the path of the bundle it runs from. */
+const BUNDLE_PATH_RECORDING_STORE = [
+  "import { writeFileSync } from 'fs';",
+  DEFAULT_STORE,
+  "writeFileSync('bundle-path.txt', process.argv[1]);",
   '',
 ].join('\n');
 
@@ -612,17 +631,45 @@ describe('EsbuildCloudDescriptorRunner', () => {
     ]);
   });
 
-  it('leaves no temporary directory behind', async () => {
-    const before = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('walde-cloud-descriptor-'));
-    const cloud = scaffoldCloudPackage({ 'src/stores/leads.ts': DEFAULT_STORE });
-    await runnerWithTimeout(20_000).run({
+  it('leaves no temporary directory behind in its temporary root when the run succeeds', async () => {
+    const temporaryRootDirectory = createTemporaryRoot();
+    const runner = new EsbuildCloudDescriptorRunner({
+      timeoutMs: 20_000,
+      nodeExecutablePath: process.execPath,
+      temporaryRootDirectory,
+    });
+    const cloud = scaffoldCloudPackage({ 'src/stores/leads.ts': BUNDLE_PATH_RECORDING_STORE });
+    await runner.run({
       taskFilePaths: [],
       storeFilePaths: [cloud.file('src/stores/leads.ts')],
       storesDirectoryPath: cloud.storesDir,
       userPoolFilePaths: [],
     });
-    const after = fs.readdirSync(os.tmpdir()).filter((name) => name.startsWith('walde-cloud-descriptor-'));
-    expect(after).toEqual(before);
+    const bundlePath = fs.readFileSync(cloud.file('bundle-path.txt'), 'utf-8');
+    expect(path.dirname(path.dirname(bundlePath))).toBe(temporaryRootDirectory);
+    expect(fs.readdirSync(temporaryRootDirectory)).toEqual([]);
+  });
+
+  it('leaves no temporary directory behind in its temporary root when the run fails', async () => {
+    const temporaryRootDirectory = createTemporaryRoot();
+    const runner = new EsbuildCloudDescriptorRunner({
+      timeoutMs: 20_000,
+      nodeExecutablePath: process.execPath,
+      temporaryRootDirectory,
+    });
+    const cloud = scaffoldCloudPackage({
+      'src/stores/leads.ts': `${BUNDLE_PATH_RECORDING_STORE}process.exit(7);\n`,
+    });
+    const attempt = runner.run({
+      taskFilePaths: [],
+      storeFilePaths: [cloud.file('src/stores/leads.ts')],
+      storesDirectoryPath: cloud.storesDir,
+      userPoolFilePaths: [],
+    });
+    await expect(attempt).rejects.toThrow(/exited with status 7/);
+    const bundlePath = fs.readFileSync(cloud.file('bundle-path.txt'), 'utf-8');
+    expect(path.dirname(path.dirname(bundlePath))).toBe(temporaryRootDirectory);
+    expect(fs.readdirSync(temporaryRootDirectory)).toEqual([]);
   });
 
   it('reads user pool modules and reports rule violations per pool file', async () => {

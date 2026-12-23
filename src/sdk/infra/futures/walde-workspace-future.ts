@@ -1,3 +1,5 @@
+import os from 'os';
+
 import { Future, Result, err, ok } from '@/std';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import { ScaffoldProjectWorkspace } from '@/sdk/domain/interactors/workspace/scaffold-project-workspace';
@@ -103,6 +105,7 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
     this.descriptorRunner = descriptorRunner ?? new EsbuildCloudDescriptorRunner({
       timeoutMs: CLOUD_DESCRIPTOR_TIMEOUT_MS,
       nodeExecutablePath: process.execPath,
+      temporaryRootDirectory: os.tmpdir(),
     });
     this.syncUserPoolRegistriesInteractor = new SyncUserPoolRegistries(scaffoldingRepo, this.descriptorRunner);
     this.scaffoldFilesInteractor = new ScaffoldFiles(scaffoldingRepo);

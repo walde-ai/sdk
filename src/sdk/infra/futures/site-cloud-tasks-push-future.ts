@@ -1,8 +1,10 @@
+import os from 'os';
 import path from 'path';
 
 import { Future, Result } from '@/std';
 
 import type { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
+import type { UnconfiguredRequiredEntry } from '@/sdk/domain/entities/site-environment';
 import type { CloudTaskSourceFile } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { WaldeError } from '@/sdk/domain/errors';
 import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
@@ -27,7 +29,13 @@ import { WriterApiCloudApiUploadCredentialsRepo } from '@/sdk/infra/adapters/rep
 import type { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
 import { debugLog } from '@/std';
 
-export interface SiteCloudTasksPushFutureParams {
+/** What a caller of `push()` may pass. */
+export interface SiteCloudTasksPushOptions {
+  /** Hears, before the deploy is triggered, the required entries this push declares that the site does not declare yet. */
+  onNewRequiredEntries?: (entries: readonly UnconfiguredRequiredEntry[]) => void;
+}
+
+export interface SiteCloudTasksPushFutureParams extends SiteCloudTasksPushOptions {
   parent: WaldeAdmin;
   siteId: string;
   /** The task files to push, each with the kind it is read as; empty when none were enumerated yet. */
@@ -57,6 +65,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
   private readonly storesDirectoryPath: string;
   private readonly userPoolsDirectoryPath: string;
   private readonly presetsDirectoryPath: string;
+  private readonly onNewRequiredEntries?: (entries: readonly UnconfiguredRequiredEntry[]) => void;
 
   constructor(params: SiteCloudTasksPushFutureParams) {
     super({ parent: params.parent });
@@ -66,6 +75,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     this.storesDirectoryPath = params.storesDirectoryPath;
     this.userPoolsDirectoryPath = params.userPoolsDirectoryPath;
     this.presetsDirectoryPath = params.presetsDirectoryPath ?? presetsDirectoryBeside(params.userPoolsDirectoryPath);
+    this.onNewRequiredEntries = params.onNewRequiredEntries;
   }
 
   async resolve(): Promise<Result<CloudDeployResult, WaldeError>> {
@@ -90,6 +100,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
       new ReadCloudDescriptor(new EsbuildCloudDescriptorRunner({
         timeoutMs: CLOUD_DESCRIPTOR_TIMEOUT_MS,
         nodeExecutablePath: process.execPath,
+        temporaryRootDirectory: os.tmpdir(),
       })),
       this.parent.siteEnvironmentRepo,
     );
@@ -103,6 +114,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
       fileFilePaths,
       ...(presetFilePaths.length > 0 ? { presetFilePaths } : {}),
       storesDirectoryPath: this.storesDirectoryPath,
+      ...(this.onNewRequiredEntries !== undefined ? { onNewRequiredEntries: this.onNewRequiredEntries } : {}),
     };
     return await interactor.execute(input);
   }

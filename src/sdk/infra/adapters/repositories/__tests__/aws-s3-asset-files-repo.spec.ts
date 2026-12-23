@@ -48,6 +48,21 @@ describe('AwsS3AssetFilesRepo transport shape (#1346 spirit)', () => {
     expect(command.input.ContentType).toBe('image/jpeg');
   });
 
+  it.each([
+    ['manifest.webmanifest', 'application/manifest+json'],
+    ['fonts/inter.woff2', 'font/woff2'],
+    ['fonts/inter.otf', 'font/otf'],
+    ['images/hero.avif', 'image/avif'],
+    ['docs/brochure.PDF', 'application/pdf'],
+  ])('uploads %s as %s, from the table the UI upload shares (#1961)', async (filePath, contentType) => {
+    const { sent, factory } = recordingFactory();
+    const repo = new AwsS3AssetFilesRepo(factory as never);
+
+    await repo.uploadFile(new File(filePath, Buffer.from('x')), credentials());
+
+    expect(sent[0].input.ContentType).toBe(contentType);
+  });
+
   it('falls back to application/octet-stream for an unknown extension', async () => {
     const { sent, factory } = recordingFactory();
     const repo = new AwsS3AssetFilesRepo(factory as never);

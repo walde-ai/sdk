@@ -1,5 +1,6 @@
 import type { CloudApiAuthSummary } from './cloud-api-auth-summary';
 import type { CloudDeployChanges } from './cloud-deploy-changes';
+import type { UnconfiguredRequiredEntry } from './site-environment';
 
 /** One row of the trigger summary of a push: a trigger the push declares, as the developer wrote it. */
 export interface CloudDeployTriggerSummaryRow {
@@ -36,6 +37,12 @@ export interface CloudDeployResult {
   warnings: string[];
   /** The sorted names the push declared as required for which the site holds no value. */
   unconfiguredRequired: string[];
+  /**
+   * The same entries as `unconfiguredRequired`, in the same order, each with
+   * its declared kind and the tasks (and `user-pool:<name>` entries) that
+   * need it; empty when the environment could not be read.
+   */
+  unconfiguredRequiredEntries: readonly UnconfiguredRequiredEntry[];
   /** Summary of every pushed API's normalized auth rule (`defaultPool === ''` when no pools exist). */
   authSummary: CloudApiAuthSummary;
   /**

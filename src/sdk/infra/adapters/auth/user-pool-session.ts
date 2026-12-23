@@ -13,6 +13,7 @@ import { IdTokenUserMapper, type WaldeUser } from '@/sdk/domain/entities/auth/wa
 import type { IAuthRefreshLock } from '@/sdk/domain/ports/out/auth-refresh-lock';
 import type {
   AuthSessionStoreChangeEvent,
+  AuthSessionWriteContext,
   IAuthSessionStore,
 } from '@/sdk/domain/ports/out/auth-session-store';
 import type { IClock } from '@/sdk/domain/ports/out/clock';
@@ -44,6 +45,18 @@ export interface UserPoolSessionParams {
 
 type SessionListener = (user: Option<WaldeUser<string>>) => void;
 
+/** What a sign-out took off the device. */
+interface RemovedSession {
+  /** The session that was stored, whose refresh token is still to be revoked. */
+  readonly session: StoredAuthSessionV1 | null;
+  /** The error of a storage that refused, or of a listener that threw. */
+  readonly failure: WaldeError | null;
+}
+
+function isIssuedBy(session: StoredAuthSessionV1, pool: UserPoolConfig): boolean {
+  return session.userPoolId === pool.userPoolId && session.clientId === pool.clientId;
+}
+
 /**
  * Per-pool session service owning token refresh, the background refresh timer,
  * stale-session cleanup, and `onChange` listener delivery (same-tab and
@@ -54,6 +67,8 @@ export class UserPoolSession implements IUserPoolSession {
   private unsubscribeStore: (() => void) | null = null;
   private cancelTimer: (() => void) | null = null;
   private resolvedPoolConfig: UserPoolConfig | null = null;
+  /** The recorded default pool when the first listener subscribed, for a sign-out in another tab. */
+  private defaultPoolAtSubscribe: string | null = null;
 
   constructor(private readonly params: UserPoolSessionParams) {}
 
@@ -168,35 +183,41 @@ export class UserPoolSession implements IUserPoolSession {
   }
 
   /**
-   * Revokes the current refresh token (if a session exists), always clears the
-   * stored session and fires listeners even when revocation fails on the
-   * network, and returns the network error if revocation failed.
+   * Clears the stored session and fires the listeners before it makes any
+   * request, then revokes the session's refresh token. No request that fails
+   * or hangs keeps the session on the device; its error is returned, and means
+   * that the refresh token may still be valid at the identity provider.
+   *
+   * One session needs the manifest first: the default pool's, stored by an SDK
+   * that did not record the pool's name (0.9.1 and before) and not read since.
+   * Without a connection nothing names it, so it stays and the error says why.
    */
   async signOut(): Promise<Result<undefined, WaldeError>> {
+    const removed: RemovedSession[] = [];
+    const knownPoolName = this.knownPoolName();
+    if (knownPoolName !== null) {
+      removed.push(this.removeSession(knownPoolName));
+    }
+
     const poolResult = await this.resolvePoolConfig();
+    if (poolResult.isOk() && poolResult.value.name !== knownPoolName) {
+      removed.push(this.removeSession(poolResult.value.name));
+    }
+
+    let failure = removed.find((entry) => entry.failure !== null)?.failure ?? null;
     if (poolResult.isErr()) {
-      return err(poolResult.error);
+      return err(failure ?? poolResult.error);
     }
-    const pool = poolResult.value;
-    const stored = this.readMatchingSession(pool);
-    if (stored === null) {
-      return ok(undefined);
+    for (const { session } of removed) {
+      if (session === null) {
+        continue;
+      }
+      const revoked = await this.revoke(session);
+      if (revoked.isErr()) {
+        failure = failure ?? revoked.error;
+      }
     }
-
-    const revokeResult = await this.params.identityProvider.revokeToken({
-      pool,
-      refreshToken: stored.refreshToken,
-    });
-
-    this.params.sessionStore.clear(pool.name, {
-      poolConfig: pool,
-      isDefaultPool: pool.default,
-    });
-
-    if (revokeResult.isErr()) {
-      return err(revokeResult.error);
-    }
-    return ok(undefined);
+    return failure === null ? ok(undefined) : err(failure);
   }
 
   /**
@@ -210,6 +231,7 @@ export class UserPoolSession implements IUserPoolSession {
     this.listeners.add(typedListener);
 
     if (wasEmpty) {
+      this.defaultPoolAtSubscribe = this.params.sessionStore.readDefaultPool();
       this.unsubscribeStore = this.params.sessionStore.subscribe((event) => {
         this.handleStoreChange(event);
       });
@@ -262,19 +284,32 @@ export class UserPoolSession implements IUserPoolSession {
         refreshToken: current.refreshToken,
       });
 
+      // The stored session may have changed while the request was in flight:
+      // a sign-out or a sign-in, here or in another tab, does not wait for it.
+      const latest = this.readMatchingSession(pool);
+      if (latest !== null && latest.refreshToken !== current.refreshToken) {
+        return ok(some({ pool, session: latest }));
+      }
+
       if (refreshed.isErr()) {
         const error = refreshed.error;
         if (error instanceof WaldeAuthFlowError && error.reason === 'session-expired') {
-          this.params.sessionStore.clear(pool.name, {
-            poolConfig: pool,
-            isDefaultPool: pool.default,
-          });
+          if (latest !== null) {
+            this.params.sessionStore.clear(pool.name, {
+              poolConfig: pool,
+              isDefaultPool: pool.default,
+            });
+          }
           if (options.rejectAsError) {
             return err(error);
           }
           return ok(none());
         }
         return err(error);
+      }
+      if (latest === null) {
+        // Storing the refreshed tokens would undo the sign-out.
+        return ok(none());
       }
 
       const nextSession: StoredAuthSessionV1 = {
@@ -299,14 +334,78 @@ export class UserPoolSession implements IUserPoolSession {
     if (stored === null) {
       return null;
     }
-    if (stored.userPoolId !== pool.userPoolId || stored.clientId !== pool.clientId) {
+    if (!isIssuedBy(stored, pool)) {
       this.params.sessionStore.clear(pool.name, {
         poolConfig: pool,
         isDefaultPool: pool.default,
       });
       return null;
     }
+    // A session of 0.9.1 comes without this record, and a site can change its default pool.
+    this.params.sessionStore.recordDefaultPool(pool.name, pool.default);
     return stored;
+  }
+
+  /** The pool this session belongs to, as far as it is known without a request. */
+  private knownPoolName(): string | null {
+    if (this.params.poolSelector !== undefined) {
+      return this.params.poolSelector;
+    }
+    return this.peekPoolConfig()?.name ?? this.params.sessionStore.readDefaultPool();
+  }
+
+  /**
+   * Takes the pool's session off the device. It never throws, so that a
+   * storage that refuses the removal, or a listener that fails, does not keep
+   * the refresh token from being revoked.
+   */
+  private removeSession(poolName: string): RemovedSession {
+    let session: StoredAuthSessionV1 | null = null;
+    let failure: WaldeError | null = null;
+    try {
+      session = this.params.sessionStore.read(poolName);
+    } catch (error) {
+      failure = toWaldeError(error);
+    }
+    if (session === null && failure === null) {
+      // The record stays behind when the app, or an older SDK, removes the session's item itself.
+      this.params.sessionStore.recordDefaultPool(poolName, false);
+      return { session, failure };
+    }
+    try {
+      this.params.sessionStore.clear(poolName, this.removalContext(poolName));
+    } catch (error) {
+      failure = failure ?? toWaldeError(error);
+    }
+    return { session, failure };
+  }
+
+  /** What the listeners of a removed session can be told about its pool without the manifest. */
+  private removalContext(poolName: string): AuthSessionWriteContext {
+    const pool = this.peekPoolConfig();
+    if (pool !== null && pool.name === poolName) {
+      return { poolConfig: pool, isDefaultPool: pool.default };
+    }
+    if (this.params.sessionStore.readDefaultPool() === poolName) {
+      return { isDefaultPool: true };
+    }
+    return {};
+  }
+
+  /** Revokes the session at the pool that issued it. */
+  private async revoke(session: StoredAuthSessionV1): Promise<Result<undefined, WaldeError>> {
+    const manifestResult = await this.params.manifestReader.read();
+    if (manifestResult.isErr()) {
+      return err(manifestResult.error);
+    }
+    const issuer = manifestResult.value.pools.find((pool) => isIssuedBy(session, pool));
+    if (issuer === undefined) {
+      return ok(undefined); // The site replaced or removed that pool: there is nowhere to revoke it.
+    }
+    return await this.params.identityProvider.revokeToken({
+      pool: issuer,
+      refreshToken: session.refreshToken,
+    });
   }
 
   private needsRefresh(session: StoredAuthSessionV1): boolean {
@@ -338,8 +437,7 @@ export class UserPoolSession implements IUserPoolSession {
 
     const knownPool = this.peekPoolConfig();
     if (event.pool === '*') {
-      this.clearTimer();
-      this.notifyListeners(none());
+      this.applySignedOut();
       return;
     }
 
@@ -352,6 +450,10 @@ export class UserPoolSession implements IUserPoolSession {
       const config = knownPool ?? event.poolConfig ?? null;
       if (config !== null) {
         this.applyChangeWithPoolConfig(config, event.session);
+        return;
+      }
+      if (event.session === null) {
+        this.applySignedOut(); // Needs no pool config, which a tab without a connection cannot read.
         return;
       }
       void this.resolvePoolAndApplyChange(event.pool, event.session);
@@ -373,13 +475,15 @@ export class UserPoolSession implements IUserPoolSession {
       return;
     }
 
-    if (event.isDefaultPool === true && event.session === null) {
-      this.clearTimer();
-      this.notifyListeners(none());
+    if (event.isDefaultPool === false) {
       return;
     }
 
-    if (event.isDefaultPool === false) {
+    if (
+      event.session === null &&
+      (event.isDefaultPool === true || event.pool === this.defaultPoolAtSubscribe)
+    ) {
+      this.applySignedOut();
       return;
     }
 
@@ -406,13 +510,8 @@ export class UserPoolSession implements IUserPoolSession {
     pool: UserPoolConfig,
     session: StoredAuthSessionV1 | null,
   ): void {
-    if (
-      session === null ||
-      session.userPoolId !== pool.userPoolId ||
-      session.clientId !== pool.clientId
-    ) {
-      this.clearTimer();
-      this.notifyListeners(none());
+    if (session === null || !isIssuedBy(session, pool)) {
+      this.applySignedOut();
       return;
     }
 
@@ -423,13 +522,17 @@ export class UserPoolSession implements IUserPoolSession {
         pool,
       });
     } catch {
-      this.clearTimer();
-      this.notifyListeners(none());
+      this.applySignedOut();
       return;
     }
 
     this.scheduleTimerForSession(session);
     this.notifyListeners(some(user));
+  }
+
+  private applySignedOut(): void {
+    this.clearTimer();
+    this.notifyListeners(none());
   }
 
   private notifyListeners(user: Option<WaldeUser<string>>): void {

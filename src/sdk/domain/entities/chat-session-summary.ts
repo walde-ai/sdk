@@ -7,4 +7,6 @@ export interface ChatSessionSummary {
   title: string;
   lastMessagePreview: string;
   terminated: boolean;
+  /** ISO instant the agent began to wait for the person's answer; `''` when it waits for nothing. */
+  waitingSince: string;
 }

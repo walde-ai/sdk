@@ -5,7 +5,7 @@ import { listTaskFiles } from '@/sdk/infra/adapters/cloud-source-files';
 import type { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
 import { debugLog } from '@/std';
 
-import { SiteCloudTasksPushFuture } from './site-cloud-tasks-push-future';
+import { SiteCloudTasksPushFuture, type SiteCloudTasksPushOptions } from './site-cloud-tasks-push-future';
 
 /** One task directory of a push, with the kind its files are read as. */
 export interface SiteCloudTasksDirectory {
@@ -41,8 +41,13 @@ export class SiteCloudTasksDirectoryFuture extends Future<SiteCloudTasksDirector
     this.userPoolsDirectoryPath = params.userPoolsDirectoryPath;
   }
 
-  push(): SiteCloudTasksPushFuture {
+  /**
+   * `onNewRequiredEntries` hears, before the deploy is triggered, the
+   * required entries the push declares that the site does not declare yet.
+   */
+  push(options: SiteCloudTasksPushOptions = {}): SiteCloudTasksPushFuture {
     return new SiteCloudTasksPushFuture({
+      ...options,
       parent: this.parent,
       siteId: this.siteId,
       taskFiles: [],

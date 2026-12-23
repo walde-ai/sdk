@@ -304,7 +304,7 @@ describe('walde.assets() on the frontend', () => {
 
     const result = await MakeWalde({ url: SITE_URL }).assets().resolve();
 
-    expect(errorOf(result)).toBeInstanceOf(WaldeUnexpectedError);
+    expect(errorOf(result)).toBeInstanceOf(WaldeNetworkError);
   });
 });
 

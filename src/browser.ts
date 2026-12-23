@@ -349,6 +349,9 @@ export { WaldeUserPoolUserError } from './sdk/domain/errors/walde-user-pool-user
 export type { WaldeUserPoolUserErrorReason } from './sdk/domain/errors/walde-user-pool-user-error';
 export { WaldeConfigurationError } from './sdk/domain/errors/walde-configuration-error';
 export { WaldeUsageError } from './sdk/domain/errors/walde-usage-error';
+export { WaldeNetworkError } from './sdk/domain/errors/walde-network-error';
+export { WaldeCloudApiError } from './sdk/domain/errors/walde-cloud-api-error';
+export type { WaldeCloudApiErrorDetails } from './sdk/domain/errors/walde-cloud-api-error';
 
 // Re-export STD utilities
 export * from './std';
@@ -495,3 +498,28 @@ export type {
   BillingStanding,
   BillingStandingItem,
 } from './sdk/domain/entities/billing-standing';
+
+// Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
+export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './sdk/domain/entities/open-item';
+
+// GitHub — the result types and the error of admin.github() and project({ id }).github() (spec issues/2026-12-18-github-integration, spec-02); the chain rides the browser-admin entry
+export type {
+  GitHubAccountType,
+  GitHubRepositorySelection,
+  GitHubInstallation,
+  GitHubSetupAction,
+  GitHubAuthorizationInput,
+  GitHubAuthorizationCompletion,
+  GitHubAuthorization,
+  GitHubRepositorySummary,
+  GitHubConnectionState,
+  GitHubSyncDirection,
+  GitHubLastSync,
+  GitHubConnectedRepository,
+  GitHubConnection,
+  GitHubRepositoryChoice,
+  GitHubConnectInput,
+  GitHubSyncMode,
+} from './sdk/domain/entities/github';
+export { WaldeGithubError, WALDE_GITHUB_ERROR_REASONS, isWaldeGithubErrorReason } from './sdk/domain/errors/walde-github-error';
+export type { WaldeGithubErrorReason } from './sdk/domain/errors/walde-github-error';

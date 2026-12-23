@@ -11,7 +11,10 @@ import {
   type UserPoolManifest,
 } from '@/sdk/domain/entities/auth/user-pool-config';
 import type { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
-import type { IUserPoolManifestReader } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
+import {
+  type IUserPoolManifestReader,
+  NOT_A_MANIFEST_REASON,
+} from '@/sdk/domain/ports/out/user-pool-manifest-reader';
 import type { HttpRequestHandler } from '../http-request-handler';
 import { UserPoolManifestDtoMapper } from '../../mappers/dto/user-pool-manifest-dto-mapper';
 
@@ -119,7 +122,7 @@ export class FrontendUserPoolManifestReader implements IUserPoolManifestReader {
         new WaldeNetworkError(
           `Failed to read user-pools manifest from "${origin}": response was not valid JSON.`,
           new Error('Non-JSON manifest response'),
-          { origin },
+          { origin, reason: NOT_A_MANIFEST_REASON },
         ),
       );
     }

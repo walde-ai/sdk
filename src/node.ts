@@ -302,7 +302,9 @@ export type {
   SiteEnvironmentPropagation,
   SiteEnvironmentPropagationState,
   SiteEnvironmentSize,
+  UnconfiguredRequiredEntry,
 } from './sdk/domain/entities/site-environment';
+export { unconfiguredRequiredEntriesOf } from './sdk/domain/entities/site-environment';
 export { DotEnvFileParser } from './sdk/infra/dev/dot-env-file-parser';
 
 // Presets: the workspace future behind `walde preset add`.

@@ -22,6 +22,8 @@ import { HttpProfileRepository } from '@/sdk/infra/adapters/repositories/http-pr
 import { HttpSessionContextRepository } from '@/sdk/infra/adapters/repositories/http-session-context-repo';
 import { HttpUsageRepository } from '@/sdk/infra/adapters/repositories/http-usage-repo';
 import { HttpBillingRepository } from '@/sdk/infra/adapters/repositories/http-billing-repo';
+import { HttpOpenItemsRepository } from '@/sdk/infra/adapters/repositories/http-open-items-repo';
+import { HttpGitHubRepository } from '@/sdk/infra/adapters/repositories/http-github-repo';
 import { HttpAutoTopUpRepository } from '@/sdk/infra/adapters/repositories/http-auto-top-up-repo';
 import { HttpBillingStandingRepository } from '@/sdk/infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from '@/sdk/infra/adapters/repositories/http-store-admin-repo';
@@ -84,6 +86,8 @@ export class WaldeAdminFactory {
     const billingRepo = new HttpBillingRepository(apiClient);
     const autoTopUpRepo = new HttpAutoTopUpRepository(apiClient);
     const billingStandingRepo = new HttpBillingStandingRepository(apiClient);
+    const githubRepo = new HttpGitHubRepository(apiClient);
+    const openItemsRepo = new HttpOpenItemsRepository(apiClient);
     const storeAdminRepo = new HttpStoreAdminRepository(apiClient);
     const chartAdminRepo = new HttpChartAdminRepository(apiClient);
     const siteFilesRepo = new HttpSiteFilesRepository(apiClient);
@@ -148,6 +152,8 @@ export class WaldeAdminFactory {
       billingRepo,
       autoTopUpRepo,
       billingStandingRepo,
+      githubRepo,
+      openItemsRepo,
       storeAdminRepo,
       chartAdminRepo,
       siteFilesRepo,

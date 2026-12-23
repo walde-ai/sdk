@@ -4,9 +4,12 @@ import { WaldeSystemError } from './walde-system-error';
  * Represents network-related errors in the Walde SDK.
  * 
  * Thrown when network operations fail, such as:
- * - HTTP error responses from the server
+ * - Network connectivity issues: the server could not be reached, or its
+ *   answer broke off. `cause` is the error of the transport, and `details`
+ *   carries no `statusCode`.
+ * - HTTP error responses from the server, with their status in
+ *   `details.statusCode`
  * - Failed to parse network response data
- * - Network connectivity issues
  * 
  * This indicates a system-level issue with network communication
  * that is typically outside the user's direct control.

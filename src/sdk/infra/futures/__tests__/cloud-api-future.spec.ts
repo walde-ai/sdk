@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { none, some } from '@/std';
-import { WaldeCloudApiError, WaldeNetworkError } from '@/sdk/domain/errors';
+import { err, none, ok, some } from '@/std';
+import { WaldeCloudApiError, WaldeNetworkError, WaldeUnexpectedError } from '@/sdk/domain/errors';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import type { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
 import { CloudFuture } from '../cloud-api-future';
@@ -12,7 +12,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
     const post = vi.fn();
     const httpClient = { get, post } as unknown as FrontendHttpClient;
     const tokenSource: ICloudApiTokenSource = {
-      getToken: vi.fn(async () => some('id-token-123')),
+      getToken: vi.fn(async () => ok(some('id-token-123'))),
     };
 
     const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
@@ -34,7 +34,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
     const post = vi.fn(async () => ({ payload: { saved: true }, metadata: {} }));
     const httpClient = { get, post } as unknown as FrontendHttpClient;
     const tokenSource: ICloudApiTokenSource = {
-      getToken: vi.fn(async () => some('id-token-456')),
+      getToken: vi.fn(async () => ok(some('id-token-456'))),
     };
 
     const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
@@ -56,7 +56,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
     const get = vi.fn(async () => ({ payload: { ok: true }, metadata: {} }));
     const httpClient = { get, post: vi.fn() } as unknown as FrontendHttpClient;
     const tokenSource: ICloudApiTokenSource = {
-      getToken: vi.fn(async () => none()),
+      getToken: vi.fn(async () => ok(none())),
     };
 
     const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
@@ -77,7 +77,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
     });
     const httpClient = { get, post: vi.fn() } as unknown as FrontendHttpClient;
     const tokenSource: ICloudApiTokenSource = {
-      getToken: vi.fn(async () => none()),
+      getToken: vi.fn(async () => ok(none())),
     };
 
     const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
@@ -114,7 +114,7 @@ type DetailedCall = {
 
 function apiWith(get: () => Promise<unknown>): { failTask: () => DetailedCall } {
   const httpClient = { get: vi.fn(get), post: vi.fn() } as unknown as FrontendHttpClient;
-  const tokenSource: ICloudApiTokenSource = { getToken: vi.fn(async () => none()) };
+  const tokenSource: ICloudApiTokenSource = { getToken: vi.fn(async () => ok(none())) };
   return new CloudFuture(httpClient, tokenSource).api() as unknown as { failTask: () => DetailedCall };
 }
 
@@ -161,6 +161,22 @@ describe('CloudApiCallFuture keeps the envelope error fields (#1882)', () => {
 
     expect(result.isErr()).toBe(true);
     expect(result.unwrapErr()).toBe('Internal error (error id Bx7c1hzGliAEJ0Q=)');
+  });
+
+  it('reads the code of a 500: misconfigured for a task that cannot run as deployed (#1942)', async () => {
+    const api = apiWith(async () => {
+      throw new WaldeNetworkError('HTTP 500: Internal Server Error', new Error('HTTP 500'), {
+        statusCode: 500,
+        response: { payload: {}, metadata: { error: 'Task misconfigured (error id id-2)', errorId: 'id-2', code: 'misconfigured' } },
+      });
+    });
+
+    const failure = (await api.failTask().resolveDetailed()).unwrapErr();
+
+    expect(failure.message).toBe('Task misconfigured (error id id-2)');
+    expect(failure.code).toBe('misconfigured');
+    expect(failure.errorId).toBe('id-2');
+    expect((await apiWith(async () => { throw internalError500(); }).failTask().resolveDetailed()).unwrapErr().code).toBeUndefined();
   });
 
   it('keeps errorId of an envelope error answered with a 2xx status', async () => {
@@ -210,6 +226,43 @@ describe('CloudApiCallFuture keeps the envelope error fields (#1882)', () => {
     const failure = (await badGateway.failTask().resolveDetailed()).unwrapErr();
     expect(failure.message).toBe('HTTP 502: Bad Gateway for /x');
     expect(failure.statusCode).toBe(502);
+    // An answer, even a failing one, is no `cause`: that member tells an unreachable site.
+    expect(gateway.cause).toBeUndefined();
+    expect(failure.cause).toBeUndefined();
+  });
+
+  it.each([
+    ['a network error', new WaldeNetworkError('HTTP request failed', new TypeError('Failed to fetch'), { url: '/x' })],
+    ['an unreadable answer', new WaldeUnexpectedError('HTTP request failed', new SyntaxError('Unexpected end of JSON input'))],
+  ])('keeps %s of the call itself as the cause, without a status', async (_, thrown) => {
+    const api = apiWith(async () => {
+      throw thrown;
+    });
+
+    const failure = (await api.failTask().resolveDetailed()).unwrapErr();
+
+    expect(failure.message).toBe('HTTP request failed');
+    expect(failure.cause).toBe(thrown);
+    expect(failure.statusCode).toBeUndefined();
+    expect((await api.failTask().resolve()).unwrapErr()).toBe('HTTP request failed');
+  });
+
+  it('sends nothing when the token source fails, and answers its error as the cause', async () => {
+    const offline = new WaldeNetworkError('HTTP request failed', new TypeError('Failed to fetch'));
+    const get = vi.fn();
+    const post = vi.fn();
+    const api = new CloudFuture(
+      { get, post } as unknown as FrontendHttpClient,
+      { getToken: async () => err(offline) },
+    ).api() as unknown as { failTask: (input?: unknown) => DetailedCall };
+
+    const failure = (await api.failTask().resolveDetailed()).unwrapErr();
+
+    expect(failure).toBeInstanceOf(WaldeCloudApiError);
+    expect(failure.cause).toBe(offline);
+    expect((await api.failTask({ id: '1' }).resolve()).unwrapErr()).toBe('HTTP request failed');
+    expect(get).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('resolveDetailed answers the payload on success', async () => {

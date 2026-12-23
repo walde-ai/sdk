@@ -1,4 +1,4 @@
-import { WaldeCloudApiError, WaldeNetworkError } from '@/sdk/domain/errors';
+import { WaldeCloudApiError, type WaldeError, WaldeNetworkError, toWaldeError } from '@/sdk/domain/errors';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
 import { Future, Result, err, ok } from '@/std';
@@ -59,12 +59,19 @@ function readEnvelopeError(response: unknown, statusCode: number | undefined): W
   return new WaldeCloudApiError(error, { errorId, statusCode, metadata });
 }
 
+/** The failure of a call that got no answer the SDK can read, sent or not. */
+function unansweredCall(cause: WaldeError): WaldeCloudApiError {
+  return new WaldeCloudApiError(cause.message, {}, cause);
+}
+
 /**
  * Future for a single cloud API call.
  *
  * `resolve()` answers a failure as its message string, as it always has;
  * `resolveDetailed()` answers the same failure as a `WaldeCloudApiError`
- * that keeps the envelope's `errorId`, the status, and the whole metadata.
+ * that keeps the envelope's `errorId`, the status, and the whole metadata, or
+ * the `cause` of a call without an answer. A call whose token cannot be read
+ * or refreshed fails that way without being sent.
  */
 export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
   constructor(
@@ -86,7 +93,11 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
     try {
       const kebabName = toKebabCase(this.apiName);
       const endpoint = `/_walde/api/${kebabName}`;
-      const tokenOption = await this.tokenSource.getToken(kebabName);
+      const tokenResult = await this.tokenSource.getToken(kebabName);
+      if (tokenResult.isErr()) {
+        return err(unansweredCall(tokenResult.error));
+      }
+      const tokenOption = tokenResult.value;
       const headers = tokenOption.isSome()
         ? { Authorization: `Bearer ${tokenOption.value}` }
         : undefined;
@@ -113,9 +124,12 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
         if (statusCode === 401) {
           return err(new WaldeCloudApiError(UNAUTHORIZED_CALL_MESSAGE, { statusCode }));
         }
+        if (statusCode === undefined) {
+          return err(unansweredCall(error));
+        }
         return err(new WaldeCloudApiError(error.message, { statusCode }));
       }
-      return err(new WaldeCloudApiError(error instanceof Error ? error.message : String(error)));
+      return err(unansweredCall(toWaldeError(error)));
     }
   }
 }

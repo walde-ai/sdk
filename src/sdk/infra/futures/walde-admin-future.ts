@@ -20,6 +20,10 @@ import { TenantFuture } from './tenant-future';
 import { SessionContextFuture } from './session-context-future';
 import { UsageFuture } from './usage-future';
 import { BillingFuture } from './billing-future';
+import { GitHubFuture } from './github-future';
+import { OpenItemsFuture } from './open-items-future';
+import type { OpenItemsRepository } from '@/sdk/domain/ports/out/open-items-repository';
+import type { GitHubIntegrationRepository } from '@/sdk/domain/ports/out/github-integration-repository';
 import { WorkspaceFuture } from './workspace-future';
 import { ApiFuture } from './api-future';
 import { WebSocketFuture } from './web-socket-future';
@@ -103,6 +107,10 @@ interface WaldeAdminConfig {
   autoTopUpRepo: AutoTopUpRepository;
   /** The billing standing, settlement, and agent availability routes (spec-04); never mediated. */
   billingStandingRepo: BillingStandingRepository;
+  /** The GitHub integration routes (spec issues/2026-12-18-github-integration, spec-02); never mediated. */
+  githubRepo: GitHubIntegrationRepository;
+  /** The open items route (spec issues/2026-12-22-hub-ux, spec-05); never mediated. */
+  openItemsRepo: OpenItemsRepository;
   storeAdminRepo: StoreAdminRepository;
   /** The chart admin API; built from the API client when absent. */
   chartAdminRepo?: ChartAdminRepository;
@@ -149,6 +157,7 @@ export class WaldeAdmin extends Future<never, never> {
       projectsRepo: this.config.projectsRepo,
       projectId: params.id,
       deploymentsRepo: this.config.projectDeploymentsRepo,
+      githubRepo: this.config.githubRepo,
     });
   }
 
@@ -266,6 +275,25 @@ export class WaldeAdmin extends Future<never, never> {
       autoTopUpRepo: this.config.autoTopUpRepo,
       billingStandingRepo: this.config.billingStandingRepo,
     });
+  }
+
+  /**
+   * The GitHub subject (spec issues/2026-12-18-github-integration,
+   * spec-02): the install and authorize URLs, GitHub's return, the
+   * caller's authorization, and the tenant's installations and their
+   * repositories, for root users. Never mediated.
+   */
+  github(): GitHubFuture {
+    return new GitHubFuture({ githubRepo: this.config.githubRepo });
+  }
+
+  /**
+   * What waits for a person across the tenant's projects (spec
+   * issues/2026-12-22-hub-ux, spec-05): `openItems().list()`, newest first,
+   * for root users. Never mediated.
+   */
+  openItems(): OpenItemsFuture {
+    return new OpenItemsFuture({ openItemsRepo: this.config.openItemsRepo });
   }
 
   /**

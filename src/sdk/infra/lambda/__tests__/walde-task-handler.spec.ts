@@ -86,7 +86,8 @@ describe('createTaskHandler', () => {
 
     expect(asApi.statusCode).toBe(200);
     expect(asTask.statusCode).toBe(500);
-    expect(JSON.parse(asTask.body).metadata.error).toMatch(/^Internal error \(error id invocation-[0-9a-f-]{36}\)$/);
+    expect(JSON.parse(asTask.body).metadata.error).toMatch(/^Task misconfigured \(error id invocation-[0-9a-f-]{36}\)$/);
+    expect(JSON.parse(asTask.body).metadata.code).toBe('misconfigured');
     const lines = vi.mocked(console.log).mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
     expect(String(lines.find((line) => line.reason === 'unauthorized-trigger')?.errorMessage)).toContain('does not declare the trigger "http-api"');
   });
@@ -107,9 +108,9 @@ describe('createTaskHandler', () => {
 
     expect(deployed.statusCode).toBe(500);
     expect(deployed.body).not.toContain('hunter2');
-    expect(JSON.parse(deployed.body)).toEqual({ payload: {}, metadata: { error: 'Internal error (error id req-9)', errorId: 'req-9' } });
+    expect(JSON.parse(deployed.body)).toEqual({ payload: {}, metadata: { error: 'Internal error (error id req-9)', errorId: 'req-9', code: 'internal' } });
     expect(local.statusCode).toBe(500);
-    expect(JSON.parse(local.body).metadata).toEqual({ error: 'db connect failed: postgres://admin:hunter2@10.0.3.7:5432/prod', errorId: 'req-9' });
+    expect(JSON.parse(local.body).metadata).toEqual({ error: 'db connect failed: postgres://admin:hunter2@10.0.3.7:5432/prod', errorId: 'req-9', code: 'internal' });
   });
 
   it('logs the failure as one line found by its error id alone, naming the task, the site, the tenant, the message and the stack', async () => {

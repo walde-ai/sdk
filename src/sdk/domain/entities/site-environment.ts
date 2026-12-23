@@ -41,3 +41,28 @@ export interface SiteEnvironment {
   readonly propagation: SiteEnvironmentPropagation;
   readonly size: SiteEnvironmentSize;
 }
+
+/**
+ * One required entry the site holds no value for, of the kind its
+ * declarations name: the tasks that read it (and `user-pool:<name>` for a
+ * federated pool's provider credentials) cannot run until it is set.
+ */
+export interface UnconfiguredRequiredEntry {
+  readonly name: string;
+  readonly kind: 'variable' | 'secret';
+  /** The sorted task names, and `user-pool:<name>` entries, that declare it. */
+  readonly usedBy: readonly string[];
+}
+
+/**
+ * The required entries of a site's environment without a value, sorted by
+ * name: what push, `walde deploy status`, `walde deploy restore`, and
+ * `walde env list` warn about. An entry stored under another kind than the
+ * one declared counts as without a value, as the platform reports it.
+ */
+export function unconfiguredRequiredEntriesOf(environment: Pick<SiteEnvironment, 'entries'>): UnconfiguredRequiredEntry[] {
+  return environment.entries
+    .filter((entry) => entry.required && !entry.configured)
+    .map((entry) => Object.freeze({ name: entry.name, kind: entry.kind, usedBy: [...entry.usedBy].sort() }))
+    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+}

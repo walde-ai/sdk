@@ -4,11 +4,13 @@ import { Project, ProjectState } from '@/sdk/domain/entities/project';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { ProjectDeploymentsRepository } from '@/sdk/domain/ports/out/project-deployments-repository';
+import type { GitHubIntegrationRepository } from '@/sdk/domain/ports/out/github-integration-repository';
 
 import { requireText, validateChangeId } from './deploy-history-params';
 import { ProjectChangeFuture } from './project-change-future';
 import { ProjectChangesFuture } from './project-changes-future';
 import { ProjectStageFuture } from './project-stage-future';
+import { ProjectGitHubFuture } from './project-github-future';
 
 const INITIAL_POLL_INTERVAL_MS = 500;
 const MAX_POLL_INTERVAL_MS = 5000;
@@ -22,20 +24,23 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
   private createParams?: { name: string; stages: Array<{ name: string; siteId: string }> };
   private stageData?: Record<string, unknown>;
 
-  constructor({ parent, projectsRepo, projectId, deploymentsRepo }: {
+  constructor({ parent, projectsRepo, projectId, deploymentsRepo, githubRepo }: {
     parent: WaldeAdmin;
     projectsRepo: ProjectRepository;
     projectId?: string;
     deploymentsRepo?: ProjectDeploymentsRepository;
+    githubRepo?: GitHubIntegrationRepository;
   }) {
     super({ parent });
     this.projectsRepo = projectsRepo;
     this.projectId = projectId;
     this.deploymentsRepo = deploymentsRepo;
+    this.githubRepo = githubRepo;
   }
 
   private projectsRepo: ProjectRepository;
   private deploymentsRepo?: ProjectDeploymentsRepository;
+  private githubRepo?: GitHubIntegrationRepository;
 
   setCreateOperation(params: { name: string; stages: Array<{ name: string; siteId: string }> }): void {
     this.operation = 'create';
@@ -95,6 +100,21 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
       projectId: this.requireProjectId(),
       changeId: validateChangeId(params?.changeId, 'changeId'),
     });
+  }
+
+  /**
+   * The project's GitHub connection (spec
+   * issues/2026-12-18-github-integration, spec-02): `get`, `connect`,
+   * `sync`, `replaceBranch` and `disconnect`. Never mediated.
+   */
+  github(): ProjectGitHubFuture {
+    if (!this.projectId) {
+      throw new WaldeConfigurationError('Project ID required for GitHub operations');
+    }
+    if (!this.githubRepo) {
+      throw new WaldeConfigurationError('This admin client has no GitHub repository configured.');
+    }
+    return new ProjectGitHubFuture({ githubRepo: this.githubRepo, projectId: this.projectId });
   }
 
   private requireProjectId(): string {

@@ -1,6 +1,19 @@
 import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provider';
 import { Credentials } from '@/sdk/domain/entities';
-import { WaldeAuthenticationError, WaldeUnexpectedError } from '@/sdk/domain/errors';
+import { WaldeAuthenticationError, WaldeError, WaldeNetworkError, WaldeUnexpectedError } from '@/sdk/domain/errors';
+
+/** The `code` amazon-cognito-identity-js gives a request that got no answer. */
+const NO_ANSWER_CODE = 'NetworkError';
+
+function toRefreshError(error: Error & { code?: unknown }): WaldeError {
+  if (error.name === 'NotAuthorizedException') {
+    return new WaldeAuthenticationError('Refresh token has expired');
+  }
+  const message = `Failed to refresh tokens: ${error.message}`;
+  return error.code === NO_ANSWER_CODE
+    ? new WaldeNetworkError(message, error)
+    : new WaldeUnexpectedError(message, error);
+}
 
 /**
  * Browser-compatible implementation of TokenRefreshProvider using amazon-cognito-identity-js.
@@ -37,11 +50,7 @@ export class BrowserCognitoTokenRefreshProvider implements TokenRefreshProvider 
 
       cognitoUser.refreshSession(token, (err, session) => {
         if (err) {
-          if (err.name === 'NotAuthorizedException') {
-            reject(new WaldeAuthenticationError('Refresh token has expired'));
-          } else {
-            reject(new WaldeUnexpectedError('Failed to refresh tokens', err));
-          }
+          reject(toRefreshError(err));
           return;
         }
 

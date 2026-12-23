@@ -28,7 +28,7 @@ export interface CloudDeployStatus {
   /** What the deploy changed; present when `completed`. */
   readonly changes?: CloudDeployChanges;
   readonly stage?: string;
-  /** The stable reason code of a refusal, such as `store/protected-removal`. */
+  /** The stable reason code of a refusal, such as `store/protected-removal`, or of a deploy that ran out of time (`deploy/out-of-time`). */
   readonly reason?: string;
   /** The platform's message, which says what to do. */
   readonly message?: string;

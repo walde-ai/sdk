@@ -2,6 +2,11 @@ import {
   type StoredAuthSessionV1,
   parseStoredAuthSession,
 } from '@/sdk/domain/entities/auth/stored-auth-session';
+import {
+  STORED_DEFAULT_POOL_API_VERSION,
+  type StoredDefaultPoolV1,
+  parseStoredDefaultPool,
+} from '@/sdk/domain/entities/auth/stored-default-pool';
 import type {
   AuthSessionStoreChangeEvent,
   AuthSessionWriteContext,
@@ -10,6 +15,12 @@ import type {
 import type { WaldeAuthStorage } from '@/sdk/domain/ports/out/auth-storage';
 
 export const AUTH_STORAGE_KEY_PREFIX = 'walde.auth.';
+
+/**
+ * The item naming the default pool. It stays outside `AUTH_STORAGE_KEY_PREFIX`,
+ * behind which every tab and every older SDK reads a pool's session.
+ */
+export const DEFAULT_POOL_STORAGE_KEY = 'walde.default-user-pool';
 
 export interface StorageEventLike {
   readonly key: string | null;
@@ -49,7 +60,8 @@ function getSameTabSubscribers(storage: WaldeAuthStorage): Set<StoreListener> {
  * Persists one `StoredAuthSessionV1` item per pool under `walde.auth.<pool>`,
  * removes corrupt or unknown-version items on read, delivers same-tab writes
  * across all `MakeWalde()` instances on the page, and delivers cross-tab
- * updates via the `storage` event.
+ * updates via the `storage` event. While the default pool has a session, one
+ * more item under `walde.default-user-pool` names that pool.
  */
 export class LocalStorageAuthSessionStore implements IAuthSessionStore {
   private readonly localListeners = new Set<StoreListener>();
@@ -74,6 +86,7 @@ export class LocalStorageAuthSessionStore implements IAuthSessionStore {
     const parsed = parseStoredAuthSession(raw);
     if (parsed === null) {
       this.storage.removeItem(key);
+      this.recordDefaultPool(pool, false);
       return null;
     }
     return parsed;
@@ -81,6 +94,11 @@ export class LocalStorageAuthSessionStore implements IAuthSessionStore {
 
   write(pool: string, session: StoredAuthSessionV1, context?: AuthSessionWriteContext): void {
     const key = `${AUTH_STORAGE_KEY_PREFIX}${pool}`;
+    // The session goes last: an `authStorage` that keeps one value whatever
+    // the key must end up holding the session.
+    if (context?.isDefaultPool !== undefined) {
+      this.recordDefaultPool(pool, context.isDefaultPool);
+    }
     this.storage.setItem(key, JSON.stringify(session));
     this.emitSameTab({
       pool,
@@ -93,12 +111,47 @@ export class LocalStorageAuthSessionStore implements IAuthSessionStore {
   clear(pool: string, context?: AuthSessionWriteContext): void {
     const key = `${AUTH_STORAGE_KEY_PREFIX}${pool}`;
     this.storage.removeItem(key);
+    this.recordDefaultPool(pool, false);
     this.emitSameTab({
       pool,
       session: null,
       poolConfig: context?.poolConfig,
       isDefaultPool: context?.isDefaultPool,
     });
+  }
+
+  recordDefaultPool(pool: string, isDefaultPool: boolean): void {
+    // An `authStorage` may accept the session's key alone. A sign-in or a
+    // sign-out must not fail for this record: without it, only a sign-out
+    // that cannot read the manifest does not find the default pool's session.
+    try {
+      const raw = this.storage.getItem(DEFAULT_POOL_STORAGE_KEY);
+      const recorded = typeof raw === 'string' ? parseStoredDefaultPool(raw) : null;
+      if (typeof raw === 'string' && recorded === null) {
+        // Not this SDK's record: the session of a storage that keeps one value
+        // whatever the key, or the record of a newer SDK.
+        return;
+      }
+      if (isDefaultPool && recorded?.pool !== pool) {
+        const record: StoredDefaultPoolV1 = { apiVersion: STORED_DEFAULT_POOL_API_VERSION, pool };
+        this.storage.setItem(DEFAULT_POOL_STORAGE_KEY, JSON.stringify(record));
+      } else if (!isDefaultPool && recorded?.pool === pool) {
+        this.storage.removeItem(DEFAULT_POOL_STORAGE_KEY);
+      } else {
+        return; // The record is right as it is.
+      }
+    } catch {
+      return;
+    }
+  }
+
+  readDefaultPool(): string | null {
+    try {
+      const raw = this.storage.getItem(DEFAULT_POOL_STORAGE_KEY);
+      return typeof raw === 'string' ? (parseStoredDefaultPool(raw)?.pool ?? null) : null;
+    } catch {
+      return null;
+    }
   }
 
   subscribe(listener: StoreListener): () => void {

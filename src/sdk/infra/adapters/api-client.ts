@@ -57,11 +57,11 @@ export class ApiClient implements BackendCommunication {
    * Make a DELETE request and extract payload from standard response format
    * @param path - API endpoint path
    * @param headers - Optional custom headers
-   * @returns Promise resolving to the payload data
+   * @returns Promise resolving to the payload data, or undefined for a `204` that carries no body
    */
   public async delete<T>(path: string, headers?: Record<string, string>): Promise<T> {
-    const response = await this.httpClient.delete(path, headers) as ApiResponse<T>;
-    return response.payload;
+    const response = await this.httpClient.delete(path, headers) as ApiResponse<T> | null;
+    return response === null ? (undefined as T) : response.payload;
   }
 
   /**

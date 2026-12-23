@@ -259,6 +259,7 @@ describe('PushCloudApis', () => {
       deleted: [],
       warnings: [],
       unconfiguredRequired: [],
+      unconfiguredRequiredEntries: [],
       authSummary: {
         defaultPool: 'users',
         public: [{ name: 'contact-form', detail: '' }],
@@ -403,6 +404,36 @@ describe('AwaitCloudDeployOutcome', () => {
     expect(failure).toBeInstanceOf(WaldeCloudDeployError);
     expect((failure as WaldeCloudDeployError).outcome).toBe('unknown');
     expect(read).toHaveBeenCalledTimes(6);
+  });
+
+  // The platform ends a deploy after twenty minutes and records why at
+  // eighteen (#1958): a push that gave up earlier would report an unknown
+  // outcome for a deploy that is still running.
+  it('waits twenty minutes by default, so it hears of a deploy that ran out of time', async () => {
+    let clock = 0;
+    const recordedAt = 18 * 60_000 + 30_000;
+    const outOfTime: CloudDeployStatus = {
+      deployId: 'd-1',
+      state: 'failed',
+      stage: 'stores',
+      reason: 'deploy/out-of-time',
+      message: '[deploy/out-of-time] This deploy had not finished after 18 minutes, so it stopped.',
+    };
+    const clockwork = { now: () => clock, sleep: async (ms: number) => { clock += ms; } };
+
+    const failure = await new AwaitCloudDeployOutcome(
+      { read: async () => (clock >= recordedAt ? outOfTime : { deployId: 'd-1', state: 'pending' }) },
+      clockwork,
+    ).execute({ siteId: 'site-1', deployId: 'd-1' }).catch((error: unknown) => error);
+
+    expect((failure as WaldeCloudDeployError).outcome).toBe('failed');
+    expect((failure as WaldeCloudDeployError).message).toContain('[deploy/out-of-time]');
+
+    clock = 0;
+    const silent = await new AwaitCloudDeployOutcome({ read: async () => ({ deployId: 'd-1', state: 'pending' }) }, clockwork)
+      .execute({ siteId: 'site-1', deployId: 'd-1' }).catch((error: unknown) => error);
+    expect((silent as WaldeCloudDeployError).outcome).toBe('unknown');
+    expect(clock).toBe(20 * 60_000);
   });
 
   it('tolerates a failed status read, and errs after three in a row', async () => {

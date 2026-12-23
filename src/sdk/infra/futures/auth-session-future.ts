@@ -137,6 +137,16 @@ export class AuthSessionFuture<P extends string = DefaultUserPoolName> extends F
     return new SessionMfaFuture(this.deps, this.poolSelector);
   }
 
+  /**
+   * Signs this device out: removes the stored session and tells the
+   * `onChange` listeners first, then revokes the refresh token. A
+   * `WaldeNetworkError` says that the revocation got no answer; the session is
+   * gone from the device all the same.
+   *
+   * Two sessions outlast an error: one whose storage refuses the removal, and
+   * one that SDK 0.9.1 or earlier stored for the default pool, when nothing
+   * has read it with a connection since.
+   */
   signOut(): AuthTerminalFuture<undefined> {
     return new AuthTerminalFuture(async () => {
       return await this.deps.signOutSession.execute({

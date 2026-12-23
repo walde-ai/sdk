@@ -3,6 +3,7 @@ import { RemoteFilesRepo } from '@/sdk/domain/ports/out/remote-files-repo';
 import { S3ClientFactory } from '@/sdk/domain/ports/out/s3-client-factory';
 import { File, UiUploadCredentials } from '@/sdk/domain/entities';
 import { WaldeLocalError } from '@/sdk/domain/errors';
+import { contentTypeOfUploadedFile } from '@/sdk/infra/adapters/uploaded-file-content-type';
 
 /**
  * AWS S3 implementation for uploading UI files
@@ -31,44 +32,13 @@ export class AwsS3FilesRepo implements RemoteFilesRepo {
       Bucket: credentials.bucketName,
       Key: file.path,
       Body: file.content,
-      ContentType: this.getContentType(file.path)
+      ContentType: contentTypeOfUploadedFile(file.path)
     });
 
     try {
       await s3Client.send(command);
     } catch (error) {
       throw new WaldeLocalError('Failed to upload to S3', error as Error, { filePath: file.path });
-    }
-  }
-
-  /**
-   * Determine content type based on file extension
-   */
-  private getContentType(filePath: string): string {
-    const extension = filePath.split('.').pop()?.toLowerCase();
-    
-    switch (extension) {
-      case 'html':
-        return 'text/html';
-      case 'css':
-        return 'text/css';
-      case 'js':
-        return 'application/javascript';
-      case 'json':
-        return 'application/json';
-      case 'png':
-        return 'image/png';
-      case 'jpg':
-      case 'jpeg':
-        return 'image/jpeg';
-      case 'gif':
-        return 'image/gif';
-      case 'svg':
-        return 'image/svg+xml';
-      case 'ico':
-        return 'image/x-icon';
-      default:
-        return 'application/octet-stream';
     }
   }
 }

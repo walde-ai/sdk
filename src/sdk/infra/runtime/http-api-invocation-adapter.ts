@@ -68,6 +68,22 @@ const MALFORMED_BODY_MESSAGE = 'Invalid JSON body';
  */
 export const INTERNAL_ERROR_MESSAGE = 'Internal error';
 
+/**
+ * The message a deployed Task answers for a `500` it never ran the handler
+ * for, because the Task cannot run as deployed: a required environment entry
+ * without a value, an invalid auth rule, a missing input schema. It names no
+ * entry, pool, or schema, because the endpoint is public; the reason and the
+ * names stay in the Task's log under the error id.
+ */
+export const MISCONFIGURED_ERROR_MESSAGE = 'Task misconfigured';
+
+/**
+ * `metadata.code` of a `500`: `misconfigured` when the Task cannot run as
+ * deployed (its owner fixes the site, for example with `walde env set`), and
+ * `internal` when the handler ran and failed.
+ */
+export type TaskErrorCode = 'misconfigured' | 'internal';
+
 /** How the adapter answers a `500`; the default is the deployed, redacted one. */
 export interface HttpApiInvocationAdapterOptions {
   /**
@@ -90,15 +106,18 @@ function errorEnvelope(message: string): WaldeEnvelope<Record<string, never>> {
 /**
  * The envelope of a `500`: the error id in every mode, so a caller can quote
  * it and Walde finds the failure's log line (whose `errorId` is that id) with
- * one query; the error's own message only when details are exposed.
+ * one query; `code`, so a frontend tells a Task that is not configured yet
+ * from one that failed; the error's own message only when details are exposed.
  */
 function internalErrorEnvelope(
+  code: TaskErrorCode,
   message: string,
   errorId: string,
   exposeErrorDetails: boolean,
 ): WaldeEnvelope<Record<string, never>> {
-  const error = exposeErrorDetails ? message : `${INTERNAL_ERROR_MESSAGE} (error id ${errorId})`;
-  return { payload: {}, metadata: { error, errorId } };
+  const generic = code === 'misconfigured' ? MISCONFIGURED_ERROR_MESSAGE : INTERNAL_ERROR_MESSAGE;
+  const error = exposeErrorDetails ? message : `${generic} (error id ${errorId})`;
+  return { payload: {}, metadata: { error, errorId, code } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -222,10 +241,11 @@ export function decodeApiGatewayV2Event(rawEvent: unknown): InvocationDecodeResu
  * client expects. The response is always the standard envelope: `200` with
  * the output as the payload, `400` for an input the schema refused, `401`
  * for a caller without a valid session, `403` for a caller the `auth` rule or
- * the handler refuses, and `500` for a misconfigured task or a handler that
- * threw. A `500` never carries the error's text unless `exposeErrorDetails`
- * is set (`walde dev` only): it answers `Internal error` with the error id,
- * and the runtime has already logged the details under that id. Every branch
+ * the handler refuses, and `500` for a misconfigured task (`metadata.code`
+ * `misconfigured`) or a handler that threw (`internal`). A `500` never
+ * carries the error's text unless `exposeErrorDetails` is set (`walde dev`
+ * only): it answers `Task misconfigured` or `Internal error` with the error
+ * id, and the runtime has already logged the details under that id. Every branch
  * is spelled out, so an outcome kind added later fails to compile here
  * instead of answering a wrong status.
  */
@@ -259,10 +279,10 @@ export function completeHttpApiOutcome(
     return respond(403, errorEnvelope(outcome.message));
   }
   if (outcome.kind === 'misconfigured') {
-    return respond(500, internalErrorEnvelope(outcome.message, errorId, exposeErrorDetails));
+    return respond(500, internalErrorEnvelope('misconfigured', outcome.message, errorId, exposeErrorDetails));
   }
   if (outcome.kind === 'failed') {
-    return respond(500, internalErrorEnvelope(outcome.message, errorId, exposeErrorDetails));
+    return respond(500, internalErrorEnvelope('internal', outcome.message, errorId, exposeErrorDetails));
   }
   throw new Error(`Unknown task execution outcome kind: ${String((outcome as TaskExecutionOutcome<unknown>).kind)}`);
 }

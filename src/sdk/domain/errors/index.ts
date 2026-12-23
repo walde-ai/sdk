@@ -40,3 +40,5 @@ export { WaldeDeployError } from './walde-deploy-error';
 export type { WaldeDeployErrorDetails, WaldeDeployOutcome } from './walde-deploy-error';
 export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './walde-billing-error';
 export type { WaldeBillingErrorReason } from './walde-billing-error';
+export { WaldeGithubError, WALDE_GITHUB_ERROR_REASONS, isWaldeGithubErrorReason } from './walde-github-error';
+export type { WaldeGithubErrorReason } from './walde-github-error';

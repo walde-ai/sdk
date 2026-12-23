@@ -205,7 +205,9 @@ export type {
   SiteEnvironmentPropagation,
   SiteEnvironmentPropagationState,
   SiteEnvironmentSize,
+  UnconfiguredRequiredEntry,
 } from './sdk/domain/entities/site-environment';
+export { unconfiguredRequiredEntriesOf } from './sdk/domain/entities/site-environment';
 export {
   SiteEnvironmentFuture,
   SiteEnvironmentVariableFuture,
@@ -290,3 +292,35 @@ export { BillingSettleFuture, BillingSettlePreviewFuture, BillingSettlePayFuture
 export { AgentAvailabilityFuture } from './sdk/infra/futures/agent-availability-future';
 export type { BillingStandingRepository } from './sdk/domain/ports/out/billing-standing-repository';
 export { HttpBillingStandingRepository } from './sdk/infra/adapters/repositories/http-billing-standing-repo';
+
+// Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
+export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './sdk/domain/entities/open-item';
+export { OpenItemsFuture, OpenItemsListFuture } from './sdk/infra/futures/open-items-future';
+export type { OpenItemsRepository } from './sdk/domain/ports/out/open-items-repository';
+export { HttpOpenItemsRepository } from './sdk/infra/adapters/repositories/http-open-items-repo';
+
+// GitHub — the result types and the error of admin.github() and project({ id }).github() (spec issues/2026-12-18-github-integration, spec-02); never mediated
+export type {
+  GitHubAccountType,
+  GitHubRepositorySelection,
+  GitHubInstallation,
+  GitHubSetupAction,
+  GitHubAuthorizationInput,
+  GitHubAuthorizationCompletion,
+  GitHubAuthorization,
+  GitHubRepositorySummary,
+  GitHubConnectionState,
+  GitHubSyncDirection,
+  GitHubLastSync,
+  GitHubConnectedRepository,
+  GitHubConnection,
+  GitHubRepositoryChoice,
+  GitHubConnectInput,
+  GitHubSyncMode,
+} from './sdk/domain/entities/github';
+export { WaldeGithubError, WALDE_GITHUB_ERROR_REASONS, isWaldeGithubErrorReason } from './sdk/domain/errors/walde-github-error';
+export type { WaldeGithubErrorReason } from './sdk/domain/errors/walde-github-error';
+export { GitHubFuture, GitHubOperationFuture, GitHubAuthorizationFuture, GitHubInstallationsFuture, GitHubInstallationFuture, GitHubRepositoriesFuture } from './sdk/infra/futures/github-future';
+export { ProjectGitHubFuture } from './sdk/infra/futures/project-github-future';
+export type { GitHubIntegrationRepository } from './sdk/domain/ports/out/github-integration-repository';
+export { HttpGitHubRepository, GITHUB_UNSUPPORTED_MESSAGE } from './sdk/infra/adapters/repositories/http-github-repo';

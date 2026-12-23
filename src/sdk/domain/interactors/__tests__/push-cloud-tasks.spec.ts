@@ -15,7 +15,11 @@ import type { CloudDescriptor, CloudTaskDescriptor } from '@/sdk/domain/ports/ou
 import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
 import { readTaskDescriptor } from '../cloud/read-task-descriptor';
 import type { ReadCloudDescriptor } from '../cloud/read-cloud-descriptor';
-import { PushCloudTasks } from '../cloud/push-cloud-tasks';
+import { PushCloudTasks, type PushCloudTasksInput } from '../cloud/push-cloud-tasks';
+import { WaldeEnv } from '@/sdk/domain/entities/environment';
+import type { SiteEnvironment } from '@/sdk/domain/entities/site-environment';
+import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import { some } from '@/std';
 
 /**
  * The trigger summary of a push (spec
@@ -38,7 +42,11 @@ function taskDescriptor(name: string, instance: unknown): CloudTaskDescriptor {
 }
 
 /** Runs the push over the tasks given and answers its result. */
-async function pushOf(tasks: readonly CloudTaskDescriptor[]): Promise<CloudDeployResult> {
+async function pushOf(
+  tasks: readonly CloudTaskDescriptor[],
+  siteEnvironmentRepo?: SiteEnvironmentRepository,
+  options: { onNewRequiredEntries?: PushCloudTasksInput['onNewRequiredEntries']; order?: string[] } = {},
+): Promise<CloudDeployResult> {
   const descriptor: CloudDescriptor = { stores: [], userPools: [], tasks, warnings: [] };
   const bundleBuilder: IBundleBuilder = {
     build: async (input: BundleBuilderInput): Promise<CloudTaskBundle[]> =>
@@ -50,7 +58,10 @@ async function pushOf(tasks: readonly CloudTaskDescriptor[]): Promise<CloudDeplo
   // the deploy completed: the push fills the trigger summary from the
   // descriptor it read, whatever the deploy reports.
   const deployTrigger: ICloudApiDeployTrigger = {
-    trigger: async (): Promise<TriggeredCloudApiDeploy> => ({ deployId: 'site-1-deploy-1' }),
+    trigger: async (): Promise<TriggeredCloudApiDeploy> => {
+      options.order?.push('trigger');
+      return { deployId: 'site-1-deploy-1' };
+    },
   };
   const statusReader: ICloudApiDeployStatusReader = {
     read: async (): Promise<CloudDeployStatus> => ({ deployId: 'site-1-deploy-1', state: 'completed' }),
@@ -62,6 +73,7 @@ async function pushOf(tasks: readonly CloudTaskDescriptor[]): Promise<CloudDeplo
     deployTrigger,
     new AwaitCloudDeployOutcome(statusReader, { sleep: async () => undefined }),
     { execute: async (): Promise<CloudDescriptor> => descriptor } as unknown as ReadCloudDescriptor,
+    siteEnvironmentRepo,
   );
   const outcome = await push.execute({
     siteId: 'site-1',
@@ -69,6 +81,7 @@ async function pushOf(tasks: readonly CloudTaskDescriptor[]): Promise<CloudDeplo
     storeFilePaths: [],
     userPoolFilePaths: [],
     storesDirectoryPath: '/project/dev/cloud/src/stores',
+    ...(options.onNewRequiredEntries !== undefined ? { onNewRequiredEntries: options.onNewRequiredEntries } : {}),
   });
   expect(outcome.isOk()).toBe(true);
   return outcome.unwrap();
@@ -139,5 +152,105 @@ describe('PushCloudTasks: the trigger summary', () => {
   it('answers the rows as the summary type names them', () => {
     const row: CloudDeployTriggerSummaryRow = { taskName: 'daily-lead-digest', triggerId: 'nightly', kind: 'schedule', description: 'every day at 08:00 Europe/Rome' };
     expect(Object.keys(row)).toEqual(['taskName', 'triggerId', 'kind', 'description']);
+  });
+});
+
+/**
+ * #1942: a push names every required entry the site holds no value for, with
+ * the tasks that need it, so the developer sees which Cloud APIs answer
+ * `misconfigured` until the value is set.
+ */
+describe('PushCloudTasks: required entries without a value', () => {
+  class GetPlan {
+    readonly inputSchema = { safeParse: (raw: unknown) => ({ success: true, data: raw }) };
+    readonly environment = { EODHD_API_TOKEN: WaldeEnv.secret(), EODHD_BASE_URL: WaldeEnv.variable(), LOG_LEVEL: WaldeEnv.variable().optional() };
+    async handler(): Promise<void> {}
+  }
+  class GetRates {
+    readonly inputSchema = { safeParse: (raw: unknown) => ({ success: true, data: raw }) };
+    readonly environment = { ECB_DATA_API_URL: WaldeEnv.variable(), EODHD_API_TOKEN: WaldeEnv.secret() };
+    async handler(): Promise<void> {}
+  }
+
+  function environmentOf(configured: Record<string, 'variable' | 'secret'>): SiteEnvironment {
+    return {
+      siteId: 'site-1',
+      entries: Object.entries(configured).map(([name, kind]) => (kind === 'variable'
+        ? { name, kind, required: true, usedBy: [], configured: true, value: some('x'), updatedAt: '' }
+        : { name, kind, required: true, usedBy: [], configured: true, updatedAt: '' })),
+      propagation: { state: 'APPLIED', revision: 1, appliedRevision: 1, error: '' },
+      size: { bytes: 0, limit: 4096 },
+    };
+  }
+
+  function repoOf(environment: SiteEnvironment | Error): SiteEnvironmentRepository {
+    return {
+      get: async () => {
+        if (environment instanceof Error) {
+          throw environment;
+        }
+        return environment;
+      },
+    } as unknown as SiteEnvironmentRepository;
+  }
+
+  it('lists each required entry without a value once, with its kind and the sorted tasks that declare it', async () => {
+    // EODHD_BASE_URL is stored as a secret while declared a variable: it has no value of the declared kind.
+    const result = await pushOf(
+      [taskDescriptor('get-rates', new GetRates()), taskDescriptor('get-plan', new GetPlan())],
+      repoOf(environmentOf({ EODHD_BASE_URL: 'secret' })),
+    );
+
+    expect(result.unconfiguredRequired).toEqual(['ECB_DATA_API_URL', 'EODHD_API_TOKEN', 'EODHD_BASE_URL']);
+    expect(result.unconfiguredRequiredEntries).toEqual([
+      { name: 'ECB_DATA_API_URL', kind: 'variable', usedBy: ['get-rates'] },
+      { name: 'EODHD_API_TOKEN', kind: 'secret', usedBy: ['get-plan', 'get-rates'] },
+      { name: 'EODHD_BASE_URL', kind: 'variable', usedBy: ['get-plan'] },
+    ]);
+  });
+
+  it('leaves out an entry whose value is set, and answers no entry when the environment cannot be read', async () => {
+    const configured = await pushOf(
+      [taskDescriptor('get-rates', new GetRates())],
+      repoOf(environmentOf({ ECB_DATA_API_URL: 'variable', EODHD_API_TOKEN: 'secret' })),
+    );
+    const unreadable = await pushOf([taskDescriptor('get-rates', new GetRates())], repoOf(new Error('403')));
+
+    expect(configured.unconfiguredRequiredEntries).toEqual([]);
+    expect(unreadable.unconfiguredRequired).toEqual([]);
+    expect(unreadable.unconfiguredRequiredEntries).toEqual([]);
+  });
+
+  // #1953: `env set` refuses a name until a deploy declares it, so a required
+  // entry new in this push has no value when the deploy ends.
+  it('names, before the deploy is triggered, the required entries the site does not declare yet', async () => {
+    const order: string[] = [];
+    const heard: unknown[] = [];
+    // The site declares EODHD_API_TOKEN without a value and ECB_DATA_API_URL not at all.
+    const environment = environmentOf({});
+    const declared: SiteEnvironment = {
+      ...environment,
+      entries: [{ name: 'EODHD_API_TOKEN', kind: 'secret', required: true, usedBy: ['get-plan'], configured: false, updatedAt: '' }],
+    };
+
+    const result = await pushOf(
+      [taskDescriptor('get-rates', new GetRates())],
+      repoOf(declared),
+      { order, onNewRequiredEntries: (entries) => { order.push('notice'); heard.push(...entries); } },
+    );
+
+    expect(order).toEqual(['notice', 'trigger']);
+    expect(heard).toEqual([{ name: 'ECB_DATA_API_URL', kind: 'variable', usedBy: ['get-rates'] }]);
+    expect(result.unconfiguredRequired).toEqual(['ECB_DATA_API_URL', 'EODHD_API_TOKEN']);
+  });
+
+  it('calls nothing before the deploy when every required entry is declared, or when the environment cannot be read', async () => {
+    const onNewRequiredEntries = vi.fn();
+    const declared = environmentOf({ ECB_DATA_API_URL: 'variable', EODHD_API_TOKEN: 'secret' });
+
+    await pushOf([taskDescriptor('get-rates', new GetRates())], repoOf(declared), { onNewRequiredEntries });
+    await pushOf([taskDescriptor('get-rates', new GetRates())], repoOf(new Error('403')), { onNewRequiredEntries });
+
+    expect(onNewRequiredEntries).not.toHaveBeenCalled();
   });
 });

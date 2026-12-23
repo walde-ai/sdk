@@ -11,6 +11,7 @@ import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
 import type { BundleTaskInput } from '@/sdk/domain/ports/out/bundle-builder';
 import type {
+  CloudDescriptor,
   CloudPresetApiSource,
   CloudTaskDescriptor,
   CloudTaskSourceFile,
@@ -20,6 +21,7 @@ import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/de
 import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import type { UnconfiguredRequiredEntry } from '@/sdk/domain/entities/site-environment';
 import { ReadCloudDescriptor, userPoolEnvironmentDeclarations } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import { AwaitCloudDeployOutcome } from '@/sdk/domain/interactors/cloud/await-cloud-deploy-outcome';
 import { EMPTY_CLOUD_DEPLOY_CHANGES } from '@/sdk/domain/entities/cloud-deploy-changes';
@@ -53,6 +55,14 @@ export interface PushCloudTasksInput {
    * project's modules are evaluated from.
    */
   storesDirectoryPath: string;
+  /**
+   * Called once, before the deploy is triggered, with the required entries
+   * this push declares that the site does not declare yet: none of them can
+   * hold a value before the deploy declares it, so the tasks that need them
+   * answer "Task misconfigured" until each is set. Not called when there are
+   * none, or when the site's environment cannot be read.
+   */
+  onNewRequiredEntries?: (entries: readonly UnconfiguredRequiredEntry[]) => void;
 }
 
 /**
@@ -111,6 +121,13 @@ export class PushCloudTasks {
         userPoolFilePaths: [...input.userPoolFilePaths],
         ...presetFilePathsOf(input),
       });
+      const declarers = this.environmentDeclarersOf(descriptor);
+      if (input.onNewRequiredEntries !== undefined) {
+        const newRequired = await this.readNewRequired(input.siteId, declarers);
+        if (newRequired.length > 0) {
+          input.onNewRequiredEntries(newRequired);
+        }
+      }
       const credentials = await this.credentialsProvider.request(input.siteId);
       const uploaded = await this.uploader.upload({
         bundles,
@@ -128,10 +145,7 @@ export class PushCloudTasks {
       });
       const outcome = await this.deployOutcome.execute({ siteId: input.siteId, deployId: triggered.deployId });
       const outcomeWarnings = outcome.state === 'unconfirmed' ? [UNCONFIRMED_DEPLOY_WARNING] : [];
-      const unconfiguredRequired = await this.readUnconfiguredRequired(input.siteId, [
-        ...descriptor.tasks,
-        ...descriptor.userPools.map((pool) => ({ environment: userPoolEnvironmentDeclarations(pool) })),
-      ]);
+      const unconfiguredRequiredEntries = await this.readUnconfiguredRequired(input.siteId, declarers);
       const defaultPool = descriptor.userPools.find((pool) => pool.default)?.name ?? '';
       const authSummary = buildCloudApiAuthSummary({
         defaultPool,
@@ -149,7 +163,8 @@ export class PushCloudTasks {
         updated: [],
         deleted: [],
         warnings: [...outcomeWarnings, ...descriptor.warnings],
-        unconfiguredRequired,
+        unconfiguredRequired: unconfiguredRequiredEntries.map((entry) => entry.name),
+        unconfiguredRequiredEntries,
         authSummary,
         triggerSummary: this.triggerSummaryOf(descriptor.tasks),
       });
@@ -223,22 +238,16 @@ export class PushCloudTasks {
   /**
    * After the deploy completes the push reads the site's environment once
    * and names every required declaration without a configured value of the
-   * declared kind. A read that fails (for example a deployToken without
+   * declared kind, with the tasks (and `user-pool:<name>` entries) that
+   * declare it. A read that fails (for example a deployToken without
    * `home.environment.list`) answers the empty list: a warning must never
    * fail a push that succeeded.
    */
   private async readUnconfiguredRequired(
     siteId: string,
-    tasks: readonly { readonly environment?: readonly CloudApiEnvironmentDeclaration[] }[],
-  ): Promise<string[]> {
-    const requiredByName = new Map<string, EnvironmentEntryKind>();
-    for (const task of tasks) {
-      for (const declaration of task.environment ?? []) {
-        if (declaration.required) {
-          requiredByName.set(declaration.name, declaration.kind);
-        }
-      }
-    }
+    declarers: readonly EnvironmentDeclarer[],
+  ): Promise<UnconfiguredRequiredEntry[]> {
+    const requiredByName = requiredDeclarationsOf(declarers);
     if (requiredByName.size === 0 || this.siteEnvironmentRepo === undefined) {
       return [];
     }
@@ -256,9 +265,72 @@ export class PushCloudTasks {
       return [];
     }
 
-    return [...requiredByName.entries()]
-      .filter(([name, kind]) => configuredKinds.get(name) !== kind)
-      .map(([name]) => name)
-      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+    return entriesOf(requiredByName, (name, kind) => configuredKinds.get(name) !== kind);
   }
+
+  /**
+   * Before the deploy the push reads the site's environment once and names
+   * every required declaration the site does not declare yet: `env set`
+   * refuses a name until a deploy declares it, so such an entry has no value
+   * when the deploy ends. A declared entry without a value is left to the
+   * warning after the deploy. A read that fails answers the empty list.
+   */
+  private async readNewRequired(siteId: string, declarers: readonly EnvironmentDeclarer[]): Promise<UnconfiguredRequiredEntry[]> {
+    const requiredByName = requiredDeclarationsOf(declarers);
+    if (requiredByName.size === 0 || this.siteEnvironmentRepo === undefined) {
+      return [];
+    }
+    let declaredNames: Set<string>;
+    try {
+      const environment = await this.siteEnvironmentRepo.get(siteId);
+      declaredNames = new Set(environment.entries.map((entry) => entry.name));
+    } catch {
+      return [];
+    }
+    return entriesOf(requiredByName, (name) => !declaredNames.has(name));
+  }
+
+  /** The tasks, and the `user-pool:<name>` entries of the federated pools, with the environment each declares. */
+  private environmentDeclarersOf(descriptor: Pick<CloudDescriptor, 'tasks' | 'userPools'>): EnvironmentDeclarer[] {
+    return [
+      ...descriptor.tasks,
+      ...descriptor.userPools.map((pool) => ({ name: `user-pool:${pool.name}`, environment: userPoolEnvironmentDeclarations(pool) })),
+    ];
+  }
+}
+
+interface EnvironmentDeclarer {
+  readonly name: string;
+  readonly environment?: readonly CloudApiEnvironmentDeclaration[];
+}
+
+type RequiredDeclarations = Map<string, { kind: EnvironmentEntryKind; usedBy: Set<string> }>;
+
+/** Every required declaration by name, with its kind and the declarers that name it. */
+function requiredDeclarationsOf(declarers: readonly EnvironmentDeclarer[]): RequiredDeclarations {
+  const requiredByName: RequiredDeclarations = new Map();
+  for (const declarer of declarers) {
+    for (const declaration of declarer.environment ?? []) {
+      if (declaration.required) {
+        const existing = requiredByName.get(declaration.name);
+        if (existing === undefined) {
+          requiredByName.set(declaration.name, { kind: declaration.kind, usedBy: new Set([declarer.name]) });
+        } else {
+          existing.usedBy.add(declarer.name);
+        }
+      }
+    }
+  }
+  return requiredByName;
+}
+
+/** The required declarations the predicate keeps, sorted by name, each with its sorted declarers. */
+function entriesOf(
+  requiredByName: RequiredDeclarations,
+  keep: (name: string, kind: EnvironmentEntryKind) => boolean,
+): UnconfiguredRequiredEntry[] {
+  return [...requiredByName.entries()]
+    .filter(([name, { kind }]) => keep(name, kind))
+    .map(([name, { kind, usedBy }]) => Object.freeze({ name, kind, usedBy: [...usedBy].sort() }))
+    .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
 }

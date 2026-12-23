@@ -2,7 +2,7 @@ import type { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
 import { Future, Result, ok } from '@/std';
 
 import { SiteCloudTasksDirectoryFuture } from './site-cloud-tasks-directory-future';
-import type { SiteCloudTasksPushFuture } from './site-cloud-tasks-push-future';
+import type { SiteCloudTasksPushFuture, SiteCloudTasksPushOptions } from './site-cloud-tasks-push-future';
 
 export interface SiteCloudApiDirectoryFutureParams {
   parent: WaldeAdmin;
@@ -31,8 +31,8 @@ export class SiteCloudApiDirectoryFuture extends Future<SiteCloudApiDirectoryFut
     this.userPoolsDirectoryPath = params.userPoolsDirectoryPath;
   }
 
-  push(): SiteCloudTasksPushFuture {
-    return this.tasksDirectory().push();
+  push(options: SiteCloudTasksPushOptions = {}): SiteCloudTasksPushFuture {
+    return this.tasksDirectory().push(options);
   }
 
   async resolve(): Promise<Result<SiteCloudApiDirectoryFuture, never>> {

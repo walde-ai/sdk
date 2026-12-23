@@ -285,7 +285,7 @@ describe('TaskRuntime over the HTTP adapter', () => {
     const response = (await api.runtime.handle(httpEvent(undefined))) as LambdaProxyResult;
     expect(response.statusCode).toBe(500);
     // The caller reads a generic answer; the task's name stays in the log.
-    expect(envelopeOf(response).metadata).toEqual({ error: 'Internal error (error id req-1)', errorId: 'req-1' });
+    expect(envelopeOf(response).metadata).toEqual({ error: 'Task misconfigured (error id req-1)', errorId: 'req-1', code: 'misconfigured' });
     expect(api.logs()[1]).toMatchObject({ reason: 'missing-input-schema', errorId: 'req-1', executionId: 'req-1' });
     expect(String(api.logs()[1].errorMessage)).toContain('SchemaLess');
   });
@@ -313,9 +313,11 @@ describe('TaskRuntime over the HTTP adapter', () => {
     setActiveConfigurationSource(new LocalConfigurationSource({ entries: new Map(), localFilePath: 'dev/cloud/.env.local', envProvider: () => ({}) }));
     let optionalOutcome: TaskExecutionOutcome<unknown>;
     let requiredOutcome: TaskExecutionOutcome<unknown>;
+    let requiredResponse: LambdaProxyResult;
     try {
       optionalOutcome = await optional.runtime.execute(httpEvent(undefined));
       requiredOutcome = await required.runtime.execute(httpEvent(undefined));
+      requiredResponse = (await required.runtime.handle(httpEvent(undefined))) as LambdaProxyResult;
     } finally {
       setActiveConfigurationSource(previousSource);
     }
@@ -327,7 +329,11 @@ describe('TaskRuntime over the HTTP adapter', () => {
       expect(requiredOutcome.message).toContain('API_TOKEN');
     }
     expect(handler).toHaveBeenCalledTimes(1);
-    expect(required.messages()).toEqual(['Task invoked', 'Task misconfigured']);
+    expect(required.messages().slice(0, 2)).toEqual(['Task invoked', 'Task misconfigured']);
+    // #1942: the caller reads the code misconfigured, never the entry's name.
+    expect(requiredResponse.statusCode).toBe(500);
+    expect(envelopeOf(requiredResponse).metadata).toEqual({ error: 'Task misconfigured (error id req-1)', errorId: 'req-1', code: 'misconfigured' });
+    expect(requiredResponse.body).not.toContain('API_TOKEN');
   });
 
   it('answers a failure when the handler throws, with the error and the message', async () => {
@@ -353,7 +359,7 @@ describe('TaskRuntime over the HTTP adapter', () => {
     expect(h.logs()[1]).toMatchObject({ errorName: 'Error', errorMessage: 'boom' });
     const response = (await h.runtime.handle(httpEvent(undefined))) as LambdaProxyResult;
     expect(response.statusCode).toBe(500);
-    expect(envelopeOf(response)).toEqual({ payload: {}, metadata: { error: 'Internal error (error id req-1)', errorId: 'req-1' } });
+    expect(envelopeOf(response)).toEqual({ payload: {}, metadata: { error: 'Internal error (error id req-1)', errorId: 'req-1', code: 'internal' } });
   });
 
   // #1752: the message of a thrown error reached anonymous callers verbatim.
@@ -372,7 +378,7 @@ describe('TaskRuntime over the HTTP adapter', () => {
 
     expect(response.statusCode).toBe(500);
     expect(response.body).not.toContain('hunter2');
-    expect(envelopeOf(response).metadata).toEqual({ error: 'Internal error (error id req-leak)', errorId: 'req-leak' });
+    expect(envelopeOf(response).metadata).toEqual({ error: 'Internal error (error id req-leak)', errorId: 'req-leak', code: 'internal' });
     const failure = h.logs().find((line) => line.errorId === 'req-leak');
     expect(failure).toMatchObject({ message: 'Task failed', severity: 'ERROR', errorId: 'req-leak', executionId: 'req-leak', taskName: 'leaky', errorName: 'Error', errorMessage: secret });
     expect(String(failure?.errorStack)).toContain(secret);

@@ -3,7 +3,7 @@ import { Future, Result, ok } from '@/std';
 import { taskSourceKindOfFile } from '@/sdk/infra/adapters/cloud-source-files';
 import type { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
 
-import { SiteCloudTasksPushFuture } from './site-cloud-tasks-push-future';
+import { SiteCloudTasksPushFuture, type SiteCloudTasksPushOptions } from './site-cloud-tasks-push-future';
 
 export interface SiteCloudTaskFileFutureParams {
   parent: WaldeAdmin;
@@ -32,8 +32,13 @@ export class SiteCloudTaskFileFuture extends Future<SiteCloudTaskFileFuture, Wal
     this.userPoolsDirectoryPath = params.userPoolsDirectoryPath;
   }
 
-  push(): SiteCloudTasksPushFuture {
+  /**
+   * `onNewRequiredEntries` hears, before the deploy is triggered, the
+   * required entries the push declares that the site does not declare yet.
+   */
+  push(options: SiteCloudTasksPushOptions = {}): SiteCloudTasksPushFuture {
     return new SiteCloudTasksPushFuture({
+      ...options,
       parent: this.parent,
       siteId: this.siteId,
       taskFiles: [{ filePath: this.filePath, sourceKind: taskSourceKindOfFile(this.filePath) }],

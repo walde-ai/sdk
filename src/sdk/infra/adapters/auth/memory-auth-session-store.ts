@@ -16,6 +16,7 @@ type StoreListener = (event: AuthSessionStoreChangeEvent) => void;
 export class MemoryAuthSessionStore implements IAuthSessionStore {
   private readonly sessions = new Map<string, StoredAuthSessionV1>();
   private readonly listeners = new Set<StoreListener>();
+  private defaultPool: string | null = null;
 
   /** Whether any pool holds a session. */
   isEmpty(): boolean {
@@ -29,6 +30,9 @@ export class MemoryAuthSessionStore implements IAuthSessionStore {
 
   write(pool: string, session: StoredAuthSessionV1, context?: AuthSessionWriteContext): void {
     this.sessions.set(pool, session);
+    if (context?.isDefaultPool !== undefined) {
+      this.recordDefaultPool(pool, context.isDefaultPool);
+    }
     this.emit({
       pool,
       session,
@@ -39,12 +43,25 @@ export class MemoryAuthSessionStore implements IAuthSessionStore {
 
   clear(pool: string, context?: AuthSessionWriteContext): void {
     this.sessions.delete(pool);
+    this.recordDefaultPool(pool, false);
     this.emit({
       pool,
       session: null,
       poolConfig: context?.poolConfig,
       isDefaultPool: context?.isDefaultPool,
     });
+  }
+
+  recordDefaultPool(pool: string, isDefaultPool: boolean): void {
+    if (isDefaultPool) {
+      this.defaultPool = pool;
+    } else if (this.defaultPool === pool) {
+      this.defaultPool = null;
+    }
+  }
+
+  readDefaultPool(): string | null {
+    return this.defaultPool;
   }
 
   subscribe(listener: StoreListener): () => void {
