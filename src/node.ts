@@ -31,6 +31,12 @@ export {
 export type { FilesWorkspaceParams, FileStoresWorkspaceParams } from './sdk/infra/futures/files-workspace-future';
 export type { ScaffoldedFiles } from './sdk/domain/interactors/workspace/scaffold-files';
 export { renderFilesRegistries } from './sdk/domain/interactors/workspace/render-files-registries';
+export { FeedsWorkspaceFuture, SyncFeedsRegistriesFuture } from './sdk/infra/futures/feeds-workspace-future';
+export type { FeedsWorkspaceParams } from './sdk/infra/futures/feeds-workspace-future';
+export { renderFeedsRegistries } from './sdk/domain/interactors/workspace/render-feeds-registries';
+export { FeedWorkspaceFuture, ScaffoldFeedFuture } from './sdk/infra/futures/feed-workspace-future';
+export type { FeedWorkspaceParams } from './sdk/infra/futures/feed-workspace-future';
+export type { ScaffoldFeedAudience, ScaffoldedFeed } from './sdk/domain/interactors/workspace/scaffold-feed';
 export {
   LocalUserPoolFuture,
   LocalUserPoolUsersFuture,
@@ -62,9 +68,26 @@ export { LocalEventsFuture, LocalEventEmitFuture } from './sdk/infra/futures/loc
 export type { LocalEventsParams, LocalEventEmitRequest } from './sdk/infra/futures/local-events-future';
 export { LocalEventsHttpClient, LOCAL_EVENTS_ROUTE_PREFIX } from './sdk/infra/adapters/local-events-http-client';
 export type { LocalEventPublishRequest, ILocalEventPublisher } from './sdk/domain/ports/out/local-event-publisher';
+// The feeds of `walde dev` from a terminal (spec issues/2026-12-22-walde-reactivity, part 3).
+export { LocalFeedsFuture, LocalFeedPublishFuture, LocalFeedListenFuture } from './sdk/infra/futures/local-feeds-future';
+export type { LocalFeedsParams, LocalFeedPublishParams, LocalFeedListenParams } from './sdk/infra/futures/local-feeds-future';
+export { LocalFeedHttpClient, LOCAL_FEEDS_ROUTE_PREFIX } from './sdk/infra/adapters/local-feed-http-client';
+export type { ILocalFeedClient, LocalFeedMessageDocument, LocalFeedPublishDocument } from './sdk/domain/ports/out/local-feed-client';
 export { LocalEventDispatcher } from './sdk/infra/dev/local-event-dispatcher';
 export type { LocalEventSubscriber, LocalEventSubscriberTrigger, LocalEventDispatcherParams } from './sdk/infra/dev/local-event-dispatcher';
 export type { ILocalEventDispatcher, LocalEventDispatchInput } from './sdk/domain/ports/out/local-event-dispatcher';
+// Tools: the scaffold behind `walde tool create` and the local run behind `walde tool run`.
+export { ToolWorkspaceFuture, ScaffoldToolFuture } from './sdk/infra/futures/tool-workspace-future';
+export type { ToolWorkspaceParams } from './sdk/infra/futures/tool-workspace-future';
+export type { ScaffoldedTool } from './sdk/domain/interactors/workspace/scaffold-tool';
+export { readSkillsModule } from './sdk/infra/adapters/read-skills-module';
+export { SkillWorkspaceFuture, ScaffoldSkillFuture } from './sdk/infra/futures/skill-workspace-future';
+export type { SkillWorkspaceParams } from './sdk/infra/futures/skill-workspace-future';
+export type { ScaffoldedSkill } from './sdk/domain/interactors/workspace/scaffold-skill';
+export { LocalToolsFuture, LocalToolRunFuture } from './sdk/infra/futures/local-tools-future';
+export type { LocalToolsParams } from './sdk/infra/futures/local-tools-future';
+export { LocalToolsHttpClient, LOCAL_TOOLS_ROUTE_PREFIX } from './sdk/infra/adapters/local-tools-http-client';
+export type { LocalToolRunRequest, ILocalToolRunner } from './sdk/domain/ports/out/local-tool-runner';
 export { LocalTasksFuture, LocalTaskTriggersFuture } from './sdk/infra/futures/local-tasks-future';
 export type { LocalTasksParams } from './sdk/infra/futures/local-tasks-future';
 export type { LocalTaskTriggers, LocalTaskTrigger } from './sdk/domain/interactors/workspace/read-local-triggers';
@@ -198,6 +221,15 @@ export type { ChatSessionDetail } from './sdk/domain/entities/chat-session-detai
 // `invokeTask` run a Task through the real runtime in a test.
 export { WaldeTaskHandler, createTaskHandler } from './sdk/infra/lambda/walde-task-handler';
 export type { TaskHandlerDependencies, TaskHandlerOptions } from './sdk/infra/lambda/walde-task-handler';
+// The handler of a Lambda several tasks share, which the push's bundles import.
+export { SharedTaskHandler, createSharedTaskHandler } from './sdk/infra/lambda/shared-task-handler';
+export type { SharedTaskEntry, SharedTaskHandlerOptions } from './sdk/infra/lambda/shared-task-handler';
+export { HttpRouteSelector } from './sdk/infra/runtime/http-route-selector';
+export type { ISharedInvocationSelector, SharedInvocation } from './sdk/domain/ports/in/shared-invocation-selector';
+// The entry of the bundle that admits the listeners of a site's feeds; the
+// push generates the call.
+export { FeedGateHandler, createFeedGateHandler } from './sdk/infra/runtime/feed-gate-handler';
+export type { FeedGateAnswer, FeedGateSources } from './sdk/infra/runtime/feed-gate-handler';
 export { TaskRuntime } from './sdk/infra/runtime/task-runtime';
 export type {
   RuntimeTaskInstance,
@@ -225,6 +257,7 @@ export {
   invokeTask,
   handleTask,
   simulateSchedule,
+  simulateRawRequest,
   simulateEvent,
   RecordingTaskLogger,
   RecordingDeadLetterForwarder,
@@ -238,8 +271,16 @@ export type {
   AnyInvocationAdapters,
   QueuedInvocationAdapters,
   SimulateScheduleParams,
+  SimulateRawRequestParams,
   SimulateEventParams,
 } from './sdk/infra/runtime/task-testing';
+// The runtime of a tool: the one place that runs one, whoever calls it, and
+// the helpers that run one in a test.
+export { ToolRuntime } from './sdk/infra/runtime/tool-runtime';
+export type { ToolRuntimeParams } from './sdk/infra/runtime/tool-runtime';
+export { NodeToolContextProvider, nodeToolContextProvider } from './sdk/infra/runtime/node-tool-context-provider';
+export { createToolRun, invokeTool } from './sdk/infra/runtime/tool-testing';
+export type { CreateToolRunParams, InvokeToolParams } from './sdk/infra/runtime/tool-testing';
 export { ApiCallerGate } from './sdk/infra/runtime/api-caller-gate';
 export { OPEN_TASK_CALLER_GATE } from './sdk/domain/ports/out/task-caller-gate';
 export type {
@@ -274,6 +315,7 @@ export type {
   UsageAgentLine,
   UsageProjectItem,
   UsageProjectLine,
+  UsageWorkflowLine,
   UsageBreakdown,
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';

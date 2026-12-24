@@ -1,0 +1,56 @@
+import { cloudSourcePathOf } from './cloud-source-path';
+import { RESOURCE_NAME_PATTERN, kebabToPascal } from './resource-names';
+import { WaldeConfigurationError } from '@/sdk/domain/errors';
+
+const SOURCE_FILE_EXTENSION = '.ts';
+
+/** What `readClassOfFile` needs of a module that holds one class of a kind. */
+export interface ReadClassOfFileInput<TClass> {
+  readonly moduleNamespace: object;
+  readonly filePath: string;
+  /** The base class the file's class extends, as the messages name it. */
+  readonly baseClassName: string;
+  readonly isClass: (value: unknown) => value is TClass;
+}
+
+/** An error of a file of the cloud code: the message starts with the file, relative to the project. */
+export function cloudFileError(filePath: string, message: string): WaldeConfigurationError {
+  return new WaldeConfigurationError(`${cloudSourcePathOf(filePath)}: ${message}`, { filePath });
+}
+
+/** The name a file gives its class: the file's name without its extension, 1 to 60 lowercase letters, digits, or inner dashes. */
+export function nameOfClassFile(filePath: string): string {
+  const fileName = filePath.split(/[\\/]/).pop() ?? '';
+  const name = fileName.endsWith(SOURCE_FILE_EXTENSION) ? fileName.slice(0, -SOURCE_FILE_EXTENSION.length) : '';
+  if (!RESOURCE_NAME_PATTERN.test(name)) {
+    throw cloudFileError(filePath, 'The file name must have 1 to 60 lowercase letters, digits, or inner dashes. Rename the file.');
+  }
+  return name;
+}
+
+/**
+ * The one class of a kind a file exports: by name, never as the default
+ * export, and named the PascalCase form of the file.
+ */
+export function readClassOfFile<TClass extends { readonly name: string }>(input: ReadClassOfFileInput<TClass>): TClass {
+  const { moduleNamespace, filePath, baseClassName, isClass } = input;
+  const name = nameOfClassFile(filePath);
+  const defaultExport = (moduleNamespace as { default?: unknown }).default;
+  if (isClass(defaultExport)) {
+    throw cloudFileError(filePath, `The class "${defaultExport.name}" is the default export; export it by name.`);
+  }
+  const classes = [...new Set(Object.values(moduleNamespace).filter(isClass))];
+  if (classes.length === 0) {
+    throw cloudFileError(filePath, `The file exports no class that extends ${baseClassName}.`);
+  }
+  if (classes.length > 1) {
+    const names = classes.map((candidate) => `"${candidate.name}"`).join(', ');
+    throw cloudFileError(filePath, `The file exports ${classes.length} classes that extend ${baseClassName} (${names}); export exactly one.`);
+  }
+  const [found] = classes;
+  const expected = kebabToPascal(name);
+  if (found.name !== expected) {
+    throw cloudFileError(filePath, `For "${name}.ts" the class must be named "${expected}"; found "${found.name}".`);
+  }
+  return found;
+}

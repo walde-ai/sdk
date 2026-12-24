@@ -1,10 +1,12 @@
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
+import { realpathSync } from 'fs';
 import path from 'path';
 import { performance } from 'perf_hooks';
 
-import type { Plugin } from 'esbuild';
+import type { Metafile, Plugin } from 'esbuild';
 
+import { FEED_GATE_TASK_KIND, FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
 import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
 import { BundleTaskInput, BundleBuilderInput, CloudTaskBundle, IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import { findCloudPackageDirectory } from '@/sdk/infra/adapters/cloud-package-directory';
@@ -18,11 +20,20 @@ import { taskLambdaName } from '@/sdk/infra/adapters/task-lambda-name';
  */
 export const MAX_BUNDLE_ENTRY_POINTS_PER_BUILD = 10;
 
+/**
+ * The most raw JavaScript one shared Lambda holds, 50 MiB: below both limits
+ * AWS puts on a function's code uploaded directly, 50 MB compressed and
+ * 250 MB uncompressed.
+ */
+export const SHARED_BUNDLE_MAX_BYTES = 50 * 1024 * 1024;
+
 /** The esbuild plugin that serves each task's entry from memory. */
 const TASK_ENTRY_PLUGIN_NAME = 'walde-task-entries';
 /** The namespace of the virtual entries; a bundle comments its entry `walde-task-entry:<task>`. */
 const TASK_ENTRY_NAMESPACE = 'walde-task-entry';
 const TASK_ENTRY_PREFIX = `${TASK_ENTRY_NAMESPACE}:`;
+/** A metafile input that is no file: `walde-task-entry:<task>`, `(disabled):<path>`. Two characters, so a drive letter is a path. */
+const NAMESPACED_INPUT_PATTERN = /^(?:\(disabled\)|[A-Za-z][\w-]+):/;
 /**
  * The directory esbuild names its outputs under. With `write: false` it is
  * never created; it only keys the output files.
@@ -61,13 +72,58 @@ function resolveSdkNodeModulePath(fromFilePath: string): string {
   }
 }
 
+/** The real directory of the SDK package an entry imports. */
+function sdkPackageDirectoryOf(sdkNodeModulePath: string): string {
+  const entryDirectory = path.dirname(realpathSync(sdkNodeModulePath));
+  return findCloudPackageDirectory(entryDirectory) ?? entryDirectory;
+}
+
+/** The files as absolute paths, sorted by name, so every bundle of one push imports them in one order. */
+function sortedByFileName(filePaths: readonly string[]): string[] {
+  return filePaths
+    .map((filePath) => path.resolve(filePath))
+    .sort((left, right) => path.parse(left).name.localeCompare(path.parse(right).name));
+}
+
+/** The class each user pool file exports, `<Stem>UserPool`, with the path it is imported from. */
+function userPoolImportsOf(userPoolFilePaths: readonly string[]): { className: string; importPath: string }[] {
+  return sortedByFileName(userPoolFilePaths).map((poolFilePath) => ({
+    className: `${kebabToPascal(path.parse(poolFilePath).name)}UserPool`,
+    importPath: escapePathForImport(poolFilePath),
+  }));
+}
+
 /** What a bundle's entry wraps: the class a task file exports, or one API of a preset. */
 type EntryTaskSource =
   | { readonly kind: 'file'; readonly className: string; readonly importPath: string }
   | { readonly kind: 'preset'; readonly presetIndex: number; readonly preset: string; readonly key: string };
 
+/** The imports every entry shares, the pools' and the presets', and the expression of the project's user pool classes. */
+function commonImportsOf(input: {
+  userPools: readonly { className: string; importPath: string }[];
+  presetImportPaths: readonly string[];
+}): { poolImports: string[]; presetImports: string[]; userPoolsExpression: string } {
+  const poolImports = input.userPools.map((pool, index): string =>
+    `import { ${pool.className} as _userPool${index} } from ${JSON.stringify(pool.importPath)};`,
+  );
+  const presetImports = input.presetImportPaths.map((importPath, index): string =>
+    `import * as _presetModule${index} from ${JSON.stringify(importPath)};`,
+  );
+  const poolRefs = input.userPools.map((_pool, index): string => `_userPool${index}`);
+  const presetRefs = input.presetImportPaths.map((_importPath, index): string => `_presetModule${index}`);
+  const userPoolsExpression = presetRefs.length > 0
+    ? `collectProjectUserPools([${poolRefs.join(', ')}], [${presetRefs.join(', ')}])`
+    : `[${poolRefs.join(', ')}]`;
+  return { poolImports, presetImports, userPoolsExpression };
+}
+
+/** The class of a preset API, found by the preset's name and the key. */
+function presetClassExpression(source: Extract<EntryTaskSource, { kind: 'preset' }>): string {
+  return `presetApiClass(_presetModule${source.presetIndex}, ${JSON.stringify(source.preset)}, ${JSON.stringify(source.key)})`;
+}
+
 /**
- * The source of the entry every bundle is compiled from. It instantiates
+ * The source of the entry of a task's own Lambda. It instantiates
  * the Task by its class — the PascalCase form of its file's name, a named
  * export, or for a preset API `PresetClass.apis[key]`, found at cold start
  * by the preset's name and the key — and wraps it in `createTaskHandler`
@@ -88,16 +144,9 @@ function buildEntrySource(input: {
   userPools: readonly { className: string; importPath: string }[];
   presetImportPaths: readonly string[];
 }): string {
-  const poolImports = input.userPools.map((pool, index): string =>
-    `import { ${pool.className} as _userPool${index} } from ${JSON.stringify(pool.importPath)};`,
-  );
-  const presetImports = input.presetImportPaths.map((importPath, index): string =>
-    `import * as _presetModule${index} from ${JSON.stringify(importPath)};`,
-  );
-  const poolRefs = input.userPools.map((_pool, index): string => `_userPool${index}`);
-  const presetRefs = input.presetImportPaths.map((_importPath, index): string => `_presetModule${index}`);
+  const { poolImports, presetImports, userPoolsExpression } = commonImportsOf(input);
   const sdkNames = ['createTaskHandler'];
-  if (presetRefs.length > 0) {
+  if (input.presetImportPaths.length > 0) {
     sdkNames.push('collectProjectUserPools');
   }
   if (input.task.kind === 'preset') {
@@ -108,10 +157,7 @@ function buildEntrySource(input: {
     : [];
   const taskConstruction = input.task.kind === 'file'
     ? `const _task = new ${input.task.className}();`
-    : `const _task = new (presetApiClass(_presetModule${input.task.presetIndex}, ${JSON.stringify(input.task.preset)}, ${JSON.stringify(input.task.key)}))();`;
-  const userPoolsExpression = presetRefs.length > 0
-    ? `collectProjectUserPools([${poolRefs.join(', ')}], [${presetRefs.join(', ')}])`
-    : `[${poolRefs.join(', ')}]`;
+    : `const _task = new (${presetClassExpression(input.task)})();`;
   return [
     ...taskImport,
     ...poolImports,
@@ -124,13 +170,137 @@ function buildEntrySource(input: {
   ].join('\n');
 }
 
-interface PreparedTask {
-  name: string;
+/** One task of a shared Lambda's entry. */
+interface SharedEntryTask {
+  readonly name: string;
+  readonly kind: string;
+  readonly routeName: string;
+  readonly source: EntryTaskSource;
+}
+
+/**
+ * The source of the entry of a shared Lambda. It imports what every entry
+ * imports, the pools and the presets, and lists its tasks in name order. Each
+ * task's module is behind a dynamic import, which esbuild turns into a lazy
+ * call in the same file, so it is evaluated at the task's first request.
+ */
+function buildSharedEntrySource(input: {
+  tasks: readonly SharedEntryTask[];
+  sdkNodeModulePath: string;
+  userPools: readonly { className: string; importPath: string }[];
+  presetImportPaths: readonly string[];
+}): string {
+  const { poolImports, presetImports, userPoolsExpression } = commonImportsOf(input);
+  const sdkNames = ['createSharedTaskHandler'];
+  if (input.presetImportPaths.length > 0) {
+    sdkNames.push('collectProjectUserPools');
+  }
+  if (input.tasks.some((task) => task.source.kind === 'preset')) {
+    sdkNames.push('presetApiClass');
+  }
+  const construction = (source: EntryTaskSource): string => (source.kind === 'file'
+    ? `new (await import(${JSON.stringify(source.importPath)})).${source.className}()`
+    : `new (${presetClassExpression(source)})()`);
+  return [
+    ...poolImports,
+    ...presetImports,
+    `import { ${sdkNames.join(', ')} } from ${JSON.stringify(input.sdkNodeModulePath)};`,
+    'const _handler = createSharedTaskHandler({',
+    '  tasks: [',
+    ...input.tasks.map((task) =>
+      `    { name: ${JSON.stringify(task.name)}, kind: ${JSON.stringify(task.kind)}, routeName: ${JSON.stringify(task.routeName)}, load: async () => ${construction(task.source)} },`),
+    '  ],',
+    `  userPools: ${userPoolsExpression},`,
+    '});',
+    'export const handler = async (event: unknown) => _handler.handle(event);',
+    '',
+  ].join('\n');
+}
+
+/**
+ * The source of the gate's entry: every feed class and every user pool
+ * class of the project, handed to `createFeedGateHandler`. The imports are
+ * absolute and sorted, as a task's are, so an unchanged project keeps the
+ * gate's hash.
+ */
+function buildFeedGateEntrySource(input: {
+  sdkNodeModulePath: string;
+  feeds: readonly { className: string; importPath: string }[];
+  userPools: readonly { className: string; importPath: string }[];
+  presetImportPaths: readonly string[];
+}): string {
+  const { poolImports, presetImports, userPoolsExpression } = commonImportsOf(input);
+  const feedRefs = input.feeds.map((_feed, index): string => `_feed${index}`);
+  return [
+    ...input.feeds.map((feed, index): string => `import { ${feed.className} as _feed${index} } from ${JSON.stringify(feed.importPath)};`),
+    ...poolImports,
+    ...presetImports,
+    `import { ${['createFeedGateHandler', ...(input.presetImportPaths.length > 0 ? ['collectProjectUserPools'] : [])].join(', ')} } from ${JSON.stringify(input.sdkNodeModulePath)};`,
+    `const _handler = createFeedGateHandler({ feeds: [${feedRefs.join(', ')}], userPools: ${userPoolsExpression} });`,
+    'export const handler = async (event: unknown) => _handler.handle(event);',
+    '',
+  ].join('\n');
+}
+
+/** One entry of a build: a task's own Lambda, or a Lambda several tasks share. */
+interface PreparedEntry {
+  /** The entry's name in the build and in the bundle's comments: the task's, or `shared-lambdas/<lambdaName>`. */
+  key: string;
   lambdaName: string;
-  kind: BundleTaskInput['kind'];
-  filePath: string;
+  shared: boolean;
+  tasks: readonly { name: string; kind: BundleTaskInput['kind'] | typeof FEED_GATE_TASK_KIND; filePath: string }[];
+  /** The files every task of the entry imports: the pools and the presets. */
+  commonFilePaths: readonly string[];
   resolveDir: string;
   entrySource: string;
+  /** The real directory of the SDK package the entry imports. */
+  sdkPackageDirectory: string;
+}
+
+/**
+ * The project's files behind one output of a build, read from esbuild's
+ * metafile. A file whose code was all removed contributes no bytes and is
+ * left out, as are files under a `node_modules` directory and files of the
+ * SDK's own package, which a linked installation resolves elsewhere. Inputs
+ * esbuild makes up, such as the generated entry, carry a namespace before
+ * their path.
+ */
+function sourceFilePathsOf(
+  output: Metafile['outputs'][string],
+  absWorkingDir: string,
+  sdkPackageDirectory: string,
+  /** The inputs to keep; every one when omitted. */
+  reachable?: ReadonlySet<string>,
+): string[] {
+  return Object.entries(output.inputs)
+    .filter(([inputPath, { bytesInOutput }]) => bytesInOutput > 0 && !NAMESPACED_INPUT_PATTERN.test(inputPath))
+    .filter(([inputPath]) => reachable === undefined || reachable.has(inputPath))
+    .map(([inputPath]) => path.resolve(absWorkingDir, inputPath))
+    .filter((filePath) => !filePath.split(path.sep).includes('node_modules'))
+    .map((filePath) => realpathSync(filePath))
+    .filter((filePath) => !filePath.startsWith(`${sdkPackageDirectory}${path.sep}`))
+    .sort();
+}
+
+/**
+ * The inputs of a build the given files import, directly or not, themselves
+ * included: what one task of a shared bundle is made of, which the bundle's
+ * own list of inputs does not tell.
+ */
+function inputsReachableFrom(filePaths: readonly string[], metafile: Metafile, absWorkingDir: string): ReadonlySet<string> {
+  const roots = new Set(filePaths.map((filePath) => realpathSync(filePath)));
+  const pending = Object.keys(metafile.inputs)
+    .filter((inputPath) => !NAMESPACED_INPUT_PATTERN.test(inputPath) && roots.has(realpathSync(path.resolve(absWorkingDir, inputPath))));
+  const reachable = new Set(pending);
+  for (let inputPath = pending.pop(); inputPath !== undefined; inputPath = pending.pop()) {
+    for (const imported of metafile.inputs[inputPath]?.imports ?? []) {
+      if (imported.external !== true && !reachable.has(imported.path)) {
+        reachable.add(imported.path);
+        pending.push(imported.path);
+      }
+    }
+  }
+  return reachable;
 }
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
@@ -142,13 +312,13 @@ function chunk<T>(items: readonly T[], size: number): T[][] {
 }
 
 /**
- * The plugin that answers each task's entry from memory: the entry point
- * `walde-task-entry:<task>` resolves into the `walde-task-entry` namespace
- * under the task's name, and loads as the generated source with its
+ * The plugin that answers each entry from memory: the entry point
+ * `walde-task-entry:<key>` resolves into the `walde-task-entry` namespace
+ * under its key, a task's name or `shared-lambdas/<lambdaName>`, and loads as the generated source with its
  * `resolveDir` at the task file's directory. No entry file is written, so no
  * temporary path reaches the bundle's comments.
  */
-function taskEntriesPlugin(tasks: ReadonlyMap<string, PreparedTask>): Plugin {
+function taskEntriesPlugin(entries: ReadonlyMap<string, PreparedEntry>): Plugin {
   return {
     name: TASK_ENTRY_PLUGIN_NAME,
     setup(pluginBuild): void {
@@ -157,18 +327,21 @@ function taskEntriesPlugin(tasks: ReadonlyMap<string, PreparedTask>): Plugin {
         namespace: TASK_ENTRY_NAMESPACE,
       }));
       pluginBuild.onLoad({ filter: /.*/, namespace: TASK_ENTRY_NAMESPACE }, (args) => {
-        const task = tasks.get(args.path);
-        if (!task) {
-          return { errors: [{ text: `No task named "${args.path}" is part of this build` }] };
+        const entry = entries.get(args.path);
+        if (!entry) {
+          return { errors: [{ text: `No entry named "${args.path}" is part of this build` }] };
         }
-        return { contents: task.entrySource, loader: 'ts', resolveDir: task.resolveDir };
+        return { contents: entry.entrySource, loader: 'ts', resolveDir: entry.resolveDir };
       });
     },
   };
 }
 
 /**
- * Compiles one self-contained CommonJS bundle per task with esbuild. The
+ * Compiles one self-contained CommonJS bundle per Lambda with esbuild: one
+ * per task, or one for all tasks of a shared Lambda, which then holds the SDK
+ * and the common libraries once, and one
+ * for the gate when the project has a feed. The
  * bundle is the source artifact the control plane packages into a Lambda:
  * the SDK never builds a ZIP, so the Lambda packaging contract stays out of
  * it.
@@ -203,8 +376,8 @@ export class BundleBuilder implements IBundleBuilder {
     const startedAt = performance.now();
     // Every task is validated before the first esbuild call, so a push with
     // one broken task builds nothing.
-    const prepared = input.tasks.map((task) => this.prepare(input.siteId, task, input.userPoolFilePaths, input.presetFilePaths ?? []));
-    if (prepared.length === 0) {
+    const entries = this.prepareEntries(input);
+    if (entries.length === 0) {
       debugLog('BundleBuilder build completed', {
         siteId: input.siteId,
         outputBundleCount: 0,
@@ -215,21 +388,21 @@ export class BundleBuilder implements IBundleBuilder {
       return [];
     }
 
-    // The cloud package of the first task: module comments read relative to
+    // The cloud package of the first task, or of the feeds when there is none: module comments read relative to
     // it (`src/apis/<task>.ts`, `node_modules/...`). Without a package.json
     // above it, the task file's directory, the directory every build used
     // before.
-    const firstTaskDirectory = path.dirname(prepared[0].filePath);
+    const firstTaskDirectory = path.dirname(path.resolve((input.tasks[0] ?? entries[0].tasks[0]).filePath));
     const absWorkingDir = findCloudPackageDirectory(firstTaskDirectory) ?? firstTaskDirectory;
     const outdir = path.join(absWorkingDir, SCRATCH_OUTDIR_NAME);
 
     const { build } = await import('esbuild');
-    const outputs = new Map<string, Uint8Array>();
-    const batches = chunk(prepared, this.maxEntryPointsPerBuild);
+    const bundlesByTask = new Map<string, CloudTaskBundle>();
+    const batches = chunk(entries, this.maxEntryPointsPerBuild);
     for (const batch of batches) {
       const result = await build({
-        entryPoints: batch.map((task) => ({ in: `${TASK_ENTRY_PREFIX}${task.name}`, out: task.name })),
-        plugins: [taskEntriesPlugin(new Map(batch.map((task) => [task.name, task])))],
+        entryPoints: batch.map((entry) => ({ in: `${TASK_ENTRY_PREFIX}${entry.key}`, out: entry.key })),
+        plugins: [taskEntriesPlugin(new Map(batch.map((entry) => [entry.key, entry])))],
         absWorkingDir,
         bundle: true,
         platform: 'node',
@@ -237,49 +410,61 @@ export class BundleBuilder implements IBundleBuilder {
         target: 'node22',
         outdir,
         write: false,
+        metafile: true,
         external: ['esbuild'],
+        // Two modules of a bundle may declare one class name; each class keeps
+        // the name it was written with, which the runtime reads.
+        keepNames: true,
       });
-      for (const task of batch) {
-        const expectedPath = path.join(outdir, `${task.name}.js`);
+      for (const entry of batch) {
+        const expectedPath = path.join(outdir, `${entry.key}.js`);
         const output = result.outputFiles.find((file) => path.resolve(file.path) === expectedPath);
-        if (!output) {
+        const described = Object.entries(result.metafile.outputs)
+          .find(([outputPath]) => path.resolve(absWorkingDir, outputPath) === expectedPath);
+        if (!output || !described) {
           throw new WaldeSystemError('esbuild produced no bundle for a task', undefined, {
-            taskName: task.name,
-            filePath: task.filePath,
+            taskName: entry.tasks.map((task) => task.name).join(', '),
+            filePath: entry.tasks[0].filePath,
           });
         }
-        outputs.set(task.name, output.contents);
+        // The esbuild output is a single self-contained CommonJS JavaScript
+        // file, the source artifact alone: the control plane packages it into
+        // the Lambda's ZIP, so the deploy target's contract stays out of the
+        // SDK.
+        const bundle = output.contents;
+        if (entry.shared && bundle.length > SHARED_BUNDLE_MAX_BYTES) {
+          throw sharedBundleTooLarge(entry, bundle.length);
+        }
+        const hash = bundleHash(bundle);
+        debugLog('BundleBuilder produced bundle', {
+          siteId: input.siteId,
+          names: entry.tasks.map((task) => task.name),
+          lambdaName: entry.lambdaName,
+          shared: entry.shared,
+          hash,
+          bundleBytes: bundle.length,
+        });
+        for (const task of entry.tasks) {
+          const reachable = entry.shared
+            ? inputsReachableFrom([task.filePath, ...entry.commonFilePaths], result.metafile, absWorkingDir)
+            : undefined;
+          bundlesByTask.set(task.name, {
+            name: task.name,
+            lambdaName: entry.lambdaName,
+            hash,
+            bundle,
+            sharedLambda: entry.shared,
+            sourceFilePaths: sourceFilePathsOf(described[1], absWorkingDir, entry.sdkPackageDirectory, reachable),
+          });
+        }
       }
     }
 
-    const bundles = prepared.map((task): CloudTaskBundle => {
-      const bundle = outputs.get(task.name) as Uint8Array;
-      // The esbuild output is a single self-contained CommonJS JavaScript
-      // file (bundle: true, format: cjs, target: node22, external esbuild).
-      // This mirrors how the control plane builds its own Lambdas
-      // (packages/api/build-lambdas.js → dist/lambdas/<name>/index.js), which
-      // the CDK then deploys via `lambda.Code.fromAsset(...)`. The task deploy
-      // follows the same split: the SDK only produces the source artifact
-      // (this JS file), and the control-plane Lambda manager packages it into
-      // the Lambda `ZipFile` shape just-in-time. The SDK MUST NOT package a
-      // ZIP itself: doing so would leak the Lambda deploy-target contract
-      // into the SDK and couple the source artifact to a specific runtime
-      // packaging.
-      const hash = bundleHash(bundle);
-      debugLog('BundleBuilder produced bundle', {
-        siteId: input.siteId,
-        filePath: task.filePath,
-        name: task.name,
-        kind: task.kind,
-        lambdaName: task.lambdaName,
-        hash,
-        bundleBytes: bundle.length,
-      });
-      return { name: task.name, lambdaName: task.lambdaName, hash, bundle };
-    });
+    const gate = bundlesByTask.get(FEED_GATE_TASK_NAME);
+    const bundles = [...input.tasks.map((task) => bundlesByTask.get(taskNameOf(task))!), ...(gate === undefined ? [] : [gate])];
     debugLog('BundleBuilder build completed', {
       siteId: input.siteId,
-      outputBundleCount: bundles.length,
+      outputBundleCount: entries.length,
       outputNames: bundles.map((built) => built.name),
       durationMs: Math.round(performance.now() - startedAt),
       buildCalls: batches.length,
@@ -287,57 +472,124 @@ export class BundleBuilder implements IBundleBuilder {
     return bundles;
   }
 
-  private prepare(
+  /** One entry per Lambda: the tasks with one of their own in the order given, then the shared ones, then the gate of the feeds. */
+  private prepareEntries(input: BundleBuilderInput): PreparedEntry[] {
+    const sharedLambdas = input.sharedLambdas ?? [];
+    const sharing = new Set(sharedLambdas.flatMap((lambda) => lambda.tasks));
+    const presetFilePaths = input.presetFilePaths ?? [];
+    const dedicated = input.tasks
+      .filter((task) => !sharing.has(taskNameOf(task)))
+      .map((task) => this.prepareEntry([task], input.userPoolFilePaths, presetFilePaths, taskLambdaName(input.siteId, taskNameOf(task)), false));
+    const shared = sharedLambdas.map((lambda) => {
+      const tasks = [...lambda.tasks].sort().map((name) => {
+        const task = input.tasks.find((candidate) => taskNameOf(candidate) === name);
+        if (task === undefined) {
+          throw new WaldeSystemError('A shared Lambda names a task the push does not hold', undefined, { taskName: name, lambdaName: lambda.lambdaName });
+        }
+        return task;
+      });
+      return this.prepareEntry(tasks, input.userPoolFilePaths, presetFilePaths, lambda.lambdaName, true);
+    });
+    const feedFilePaths = input.feedFilePaths ?? [];
+    const gate = feedFilePaths.length === 0
+      ? []
+      : [this.prepareFeedGate(input.siteId, feedFilePaths, input.userPoolFilePaths, presetFilePaths)];
+    return [...dedicated, ...shared, ...gate];
+  }
+
+  /** The gate has no file of its own: its entry resolves its modules from the feeds directory. */
+  private prepareFeedGate(
     siteId: string,
-    task: BundleTaskInput,
+    feedFilePaths: readonly string[],
     userPoolFilePaths: readonly string[],
     presetFilePaths: readonly string[],
-  ): PreparedTask {
-    const parsed = path.parse(task.filePath);
-    if (parsed.ext !== '.ts') {
-      throw new WaldeSystemError('A task file must be a .ts file', undefined, { filePath: task.filePath });
+  ): PreparedEntry {
+    const feedPaths = sortedByFileName(feedFilePaths);
+    const presetPaths = sortedByFileName(presetFilePaths);
+    const [filePath] = feedPaths;
+    const sdkNodeModulePath = escapePathForImport(resolveSdkNodeModulePath(filePath));
+    return {
+      key: FEED_GATE_TASK_NAME,
+      lambdaName: taskLambdaName(siteId, FEED_GATE_TASK_NAME),
+      shared: false,
+      tasks: [{ name: FEED_GATE_TASK_NAME, kind: FEED_GATE_TASK_KIND, filePath }],
+      commonFilePaths: [...sortedByFileName(userPoolFilePaths), ...presetPaths],
+      resolveDir: path.dirname(filePath),
+      entrySource: buildFeedGateEntrySource({
+        sdkNodeModulePath,
+        feeds: feedPaths.map((feedFilePath) => ({
+          className: kebabToPascal(path.parse(feedFilePath).name),
+          importPath: escapePathForImport(feedFilePath),
+        })),
+        userPools: userPoolImportsOf(userPoolFilePaths),
+        presetImportPaths: presetPaths.map(escapePathForImport),
+      }),
+      sdkPackageDirectory: sdkPackageDirectoryOf(sdkNodeModulePath),
+    };
+  }
+
+  private prepareEntry(
+    tasks: readonly BundleTaskInput[],
+    userPoolFilePaths: readonly string[],
+    presetFilePaths: readonly string[],
+    lambdaName: string,
+    shared: boolean,
+  ): PreparedEntry {
+    for (const task of tasks) {
+      if (path.parse(task.filePath).ext !== '.ts') {
+        throw new WaldeSystemError('A task file must be a .ts file', undefined, { filePath: task.filePath });
+      }
     }
-    // A task file's task is named after its file; a preset API after the
-    // preset and its key, `<preset>-<key>`, which the descriptor read.
-    const name = task.presetApi === undefined ? parsed.name : task.name;
-    // The Lambda is named after the task, not its kind, its trigger or its
-    // file, so a live Lambda is updated in place by every later push.
-    const lambdaName = taskLambdaName(siteId, name);
-    const sdkNodeModulePath = escapePathForImport(resolveSdkNodeModulePath(task.filePath));
-    const filePath = path.resolve(task.filePath);
+    const sdkNodeModulePath = escapePathForImport(resolveSdkNodeModulePath(tasks[0].filePath));
     // Sorted by preset name, so every bundle of one push imports the presets
     // in the same order and an unchanged task keeps its hash.
-    const presetPaths = [...presetFilePaths]
-      .map((presetFilePath) => path.resolve(presetFilePath))
-      .sort((left, right) => path.parse(left).name.localeCompare(path.parse(right).name));
-    let source: EntryTaskSource;
-    if (task.presetApi === undefined) {
-      // The push names a task after its file and requires its class to be
-      // that name in PascalCase; the entry imports exactly that export.
-      source = { kind: 'file', className: kebabToPascal(name), importPath: escapePathForImport(filePath) };
-    } else {
+    const presetPaths = sortedByFileName(presetFilePaths);
+    const entryTasks = tasks.map((task): SharedEntryTask & { filePath: string } => {
+      const name = taskNameOf(task);
+      const filePath = path.resolve(task.filePath);
+      const described = { name, kind: task.kind, routeName: task.routeName ?? name, filePath };
+      if (task.presetApi === undefined) {
+        // The push names a task after its file and requires its class to be
+        // that name in PascalCase; the entry imports exactly that export.
+        return { ...described, source: { kind: 'file', className: kebabToPascal(name), importPath: escapePathForImport(filePath) } };
+      }
       let presetIndex = presetPaths.indexOf(filePath);
       if (presetIndex === -1) {
         presetPaths.push(filePath);
         presetIndex = presetPaths.length - 1;
       }
-      source = { kind: 'preset', presetIndex, preset: task.presetApi.preset, key: task.presetApi.key };
-    }
-    const entrySource = buildEntrySource({
-      task: source,
-      sdkNodeModulePath,
-      taskName: name,
-      taskKind: task.kind,
-      // Sorted by pool name, so every bundle of one push imports the pools
-      // in the same order and an unchanged task keeps its hash.
-      userPools: [...userPoolFilePaths]
-        .sort((left, right) => path.parse(left).name.localeCompare(path.parse(right).name))
-        .map((poolFilePath) => ({
-          className: `${kebabToPascal(path.parse(poolFilePath).name)}UserPool`,
-          importPath: escapePathForImport(path.resolve(poolFilePath)),
-        })),
-      presetImportPaths: presetPaths.map(escapePathForImport),
+      return { ...described, source: { kind: 'preset', presetIndex, preset: task.presetApi.preset, key: task.presetApi.key } };
     });
-    return { name, lambdaName, kind: task.kind, filePath, resolveDir: path.dirname(filePath), entrySource };
+    const common = {
+      sdkNodeModulePath,
+      userPools: userPoolImportsOf(userPoolFilePaths),
+      presetImportPaths: presetPaths.map(escapePathForImport),
+    };
+    const [first] = entryTasks;
+    return {
+      key: shared ? `shared-lambdas/${lambdaName}` : first.name,
+      lambdaName,
+      shared,
+      tasks: tasks.map((task, index) => ({ name: entryTasks[index].name, kind: task.kind, filePath: entryTasks[index].filePath })),
+      commonFilePaths: [...sortedByFileName(userPoolFilePaths), ...presetPaths],
+      resolveDir: path.dirname(first.filePath),
+      entrySource: shared
+        ? buildSharedEntrySource({ ...common, tasks: entryTasks })
+        : buildEntrySource({ ...common, task: first.source, taskName: first.name, taskKind: first.kind }),
+      sdkPackageDirectory: sdkPackageDirectoryOf(sdkNodeModulePath),
+    };
   }
+}
+
+/** A task file's task is named after its file; a preset API after the preset and its key, which the descriptor read. */
+function taskNameOf(task: BundleTaskInput): string {
+  return task.presetApi === undefined ? path.parse(task.filePath).name : task.name;
+}
+
+function sharedBundleTooLarge(entry: PreparedEntry, bytes: number): WaldeConfigurationError {
+  const names = entry.tasks.map((task) => task.name);
+  return new WaldeConfigurationError(
+    `The shared Lambda of ${names.join(', ')} would hold ${(bytes / (1024 * 1024)).toFixed(1)} MB of code; a shared Lambda holds at most ${SHARED_BUNDLE_MAX_BYTES / (1024 * 1024)} MB. Split the runtime in two, or give the largest task a dedicated runtime.`,
+    { tasks: names, bytes },
+  );
 }

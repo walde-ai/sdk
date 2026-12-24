@@ -41,6 +41,20 @@ const HANDLER_NOT_FOUND = new WaldeValidationError('Cloud code deploy not found'
 });
 
 describe('WriterApiCloudApiDeployStatusRepo', () => {
+  it('maps the task versions, and leaves them out for a platform that sends none', async () => {
+    const read = async (extra: Record<string, unknown>) => await new WriterApiCloudApiDeployStatusRepo({
+      get: vi.fn(async () => ({ deploy: { deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', ...extra } })),
+      post: vi.fn(),
+      put: vi.fn(),
+      delete: vi.fn(),
+    } as unknown as BackendCommunication).read(INPUT);
+
+    expect(await read({ publishedTaskVersions: ['a@2'], keptTaskVersions: [] })).toMatchObject({ publishedTaskVersions: ['a@2'], keptTaskVersions: [] });
+    const older = await read({});
+    expect(older).not.toHaveProperty('publishedTaskVersions');
+    expect(older).not.toHaveProperty('keptTaskVersions');
+  });
+
   it('maps the deploy wire to the status', async () => {
     const backend: BackendCommunication = {
       get: vi.fn(async () => ({ deploy: { deployId: 'site-1-deploy-1', state: 'refused', stage: 'plan', reason: 'store/protected-removal', message: 'm', storeName: 'notes' } })),
@@ -59,6 +73,7 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
     const changes = {
       tasksDeployed: 4, tasksDeleted: 0, storesCreated: 1, storesUpdated: 0, storesDeleted: 0,
       fileStoresCreated: 2, fileStoresUpdated: 0, fileStoresDeleted: 1,
+      feedsCreated: 1, feedsDeleted: 2,
       userPoolsCreated: 0, userPoolsUpdated: 1, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 1, authorizersDeleted: 0,
     };
     const backend: BackendCommunication = {
@@ -74,6 +89,20 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
       deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', finishedAt: '2026-12-16T09:58:21.540Z', changes,
     });
   });
+
+  it.each([[[]], [['This account can run 6 vCPU at the same time and this project can use 16.']]])(
+    'maps the container warnings of a completed deploy: %j',
+    async (containerWarnings) => {
+      const backend: BackendCommunication = {
+        get: vi.fn(async () => ({ deploy: { deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', containerWarnings } })),
+        post: vi.fn(),
+        put: vi.fn(),
+        delete: vi.fn(),
+      };
+
+      await expect(new WriterApiCloudApiDeployStatusRepo(backend).read(INPUT)).resolves.toMatchObject({ containerWarnings });
+    },
+  );
 
   it('reads a count an older platform omits, or sends in another shape, as 0, and a decimal string as its number', async () => {
     const backend: BackendCommunication = {
@@ -91,6 +120,7 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
     expect(status.changes).toEqual({
       tasksDeployed: 2, tasksDeleted: 0, storesCreated: 3, storesUpdated: 0, storesDeleted: 0,
       fileStoresCreated: 0, fileStoresUpdated: 0, fileStoresDeleted: 0,
+      feedsCreated: 0, feedsDeleted: 0,
       userPoolsCreated: 0, userPoolsUpdated: 0, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 0, authorizersDeleted: 0,
     });
   });

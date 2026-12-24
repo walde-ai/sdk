@@ -2,7 +2,7 @@ import path from 'path';
 
 import { validateScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
 import { resolveLocalTime } from '@/sdk/domain/entities/resolve-local-time';
-import { SCHEDULE_BRAND, TRIGGER_BRAND, reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
+import { SCHEDULE_BRAND, TRIGGER_BRAND } from '@/sdk/domain/entities/task-trigger';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import { formatIssueList } from '@/sdk/domain/entities/input-issues';
 import type { WaldeInputSchema, WaldeInputSchemaResult } from '@/sdk/domain/entities/task-input';
@@ -14,6 +14,7 @@ import {
   isWaldeEventName,
   reservedOpPrefixOf,
 } from '@/sdk/domain/entities/walde-event';
+import { type DeclaredApiPath, readDeclaredApiPath } from '@/sdk/domain/entities/cloud-api-custom-path';
 import { readApiEnvironmentDeclarations } from '@/sdk/domain/entities/environment';
 import type { EnvironmentDeclarer } from '@/sdk/domain/entities/environment';
 import {
@@ -21,6 +22,7 @@ import {
   readApiAuth,
   type ReadApiAuthParams,
 } from '@/sdk/domain/entities/cloud-api-auth-rule';
+import { declaresRawRequest, rawRequestRefusal } from '@/sdk/domain/entities/raw-request';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type {
   CloudTaskDescriptor,
@@ -28,6 +30,7 @@ import type {
   TaskSourceKind,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { readApiPermissions } from './read-api-permissions';
+import { readTaskRuntime } from './read-task-runtime';
 
 export interface ReadTaskDescriptorOptions {
   /** The absolute path of the task file; its stem is the task's name. */
@@ -314,18 +317,13 @@ function taskNameOf(options: ReadTaskDescriptorOptions): string {
   return options.name ?? path.parse(options.filePath).name;
 }
 
-function triggersOf(instance: unknown, options: ReadTaskDescriptorOptions, kind: TaskKind): CloudTaskTriggerDescriptor[] {
-  const name = taskNameOf(options);
-  const httpApiTrigger = (): CloudTaskTriggerDescriptor => {
-    const reservedReason = reservedHttpApiRouteReason(name);
-    if (reservedReason !== null) {
-      throw new WaldeConfigurationError(
-        `The task file "${options.filePath}" is reached over HTTP, but ${reservedReason}`,
-        { file: options.filePath, routeName: name },
-      );
-    }
-    return { kind: 'http-api', routeName: name };
-  };
+function triggersOf(
+  instance: unknown,
+  options: ReadTaskDescriptorOptions,
+  kind: TaskKind,
+  apiPath: () => DeclaredApiPath,
+): CloudTaskTriggerDescriptor[] {
+  const httpApiTrigger = (): CloudTaskTriggerDescriptor => ({ kind: 'http-api', routeName: apiPath().path });
   const declared = isRecord(instance) ? instance.triggers : undefined;
   if (declared === undefined) {
     return kind === 'api' ? [httpApiTrigger()] : [];
@@ -383,10 +381,21 @@ function authOf(instance: unknown, options: ReadTaskDescriptorOptions, kind: Tas
   return readApiAuth({ apiInstance: instance, pools: options.authPools, filePath: options.filePath });
 }
 
+/** Refuses `WaldeInput.rawRequest()` on a task that is not a public Cloud API. */
+function assertRawRequestAllowed(instance: unknown, options: ReadTaskDescriptorOptions, kind: TaskKind): void {
+  if (!declaresRawRequest(instance)) {
+    return;
+  }
+  const refusal = rawRequestRefusal({ instance, kind, auth: authOf(instance, options, kind), file: options.filePath });
+  if (refusal !== null) {
+    throw new WaldeConfigurationError(refusal, { file: options.filePath });
+  }
+}
+
 /**
  * Read one task instance as the descriptor carries it: its name from the
- * file, its kind, its triggers, its permissions, its `auth` rule and its
- * environment entries. The push's generated descriptor entry calls this for every task
+ * file, its kind, its triggers, its permissions, its `auth` rule, its
+ * environment entries and its runtime. The push's generated descriptor entry calls this for every task
  * file inside the child process, so the push and the run time read the same
  * members through the same code.
  *
@@ -395,15 +404,26 @@ function authOf(instance: unknown, options: ReadTaskDescriptorOptions, kind: Tas
  */
 export function readTaskDescriptor(instance: unknown, options: ReadTaskDescriptorOptions): CloudTaskDescriptor {
   const kind = kindOf(instance, options.sourceKind);
+  assertRawRequestAllowed(instance, options, kind);
+  const apiPath = (): DeclaredApiPath => readDeclaredApiPath({ instance, name: taskNameOf(options), file: options.filePath });
+  const triggers = triggersOf(instance, options, kind, apiPath);
+  // Only an API has a URL: a `path` member of any other task is the developer's own.
+  const declaredPath = kind === 'api' && apiPath().declared ? apiPath().path : undefined;
 
   return Object.freeze({
     name: taskNameOf(options),
     kind,
-    triggers: Object.freeze(triggersOf(instance, options, kind).map((trigger) => Object.freeze({ ...trigger }))),
+    triggers: Object.freeze(triggers.map((trigger) => Object.freeze({ ...trigger }))),
+    ...(declaredPath !== undefined ? { declaredPath } : {}),
     permissions: Object.freeze(readApiPermissions(isRecord(instance) ? instance : {})),
     auth: authOf(instance, options, kind),
     environment: Object.freeze(
       readApiEnvironmentDeclarations(toEnvironmentDeclarer(instance)).map((declaration) => Object.freeze({ ...declaration })),
     ),
+    runtime: readTaskRuntime({
+      instance,
+      filePath: options.filePath,
+      triggerKinds: triggers.map((trigger) => trigger.kind),
+    }),
   });
 }

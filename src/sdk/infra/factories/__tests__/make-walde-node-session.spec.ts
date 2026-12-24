@@ -222,13 +222,17 @@ describe('MakeWalde in Node without localStorage (#1881)', () => {
     const site = await startLocalSite();
     const walde = MakeWalde({ url: site.origin });
 
-    // Before any sign-in, an anonymous call reads no manifest and sends no token.
+    // Before any sign-in, an anonymous call sends no token. It reads the
+    // manifest for the path of the API, once for the whole instance (#2045).
     expect((await callProfile(walde)).isOk()).toBe(false);
+    expect((await callProfile(walde)).isOk()).toBe(false);
+    expect(site.apiAuthorizations.splice(0, 1)).toEqual([null]);
     expect(site.apiAuthorizations).toEqual([null]);
-    expect(site.manifestReads()).toBe(0);
+    expect(site.manifestReads()).toBe(1);
 
     await signIn(walde);
     const result = await callProfile(walde);
+    expect(site.manifestReads()).toBe(1);
 
     expect(result.isOk()).toBe(true);
     expect(site.apiAuthorizations[1]).toMatch(/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/);

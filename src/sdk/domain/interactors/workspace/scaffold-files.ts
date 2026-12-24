@@ -4,8 +4,9 @@ import { Result, err, ok } from '@/std';
 import { PUBLIC_SAFE_CONTENT_TYPES } from '@/sdk/domain/entities/public-safe-content-types';
 import { RESOURCE_NAME_PATTERN, kebabToPascal, pascalToKebab } from '@/sdk/domain/entities/resource-names';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+import { directSourceFiles } from './direct-source-files';
 import { writeFilesRegistries } from './render-files-registries';
-import { FILES_RELATIVE_PATH, directFilesStoreFiles } from './sync-files-registries';
+import { FILES_RELATIVE_PATH } from './sync-files-registries';
 
 const FILES_CLASS_SUFFIX = 'Files';
 const PASCAL_NAME_PATTERN = /^[A-Z][A-Za-z0-9]*$/;
@@ -113,7 +114,7 @@ export class ScaffoldFiles {
       await this.scaffoldingRepo.writeFile(filePath, buildFilesFileContent(className, access, accept));
 
       const filesDirectory = path.join(params.targetPath, FILES_RELATIVE_PATH);
-      const stems = directFilesStoreFiles(filesDirectory, await this.scaffoldingRepo.listFiles(filesDirectory))
+      const stems = directSourceFiles(filesDirectory, await this.scaffoldingRepo.listFiles(filesDirectory))
         .map((file) => path.basename(file, '.ts'))
         .filter((stem) => RESOURCE_NAME_PATTERN.test(stem));
       if (!stems.includes(kebab)) {

@@ -2,6 +2,7 @@ import { STORE_GRANT_KIND } from '../store-grant';
 import { CHART_GRANT_KIND } from './chart-grant';
 import { LEDGER_GRANT_KIND } from './ledger-grant';
 import { FILES_GRANT_KIND } from '../files-grant';
+import { FEED_GRANT_KIND } from '../feed-grant';
 import {
   USER_POOL_CAPABILITIES,
   USER_POOL_CAPABILITY_METHODS,
@@ -56,6 +57,7 @@ export const GRANT_KINDS: readonly WaldeGrantKind[] = Object.freeze([
   CHART_GRANT_KIND,
   LEDGER_GRANT_KIND,
   FILES_GRANT_KIND,
+  FEED_GRANT_KIND,
 ]);
 
 /**

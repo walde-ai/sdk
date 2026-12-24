@@ -1,3 +1,4 @@
+import { HttpSiteFeedsRepository } from '@/sdk/infra/adapters/repositories/http-site-feeds-repo';
 import { HttpSiteFilesRepository } from '@/sdk/infra/adapters/repositories/http-site-files-repo';
 import { NodeSiteFileTransfer } from '@/sdk/infra/adapters/files/node-site-file-transfer';
 import { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
@@ -91,6 +92,7 @@ export class WaldeAdminFactory {
     const storeAdminRepo = new HttpStoreAdminRepository(apiClient);
     const chartAdminRepo = new HttpChartAdminRepository(apiClient);
     const siteFilesRepo = new HttpSiteFilesRepository(apiClient);
+    const siteFeedsRepo = new HttpSiteFeedsRepository(apiClient);
     const ledgerAdminRepo = new HttpLedgerAdminRepository(apiClient);
     const siteEnvironmentRepo = new HttpSiteEnvironmentRepository(apiClient);
     const cloudApiDeploysRepo = new HttpCloudApiDeploysRepository(apiClient);
@@ -157,6 +159,7 @@ export class WaldeAdminFactory {
       storeAdminRepo,
       chartAdminRepo,
       siteFilesRepo,
+      siteFeedsRepo,
       siteFileTransfer: new NodeSiteFileTransfer(),
       ledgerAdminRepo,
       siteEnvironmentRepo,

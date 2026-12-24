@@ -1,8 +1,11 @@
 import { WaldeCloudApiError, type WaldeError, WaldeNetworkError, toWaldeError } from '@/sdk/domain/errors';
+import { CLOUD_API_URL_PREFIX } from '@/sdk/domain/entities/cloud-api-path';
+import type { ICloudApiPathSource } from '@/sdk/domain/ports/out/cloud-api-path-source';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
 import { Future, Result, err, ok } from '@/std';
 import type { WaldeApiInput, WaldeApiRegistry } from '@/sdk/domain/entities/api';
+import type { IsRawRequestInput } from '@/sdk/domain/entities/raw-request';
 
 const UNAUTHORIZED_CALL_MESSAGE =
   'Unauthorized: a valid session is required to call this API.';
@@ -13,10 +16,13 @@ const UNAUTHORIZED_CALL_MESSAGE =
  * `WaldeApiInput` (a call never mutates its input, so `readonly T[]` fits),
  * and returning a CloudApiCallFuture<TOutput> of the unchanged output type.
  *
+ * An API whose registered input is a `WaldeRawRequest` has no method: it is for
+ * callers outside Walde, which sign their requests.
+ *
  * When WaldeApiRegistry is empty (no APIs registered), this type is `{}`.
  */
 export type CloudApiFuture = {
-  [K in keyof WaldeApiRegistry]: [WaldeApiRegistry[K]['input']] extends [undefined]
+  [K in keyof WaldeApiRegistry as IsRawRequestInput<WaldeApiRegistry[K]['input']> extends true ? never : K]: [WaldeApiRegistry[K]['input']] extends [undefined]
     ? (input?: WaldeApiInput<WaldeApiRegistry[K]['input']>) => CloudApiCallFuture<WaldeApiRegistry[K]['output']>
     : (input: WaldeApiInput<WaldeApiRegistry[K]['input']>) => CloudApiCallFuture<WaldeApiRegistry[K]['output']>;
 };
@@ -70,8 +76,9 @@ function unansweredCall(cause: WaldeError): WaldeCloudApiError {
  * `resolve()` answers a failure as its message string, as it always has;
  * `resolveDetailed()` answers the same failure as a `WaldeCloudApiError`
  * that keeps the envelope's `errorId`, the status, and the whole metadata, or
- * the `cause` of a call without an answer. A call whose token cannot be read
- * or refreshed fails that way without being sent.
+ * the `cause` of a call without an answer. A call whose path cannot be read,
+ * or whose token cannot be read or refreshed, fails that way without being
+ * sent.
  */
 export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
   constructor(
@@ -79,7 +86,8 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
     private readonly apiName: string,
     private readonly input: unknown,
     private readonly useGet: boolean,
-    private readonly tokenSource: ICloudApiTokenSource
+    private readonly tokenSource: ICloudApiTokenSource,
+    private readonly pathSource: ICloudApiPathSource
   ) {
     super({ parent: undefined as never });
   }
@@ -92,8 +100,15 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
   async resolveDetailed(): Promise<Result<TOutput, WaldeCloudApiError>> {
     try {
       const kebabName = toKebabCase(this.apiName);
-      const endpoint = `/_walde/api/${kebabName}`;
-      const tokenResult = await this.tokenSource.getToken(kebabName);
+      // Together, so that a first call reads the manifest both need once.
+      const [pathResult, tokenResult] = await Promise.all([
+        this.pathSource.pathOf(kebabName),
+        this.tokenSource.getToken(kebabName),
+      ]);
+      if (pathResult.isErr()) {
+        return err(unansweredCall(pathResult.error));
+      }
+      const endpoint = `${CLOUD_API_URL_PREFIX}${pathResult.value}`;
       if (tokenResult.isErr()) {
         return err(unansweredCall(tokenResult.error));
       }
@@ -143,7 +158,8 @@ export class CloudApiCallFuture<TOutput> extends Future<TOutput, never> {
  */
 export function createCloudApiFuture(
   httpClient: FrontendHttpClient,
-  tokenSource: ICloudApiTokenSource
+  tokenSource: ICloudApiTokenSource,
+  pathSource: ICloudApiPathSource
 ): CloudApiFuture {
   return new Proxy({} as CloudApiFuture, {
     get(_target, prop) {
@@ -153,7 +169,7 @@ export function createCloudApiFuture(
       return (...args: unknown[]): CloudApiCallFuture<unknown> => {
         const useGet = args.length === 0;
         const input = useGet ? undefined : args[0];
-        return new CloudApiCallFuture<unknown>(httpClient, prop, input, useGet, tokenSource);
+        return new CloudApiCallFuture<unknown>(httpClient, prop, input, useGet, tokenSource, pathSource);
       };
     },
   });
@@ -166,13 +182,14 @@ export function createCloudApiFuture(
 export class CloudFuture extends Future<CloudFuture, never> {
   constructor(
     private readonly httpClient: FrontendHttpClient,
-    private readonly tokenSource: ICloudApiTokenSource
+    private readonly tokenSource: ICloudApiTokenSource,
+    private readonly pathSource: ICloudApiPathSource
   ) {
     super({ parent: undefined as never });
   }
 
   api(): CloudApiFuture {
-    return createCloudApiFuture(this.httpClient, this.tokenSource);
+    return createCloudApiFuture(this.httpClient, this.tokenSource, this.pathSource);
   }
 
   async resolve(): Promise<Result<CloudFuture, never>> {

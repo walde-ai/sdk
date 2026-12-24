@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
 import type { HttpApiTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
 import type {
@@ -59,6 +60,10 @@ export const HTTP_API_RESPONSE_HEADERS: Readonly<Record<string, string>> = Objec
 });
 
 const MALFORMED_BODY_MESSAGE = 'Invalid JSON body';
+const UNREADABLE_BODY_MESSAGE = 'Invalid body';
+
+/** The path a site serves its Cloud APIs under, which CloudFront removes before API Gateway. */
+const PUBLIC_API_PATH = '/_walde/api';
 
 /**
  * The message a deployed Task answers for a `500`. A handler's exception and
@@ -93,6 +98,12 @@ export interface HttpApiInvocationAdapterOptions {
    * does.
    */
   readonly exposeErrorDetails?: boolean;
+  /**
+   * Whether the input is the request as it arrived, a `WaldeRawRequest`,
+   * instead of its parsed JSON body: set for a task that declares
+   * `WaldeInput.rawRequest()`.
+   */
+  readonly rawRequest?: boolean;
 }
 
 function successEnvelope<T>(payload: T): WaldeEnvelope<T> {
@@ -169,15 +180,14 @@ export function isApiGatewayV2Event(rawEvent: unknown): boolean {
   return Object.prototype.hasOwnProperty.call(rawEvent, 'body');
 }
 
-/**
- * Reads one API Gateway v2 event into the normalized invocation. The request
- * body is the input, verbatim: a raw JSON document, never a Walde envelope.
- * A body that is absent, null or empty is `undefined`; a body that is not a
- * string, or not JSON, is a malformed payload — and even then the event and
- * the completion metadata are extracted, so the refusal can be answered on
- * the request that caused it.
- */
-export function decodeApiGatewayV2Event(rawEvent: unknown): InvocationDecodeResult<HttpApiTriggerSource, HttpApiCompletionMeta> {
+/** What both decoders read of an event: everything but its body and its query string. */
+interface HttpInvocationParts {
+  readonly event: Record<string, unknown>;
+  readonly invocationEvent: TaskInvocationEvent<HttpApiTriggerSource>;
+  readonly completionMeta: HttpApiCompletionMeta;
+}
+
+function readHttpInvocation(rawEvent: unknown): HttpInvocationParts {
   const event = (isRecord(rawEvent) ? rawEvent : {}) as Record<string, unknown>;
   const requestContext = isRecord(event.requestContext) ? event.requestContext : undefined;
   const http = isRecord(requestContext?.http) ? requestContext.http : undefined;
@@ -210,6 +220,19 @@ export function decodeApiGatewayV2Event(rawEvent: unknown): InvocationDecodeResu
     path,
     headers: Object.freeze(headers),
   });
+  return { event, invocationEvent, completionMeta };
+}
+
+/**
+ * Reads one API Gateway v2 event into the normalized invocation. The request
+ * body is the input, verbatim: a raw JSON document, never a Walde envelope.
+ * A body that is absent, null or empty is `undefined`; a body that is not a
+ * string, or not JSON, is a malformed payload — and even then the event and
+ * the completion metadata are extracted, so the refusal can be answered on
+ * the request that caused it.
+ */
+export function decodeApiGatewayV2Event(rawEvent: unknown): InvocationDecodeResult<HttpApiTriggerSource, HttpApiCompletionMeta> {
+  const { event, invocationEvent, completionMeta } = readHttpInvocation(rawEvent);
 
   const rawBody = event.body;
   if (rawBody === undefined || rawBody === null || rawBody === '') {
@@ -234,6 +257,40 @@ export function decodeApiGatewayV2Event(rawEvent: unknown): InvocationDecodeResu
 
   const invocation: TaskInvocation<unknown, HttpApiTriggerSource> = { event: invocationEvent, input: parsed };
   return { ok: true, invocation, completionMeta };
+}
+
+/**
+ * Reads one API Gateway v2 event into an invocation whose input is the
+ * request as it arrived. The body is never parsed, so nothing is read from it
+ * before the handler has checked its signature. The request is the input
+ * alone and never part of the trigger source, because the runtime logs the
+ * source of every invocation.
+ */
+export function decodeRawApiGatewayV2Event(rawEvent: unknown): InvocationDecodeResult<HttpApiTriggerSource, HttpApiCompletionMeta> {
+  const { event, invocationEvent, completionMeta } = readHttpInvocation(rawEvent);
+  const { body } = event;
+  if (body !== undefined && body !== null && typeof body !== 'string') {
+    return {
+      ok: false,
+      event: invocationEvent,
+      rejection: { reason: 'malformed-payload', message: UNREADABLE_BODY_MESSAGE },
+      completionMeta,
+    };
+  }
+  const input = new WaldeRawRequest({
+    method: completionMeta.method,
+    path: publicPathOf(completionMeta.path),
+    query: stringOf(event.rawQueryString),
+    headers: completionMeta.headers,
+    body: Buffer.from(body ?? '', event.isBase64Encoded === true ? 'base64' : 'utf8'),
+  });
+  return { ok: true, invocation: { event: invocationEvent, input }, completionMeta };
+}
+
+/** The path the sender called: without the query string, and with the prefix CloudFront removed. */
+function publicPathOf(eventPath: string): string {
+  const [path] = eventPath.split('?');
+  return path === PUBLIC_API_PATH || path.startsWith(`${PUBLIC_API_PATH}/`) ? path : `${PUBLIC_API_PATH}${path}`;
 }
 
 /**
@@ -307,7 +364,7 @@ export class HttpApiInvocationAdapter
   }
 
   decode(rawEvent: unknown): InvocationDecodeResult<HttpApiTriggerSource, HttpApiCompletionMeta> {
-    return decodeApiGatewayV2Event(rawEvent);
+    return this.options.rawRequest === true ? decodeRawApiGatewayV2Event(rawEvent) : decodeApiGatewayV2Event(rawEvent);
   }
 
   complete(params: InvocationCompletionParams<HttpApiTriggerSource, HttpApiCompletionMeta>): LambdaProxyResult {

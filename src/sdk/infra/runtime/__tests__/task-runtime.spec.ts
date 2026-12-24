@@ -21,6 +21,7 @@ import { LocalConfigurationSource } from '@/sdk/infra/adapters/local-configurati
 import { HttpApiInvocationAdapter } from '../http-api-invocation-adapter';
 import type { LambdaProxyResult } from '../http-api-invocation-adapter';
 import { JsonTaskLogger } from '../json-task-logger';
+import { nodeDeclaredEnvironmentProvider } from '../node-declared-environment-provider';
 import { nodeTaskContextProvider } from '../node-task-context-provider';
 import { TaskRuntime } from '../task-runtime';
 import type { RuntimeTaskInstance, TaskRuntimeDependencies } from '../task-runtime';
@@ -123,6 +124,37 @@ function harnessOf(
 function envelopeOf(result: LambdaProxyResult): { payload: unknown; metadata: Record<string, unknown> } {
   return JSON.parse(result.body) as { payload: unknown; metadata: Record<string, unknown> };
 }
+
+describe('TaskRuntime and the environment a Task declares', () => {
+  const schema = { safeParse: (raw: unknown) => ({ success: true as const, data: raw }) };
+
+  it('binds the names the running Task declares, apart for two overlapping executions, and nothing outside one', async () => {
+    const seen: Record<string, string[]> = {};
+    let arrived = 0;
+    let release: () => void = () => undefined;
+    const bothInside = new Promise<void>((resolve) => { release = resolve; });
+    const taskDeclaring = (name: string, environment?: unknown): RuntimeTaskInstance => ({
+      inputSchema: schema,
+      environment,
+      handler: async () => {
+        arrived += 1;
+        if (arrived === 2) {
+          release();
+        }
+        await bothInside;
+        seen[name] = [...nodeDeclaredEnvironmentProvider.current()!.declaredNames];
+      },
+    }) as unknown as RuntimeTaskInstance;
+
+    await Promise.all([
+      harnessOf(taskDeclaring('one', { API_URL: WaldeEnv.variable(), API_TOKEN: WaldeEnv.secret() })).runtime.execute(httpEvent()),
+      harnessOf(taskDeclaring('none')).runtime.execute(httpEvent()),
+    ]);
+
+    expect(seen).toEqual({ one: ['API_URL', 'API_TOKEN'], none: [] });
+    expect(nodeDeclaredEnvironmentProvider.current()).toBeUndefined();
+  });
+});
 
 describe('TaskRuntime over the HTTP adapter', () => {
   it('runs the handler inside a bound context and answers the outcome of a success', async () => {

@@ -1,10 +1,12 @@
 import { WaldeApi } from '@/sdk/domain/entities/api';
+import { declaresRawRequest } from '@/sdk/domain/entities/raw-request';
 import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
 import { HttpApiInvocationAdapter } from '@/sdk/infra/runtime/http-api-invocation-adapter';
 import type { LambdaProxyResult } from '@/sdk/infra/runtime/http-api-invocation-adapter';
 import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
 import { TaskRuntime } from '@/sdk/infra/runtime/task-runtime';
 import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
+import { nodeDeclaredEnvironmentProvider } from '@/sdk/infra/runtime/node-declared-environment-provider';
 import { nodeTaskContextProvider } from '@/sdk/infra/runtime/node-task-context-provider';
 import { ApiCallerGate } from '@/sdk/infra/runtime/api-caller-gate';
 import type { HttpApiTriggerSource } from '@/sdk/domain/entities/task-invocation';
@@ -36,8 +38,9 @@ export class WaldeApiHandler<TInput = unknown, TOutput = unknown> {
     this.runtime = new TaskRuntime<TInput, TOutput, HttpApiTriggerSource>(
       api,
       {
-        adapters: new InvocationAdapterRegistry<HttpApiTriggerSource>([new HttpApiInvocationAdapter()]),
+        adapters: new InvocationAdapterRegistry<HttpApiTriggerSource>([new HttpApiInvocationAdapter({ rawRequest: declaresRawRequest(api) })]),
         contextProvider: nodeTaskContextProvider,
+        declaredEnvironmentProvider: nodeDeclaredEnvironmentProvider,
         callerGate: new ApiCallerGate(options.userPools),
         loggerFactory: (binding) => new JsonTaskLogger(binding, undefined, site),
         cloudFactory: () => MakeWaldeCloud(),

@@ -1,8 +1,8 @@
-import { promises as fs } from 'fs';
+import { type Dirent, promises as fs } from 'fs';
 import path from 'path';
 
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
-import type { CloudTaskSourceFile, TaskSourceKind } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import type { CloudSkillFolder, CloudTaskSourceFile, TaskSourceKind } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
 /**
  * The source files of one cloud directory: `.ts` files, `index.ts` excluded,
@@ -146,9 +146,86 @@ export function presetsDirectoryBeside(userPoolsDirectoryPath: string): string {
 export const listFileStoreFiles: (filesDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
 
 /**
+ * The tool files of the tools directory (`dev/cloud/src/tools`, beside the
+ * stores directory), enumerated with the rule `listStoreFiles` uses. A
+ * missing directory means no tools.
+ */
+export const listToolFiles: (toolsDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The tools directory of a project: `tools`, the sibling of its stores
+ * directory under `dev/cloud/src`.
+ */
+export function toolsDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'tools');
+}
+
+/**
+ * The skill files of the skills directory (`dev/cloud/src/skills`, beside
+ * the stores directory), enumerated with the rule `listStoreFiles` uses. A
+ * missing directory means no skills.
+ */
+export const listSkillFiles: (skillsDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The folders of the skills directory with every file inside, sorted, so a
+ * folder without a class and a file no skill reads can be reported.
+ * `node_modules` and names that start with a dot are ignored.
+ */
+export async function listSkillFolders(skillsDirectoryPath: string): Promise<CloudSkillFolder[]> {
+  const entries = await listVisibleEntries(skillsDirectoryPath);
+  const folders = entries.filter((entry) => entry.isDirectory()).map((entry) => path.join(skillsDirectoryPath, entry.name)).sort();
+  return await Promise.all(folders.map(async (folder) => ({ path: folder, filePaths: (await listFilesUnder(folder)).sort() })));
+}
+
+async function listVisibleEntries(directoryPath: string): Promise<Dirent[]> {
+  try {
+    const entries = await fs.readdir(directoryPath, { withFileTypes: true });
+    return entries.filter((entry) => entry.name !== 'node_modules' && !entry.name.startsWith('.'));
+  } catch (error) {
+    if (isMissing(error)) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+async function listFilesUnder(directoryPath: string): Promise<string[]> {
+  const entries = await listVisibleEntries(directoryPath);
+  const nested = await Promise.all(entries.map(async (entry) => {
+    const entryPath = path.join(directoryPath, entry.name);
+    return entry.isDirectory() ? await listFilesUnder(entryPath) : [entryPath];
+  }));
+  return nested.flat();
+}
+
+/**
+ * The skills directory of a project: `skills`, the sibling of its stores
+ * directory under `dev/cloud/src`.
+ */
+export function skillsDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'skills');
+}
+
+/**
  * The files directory of a project: `files`, the sibling of its stores
  * directory under `dev/cloud/src`.
  */
 export function filesDirectoryBeside(storesDirectoryPath: string): string {
   return path.join(path.dirname(storesDirectoryPath), 'files');
+}
+
+/**
+ * The feed files of the feeds directory (`dev/cloud/src/feeds`, beside the
+ * stores directory), enumerated with the rule `listStoreFiles` uses. A
+ * missing directory means no feeds.
+ */
+export const listFeedFiles: (feedsDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The feeds directory of a project: `feeds`, the sibling of its stores
+ * directory under `dev/cloud/src`.
+ */
+export function feedsDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'feeds');
 }

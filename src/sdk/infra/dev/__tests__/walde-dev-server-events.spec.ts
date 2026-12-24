@@ -3,7 +3,7 @@ import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WaldeDevServer } from '../walde-dev-server';
 import { buildLocalApplicationEventEnvelope, buildLocalEventDeliveryRecord, localEventQueueArn, LOCAL_SITE_ID } from '../local-trigger-record';
@@ -27,6 +27,11 @@ describe('WaldeDevServer: the local events', () => {
   let server: WaldeDevServer | null = null;
   let port: number;
   const lines: string[] = [];
+
+  // The first load of the SDK's entry takes seconds, and belongs to no test.
+  beforeAll(async () => {
+    await import(SDK_ENTRY);
+  }, 60_000);
 
   /** A file under `dev/cloud/src`, as a project writes it. */
   function write(relativePath: string, source: string): void {

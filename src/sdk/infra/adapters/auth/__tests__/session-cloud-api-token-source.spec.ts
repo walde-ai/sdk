@@ -95,8 +95,8 @@ describe('SessionCloudApiTokenSource', () => {
 
     const ticketToken = (await source.getToken('get-ticket')).unwrap();
     expect(ticketToken.isSome() && ticketToken.value).toBe('refreshed-staff-id-token');
-    expect(execute).toHaveBeenNthCalledWith(1, { poolSelector: 'customers' });
-    expect(execute).toHaveBeenNthCalledWith(2, { poolSelector: 'staff' });
+    expect(execute).toHaveBeenNthCalledWith(1, { poolSelector: 'customers', maxAgeMs: Number.POSITIVE_INFINITY });
+    expect(execute).toHaveBeenNthCalledWith(2, { poolSelector: 'staff', maxAgeMs: Number.POSITIVE_INFINITY });
 
     const catalogToken = (await source.getToken('get-catalog')).unwrap();
     expect(catalogToken.isNone()).toBe(true);

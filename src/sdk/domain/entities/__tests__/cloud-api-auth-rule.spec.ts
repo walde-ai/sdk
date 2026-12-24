@@ -313,9 +313,11 @@ describe('readApiAuth', () => {
       {
         name: 'submit-contact-form',
         auth: PUBLIC_CLOUD_API_AUTH_RULE,
+        path: 'forms/contact',
       },
       {
         name: 'get-ticket',
+        path: 'get-ticket',
         auth: {
           mode: 'required',
           branches: [
@@ -327,8 +329,8 @@ describe('readApiAuth', () => {
       },
     ]);
     expect(manifestApis).toEqual({
-      'get-ticket': { mode: 'required', pools: ['users', 'staff'] },
-      'submit-contact-form': { mode: 'public', pools: [] },
+      'get-ticket': { mode: 'required', pools: ['users', 'staff'], path: 'get-ticket' },
+      'submit-contact-form': { mode: 'public', pools: [], path: 'forms/contact' },
     });
   });
 });

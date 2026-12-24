@@ -1,5 +1,6 @@
 import type { CloudApiAuthRule } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
+import type { PlannedSharedLambda, SharedRuntimeKind } from '@/sdk/domain/entities/shared-lambda';
 import type { StoreSchemaManifest } from '@/sdk/domain/entities/store-schema-export';
 
 import { CloudTaskBundle } from './bundle-builder';
@@ -7,9 +8,11 @@ import { DeployBucketCredentials } from './deploy-bucket-credentials-provider';
 import type {
   CloudApiPermission,
   CloudChartDescriptor,
+  CloudFeedDescriptor,
   CloudFilesDescriptor,
   CloudLedgerDescriptor,
   CloudStoreDescriptor,
+  CloudFeedGateDescriptor,
   CloudTaskDescriptor,
   CloudTaskTriggerDescriptor,
   CloudUserPoolDescriptor,
@@ -43,6 +46,13 @@ export type DeployManifestLedger = CloudLedgerDescriptor;
 /** One file store of the deploy manifest: its name, `access`, `accept`, `maxSizeBytes` and termination protection. */
 export type DeployManifestFileStore = CloudFilesDescriptor;
 
+/**
+ * One feed of the deploy manifest: its name, its normalized rule, whether it
+ * has parameters, and how it declares `authorize`. The grants of a feed are
+ * on the gate task.
+ */
+export type DeployManifestFeed = Omit<CloudFeedDescriptor, 'permissions'>;
+
 /** One user pool of the deploy manifest, with the project's default resolved and its federation settings. */
 export type DeployManifestUserPool = CloudUserPoolDescriptor;
 
@@ -57,7 +67,7 @@ export type DeployManifestPermission = CloudApiPermission;
  */
 export interface DeployManifestTask {
   name: string;
-  kind: 'task' | 'api';
+  kind: (CloudTaskDescriptor | CloudFeedGateDescriptor)['kind'];
   hash: string;
   lambdaName: string;
   /** The grants the task declares, sorted by kind then name; may be empty. */
@@ -66,9 +76,42 @@ export interface DeployManifestTask {
   readonly auth: CloudApiAuthRule;
   /** The environment entries the task declares, sorted by name; may be empty. */
   readonly environment: readonly CloudApiEnvironmentDeclaration[];
+  /** Whether the task's Lambda receives the entries it declares, or those of the whole site. */
+  readonly environmentDelivery: 'declared' | 'site';
   /** The triggers the task declares: the HTTP route of an `api` task, or the schedule and event triggers of a plain task. */
   readonly triggers: readonly CloudTaskTriggerDescriptor[];
 }
+
+/**
+ * One runtime of the deploy manifest and the tasks that run in it: exactly
+ * one for `dedicated`, a Lambda of the task's own. The entries form a union
+ * discriminated by `kind`, and every task belongs to exactly one of them.
+ */
+export interface DeployManifestDedicatedRuntime {
+  kind: 'dedicated';
+  readonly tasks: readonly [string];
+  memoryMb: number;
+  timeoutSeconds: number;
+}
+
+/**
+ * One shared Lambda of a `grouped` or `pooled` runtime: a `grouped` runtime
+ * has one entry per access set among its tasks. The platform computes the set
+ * of each task again and refuses an entry that does not match.
+ */
+export interface DeployManifestSharedRuntime {
+  kind: SharedRuntimeKind;
+  /** The runtime's name. */
+  name: string;
+  /** The access set of the Lambda; for `pooled`, that of all its tasks together. */
+  accessSetHash: string;
+  /** The tasks in this Lambda, sorted; never empty. */
+  readonly tasks: readonly string[];
+  memoryMb: number;
+  timeoutSeconds: number;
+}
+
+export type DeployManifestRuntime = DeployManifestDedicatedRuntime | DeployManifestSharedRuntime;
 
 /**
  * The function entry the manifest carried while every task was a Cloud API.
@@ -76,7 +119,12 @@ export interface DeployManifestTask {
 export type DeployManifestFunction = DeployManifestTask;
 
 /**
- * The deploy manifest. The `2026-12-21` version carries the `files`, the
+ * The deploy manifest. The `2026-12-23` version carries the `runtimes`
+ * the tasks run in and each task's `environmentDelivery` beside everything
+ * of `2026-12-22`. The `2026-12-22` version carries the `feeds` beside
+ * everything of `2026-12-21`, a task's permissions may name a feed (kind
+ * `feed`), and a project with a feed holds one task of the kind `feed-gate`.
+ * The `2026-12-21` version carries the `files`, the
  * file stores the project declares, beside everything of `2026-12-20`, and
  * a task's permissions may name a file store (kind `files`). The
  * `2026-12-20` version carries the `ledgers`
@@ -84,8 +132,6 @@ export type DeployManifestFunction = DeployManifestTask;
  * ledger. The `2026-12-19` version carries the `charts` beside
  * everything of `2026-12-18`, and a task's permissions may name a chart. The
  * `2026-12-18` version carries every store's `sortKey` and `indexes` beside
- * everything of `2026-12-17`. The `2026-12-17` version carries a `tasks` list where
- * every entry names its `kind`, its `triggers`, its `permissions` and its
  * everything of `2026-12-17`. The `2026-12-17` version carries a `tasks` list where
  * every entry names its `kind`, its `triggers` (an `http-api` route, or
  * `schedule` and `event` triggers under their ids), its `permissions` and
@@ -95,8 +141,10 @@ export type DeployManifestFunction = DeployManifestTask;
  * API tasks reached over HTTP, as long as they declare no store.
  */
 export interface DeployManifest {
-  apiVersion: '2026-12-21';
+  apiVersion: '2026-12-23';
   readonly tasks: readonly DeployManifestTask[];
+  /** Where the tasks run, sorted by the name of the first task; every task is in exactly one entry. */
+  readonly runtimes: readonly DeployManifestRuntime[];
   /** The store list of the descriptor without `exportComplete`, an array that may be empty. */
   readonly stores: readonly DeployManifestStore[];
   /** The charts of accounts the project declares, sorted by name; an array that may be empty. */
@@ -105,6 +153,8 @@ export interface DeployManifest {
   readonly ledgers: readonly DeployManifestLedger[];
   /** The file stores the project declares, sorted by name; an array that may be empty. */
   readonly files: readonly DeployManifestFileStore[];
+  /** The feeds the project declares, sorted by name; an array that may be empty. */
+  readonly feeds: readonly DeployManifestFeed[];
   /** The user pools the project declares, an array that may be empty. */
   readonly userPools: readonly DeployManifestUserPool[];
 }
@@ -120,10 +170,16 @@ export interface UploadDeployArtifactsInput {
   ledgers?: readonly CloudLedgerDescriptor[];
   /** The file stores the project declares; absent means none. */
   files?: readonly CloudFilesDescriptor[];
+  /** The feeds the project declares; absent means none. */
+  feeds?: readonly CloudFeedDescriptor[];
   /** The user pools the project declares. */
   userPools: readonly CloudUserPoolDescriptor[];
-  /** Each task's kind, triggers, grants, auth rule and environment entries, by task name. */
-  tasks: readonly CloudTaskDescriptor[];
+  /** Each task's kind, triggers, grants, auth rule, environment entries and runtime, by task name. */
+  tasks: readonly (CloudTaskDescriptor | CloudFeedGateDescriptor)[];
+  /** The names of the tasks that keep receiving the whole site's configuration. */
+  tasksWithSiteEnvironment: ReadonlySet<string>;
+  /** The Lambdas the tasks of shared runtimes run in; absent means none. */
+  sharedLambdas?: readonly PlannedSharedLambda[];
 }
 
 export interface UploadDeployArtifactsResult {

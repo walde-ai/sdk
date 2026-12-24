@@ -26,6 +26,9 @@ function capturingS3ClientFactory(): { factory: { createS3Client: () => unknown 
   return { factory: { createS3Client: (): unknown => client }, puts };
 }
 
+/** What the push writes for a task that declares no runtime. */
+const DEFAULT_RUNTIME = { kind: 'dedicated' as const, memoryMb: 512, timeoutSeconds: 30 };
+
 const CREDENTIALS: DeployBucketCredentials = {
   accessKeyId: 'ak',
   secretAccessKey: 'sk',
@@ -38,17 +41,17 @@ const CREDENTIALS: DeployBucketCredentials = {
 const GZIP_CREDENTIALS: DeployBucketCredentials = { ...CREDENTIALS, bundleEncodings: ['raw', 'gzip'] };
 
 function bundle(name: string, lambdaName: string): CloudTaskBundle {
-  return { name, lambdaName, hash: `sha256:${name}`, bundle: new TextEncoder().encode(`// ${name}`) };
+  return { name, lambdaName, hash: `sha256:${name}`, bundle: new TextEncoder().encode(`// ${name}`), sharedLambda: false, sourceFilePaths: [] };
 }
 
 /** A bundle whose bytes compress, as an esbuild output does. */
 function largeBundle(name: string): CloudTaskBundle {
   const code = `// ${name}\n${'module.exports.answer = function answer() { return 42; };\n'.repeat(200)}`;
-  return { name, lambdaName: `site-1-${name}`, hash: `sha256:${name}`, bundle: new TextEncoder().encode(code) };
+  return { name, lambdaName: `site-1-${name}`, hash: `sha256:${name}`, bundle: new TextEncoder().encode(code), sharedLambda: false, sourceFilePaths: [] };
 }
 
 function apiDescriptor(name: string) {
-  return { name, kind: 'api' as const, triggers: [{ kind: 'http-api' as const, routeName: name }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE };
+  return { name, kind: 'api' as const, triggers: [{ kind: 'http-api' as const, routeName: name }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, runtime: DEFAULT_RUNTIME };
 }
 
 /**
@@ -89,7 +92,7 @@ function manifestOf(puts: CapturedPut[]): DeployManifest {
 }
 
 describe('DeployBucketS3Uploader', () => {
-  it('writes the bundles unchanged and the manifest in the 2026-12-21 shape carrying the file stores sorted by name, the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
+  it('writes the bundles unchanged and the manifest in the 2026-12-23 shape carrying the feeds and the file stores sorted by name, the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
     const captured = capturingS3ClientFactory();
     const uploader = new DeployBucketS3Uploader(captured.factory as never);
     const leadSchema = {
@@ -107,11 +110,16 @@ describe('DeployBucketS3Uploader', () => {
     const result = await uploader.upload({
       bundles: [bundle('contact-form', 'site-1-1a2b3c4d'), bundle('greet-api', 'site-1-5e6f7a8b')],
       credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(['contact-form']),
       charts: [{ name: 'italian-gaap', terminationProtection: true, properties: { version: '2026-12-19', jsonSchema: { type: 'object' }, complete: false } }],
       ledgers: [{ name: 'budget', chart: 'italian-gaap', terminationProtection: false }, { name: 'books', chart: 'italian-gaap', terminationProtection: true }],
       files: [
         { name: 'invoices', access: 'private', accept: ['application/pdf'], maxSizeBytes: 26214400, terminationProtection: true },
         { name: 'avatars', access: 'private', accept: ['image/*'], maxSizeBytes: 10485760, terminationProtection: false },
+      ],
+      feeds: [
+        { name: 'order-status', auth: { mode: 'required', branches: [{ pool: 'users', rule: 'signed-in', values: [] }] }, parameters: true, check: 'method', permissions: [{ kind: 'store', name: 'leads', capabilities: ['read'] }] },
+        { name: 'announcements', auth: PUBLIC_CLOUD_API_AUTH_RULE, parameters: false, check: 'none', permissions: [] },
       ],
       stores: [
         {
@@ -157,6 +165,7 @@ describe('DeployBucketS3Uploader', () => {
             { name: 'STRIPE_KEY', kind: 'secret', required: true },
             { name: 'API_URL', kind: 'variable', required: false },
           ],
+          runtime: DEFAULT_RUNTIME,
         },
         {
           name: 'greet-api',
@@ -167,6 +176,7 @@ describe('DeployBucketS3Uploader', () => {
             mode: 'required',
             branches: [{ pool: 'users', rule: 'groups-any', values: ['admin'] }],
           },
+          runtime: { kind: 'dedicated', memoryMb: 1024, timeoutSeconds: 20 },
         },
       ],
     });
@@ -182,7 +192,15 @@ describe('DeployBucketS3Uploader', () => {
 
     const manifest = manifestOf(captured.puts);
     expect(manifest).toEqual({
-      apiVersion: '2026-12-21',
+      apiVersion: '2026-12-23',
+      runtimes: [
+        { kind: 'dedicated', tasks: ['contact-form'], memoryMb: 512, timeoutSeconds: 30 },
+        { kind: 'dedicated', tasks: ['greet-api'], memoryMb: 1024, timeoutSeconds: 20 },
+      ],
+      feeds: [
+        { name: 'announcements', auth: PUBLIC_CLOUD_API_AUTH_RULE, parameters: false, check: 'none' },
+        { name: 'order-status', auth: { mode: 'required', branches: [{ pool: 'users', rule: 'signed-in', values: [] }] }, parameters: true, check: 'method' },
+      ],
       files: [
         { name: 'avatars', access: 'private', accept: ['image/*'], maxSizeBytes: 10485760, terminationProtection: false },
         { name: 'invoices', access: 'private', accept: ['application/pdf'], maxSizeBytes: 26214400, terminationProtection: true },
@@ -233,6 +251,7 @@ describe('DeployBucketS3Uploader', () => {
             { name: 'API_URL', kind: 'variable', required: false },
             { name: 'STRIPE_KEY', kind: 'secret', required: true },
           ],
+          environmentDelivery: 'site',
           triggers: [{ kind: 'http-api', routeName: 'contact-form' }],
         },
         {
@@ -246,6 +265,7 @@ describe('DeployBucketS3Uploader', () => {
             branches: [{ pool: 'users', rule: 'groups-any', values: ['admin'] }],
           },
           environment: [],
+          environmentDelivery: 'declared',
           triggers: [{ kind: 'http-api', routeName: 'greet-api' }],
         },
       ],
@@ -256,18 +276,20 @@ describe('DeployBucketS3Uploader', () => {
     expect(captured.puts.every((put) => put.Bucket === 'site-1-deploy')).toBe(true);
   });
 
-  it('writes empty files, ledgers, charts, stores and userPools lists when the project declares none', async () => {
+  it('writes empty feeds, files, ledgers, charts, stores and userPools lists when the project declares none', async () => {
     const captured = capturingS3ClientFactory();
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles: [bundle('greet-api', 'site-1-5e6f7a8b')],
       credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
       stores: [],
       userPools: [],
-      tasks: [{ name: 'greet-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'greet-api' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE }],
+      tasks: [{ name: 'greet-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'greet-api' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, runtime: DEFAULT_RUNTIME }],
     });
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2026-12-21');
+    expect(manifest.apiVersion).toBe('2026-12-23');
     expect(manifest.files).toEqual([]);
+    expect(manifest.feeds).toEqual([]);
     expect(manifest.charts).toEqual([]);
     expect(manifest.ledgers).toEqual([]);
     expect(manifest.stores).toEqual([]);
@@ -281,6 +303,7 @@ describe('DeployBucketS3Uploader', () => {
         permissions: [],
         auth: PUBLIC_CLOUD_API_AUTH_RULE,
         environment: [],
+        environmentDelivery: 'declared',
         triggers: [{ kind: 'http-api', routeName: 'greet-api' }],
       },
     ]);
@@ -291,6 +314,7 @@ describe('DeployBucketS3Uploader', () => {
     const attempt = new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles: [bundle('orphan-api', 'site-1-00000000')],
       credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
       stores: [],
       userPools: [],
       tasks: [],
@@ -306,12 +330,14 @@ describe('DeployBucketS3Uploader', () => {
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles,
       credentials: GZIP_CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
       stores: [],
       userPools: [],
       tasks: [apiDescriptor('contact-form'), apiDescriptor('greet-api')],
     });
 
-    const bundlePuts = captured.puts.filter((put) => put.Key !== 'deploy-manifest.json');
+    // The bundles are compressed and sent side by side, in no fixed order.
+    const bundlePuts = captured.puts.filter((put) => put.Key !== 'deploy-manifest.json').sort((left, right) => (left.Key! < right.Key! ? -1 : 1));
     expect(bundlePuts.map((put) => put.Key)).toEqual(['lambdas/contact-form/bundle.js', 'lambdas/greet-api/bundle.js']);
     bundlePuts.forEach((put, index) => {
       const body = Buffer.from(put.Body as Uint8Array);
@@ -331,6 +357,7 @@ describe('DeployBucketS3Uploader', () => {
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles,
       credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
       stores: [],
       userPools: [],
       tasks: [apiDescriptor('contact-form')],
@@ -349,6 +376,7 @@ describe('DeployBucketS3Uploader', () => {
       // Raw, so each PUT starts as soon as its slot does and the start order
       // is the order the uploader takes the bundles in.
       credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
       stores: [],
       userPools: [],
       tasks: names.map((name) => apiDescriptor(name)),
@@ -377,6 +405,7 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles: [bundle('sync-crm', 'site-1-3e4f5a6b')],
       credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
       stores: [],
       userPools: [],
       tasks: [{
@@ -388,11 +417,12 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
         ],
         permissions: [],
         auth: PUBLIC_CLOUD_API_AUTH_RULE,
+        runtime: DEFAULT_RUNTIME,
       }],
     });
 
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2026-12-21');
+    expect(manifest.apiVersion).toBe('2026-12-23');
     expect(manifest.tasks).toEqual([{
       name: 'sync-crm',
       kind: 'task',
@@ -401,11 +431,46 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
       permissions: [],
       auth: PUBLIC_CLOUD_API_AUTH_RULE,
       environment: [],
+      environmentDelivery: 'declared',
       triggers: [
         { kind: 'schedule', id: 'poll', schedule, input },
         { kind: 'event', id: 'on-lead', name: 'lead.created' },
       ],
     }]);
     expect(captured.puts.map((put) => put.Key)).toEqual(['lambdas/sync-crm/bundle.js', 'deploy-manifest.json']);
+  });
+
+  it('writes the bundle of a shared Lambda once under its own prefix, with one runtimes entry and the declared environment alone', async () => {
+    const captured = capturingS3ClientFactory();
+    const runtime = { kind: 'grouped' as const, name: 'orders', memoryMb: 1024, timeoutSeconds: 30 };
+    const shared = (name: string): CloudTaskBundle => ({ ...bundle(name, 'site-1-5f1c9a2e'), hash: 'sha256:orders', sharedLambda: true });
+    const lambda = {
+      kind: 'grouped' as const, name: 'orders', accessSetHash: 'a'.repeat(64), lambdaName: 'site-1-5f1c9a2e',
+      accessSet: { permissions: [], secrets: [], connectors: [] }, tasks: ['get-order', 'list-orders'], memoryMb: 1024, timeoutSeconds: 30,
+    };
+
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [shared('get-order'), bundle('health', 'site-1-1a2b3c4d'), shared('list-orders')],
+      credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
+      sharedLambdas: [lambda],
+      stores: [],
+      userPools: [],
+      tasks: [{ ...apiDescriptor('get-order'), runtime }, apiDescriptor('health'), { ...apiDescriptor('list-orders'), runtime }],
+    });
+
+    expect(captured.puts.map((put) => put.Key).sort()).toEqual([
+      'deploy-manifest.json', 'lambdas/health/bundle.js', 'shared-lambdas/site-1-5f1c9a2e/bundle.js',
+    ]);
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.runtimes).toEqual([
+      { kind: 'grouped', name: 'orders', accessSetHash: 'a'.repeat(64), tasks: ['get-order', 'list-orders'], memoryMb: 1024, timeoutSeconds: 30 },
+      { kind: 'dedicated', tasks: ['health'], memoryMb: 512, timeoutSeconds: 30 },
+    ]);
+    expect(manifest.tasks.map((task) => [task.name, task.lambdaName, task.hash, task.environmentDelivery])).toEqual([
+      ['get-order', 'site-1-5f1c9a2e', 'sha256:orders', 'declared'],
+      ['health', 'site-1-1a2b3c4d', 'sha256:health', 'declared'],
+      ['list-orders', 'site-1-5f1c9a2e', 'sha256:orders', 'declared'],
+    ]);
   });
 });

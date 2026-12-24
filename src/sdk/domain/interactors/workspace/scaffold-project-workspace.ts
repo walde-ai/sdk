@@ -2,7 +2,7 @@ import * as path from 'path';
 
 import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 import { EnsureApiRegistry } from '@/sdk/domain/interactors/workspace/ensure-api-registry';
-import { ZOD_VERSION_RANGE } from '@/sdk/domain/interactors/workspace/scaffold-task';
+import { ZOD_VERSION_RANGE } from '@/sdk/domain/interactors/workspace/ensure-zod-dependency';
 import { WALDE_SDK_VERSION } from '@/sdk/version';
 import { Result, ok, err } from '@/std';
 
@@ -149,6 +149,13 @@ function buildUiViteConfigContent(): string {
     "import { defineConfig } from 'vite';",
     "import vue from '@vitejs/plugin-vue';",
     '',
+    "// The routes under /_walde/dev/ run this project's code for a command on this machine.",
+    '// They are never forwarded, because Vite answers the network when it runs with --host.',
+    'function isLocalCommandRoute(url: string | undefined): boolean {',
+    "  const { pathname } = new URL(url ?? '/', 'http://localhost');",
+    "  return pathname.replace(/\\/+/g, '/').startsWith('/_walde/dev/');",
+    '}',
+    '',
     'export default defineConfig({',
     '  plugins: [vue()],',
     '  server: {',
@@ -156,6 +163,7 @@ function buildUiViteConfigContent(): string {
     "      '^/_walde': {",
     "        target: 'http://localhost:3001',",
     '        changeOrigin: true,',
+    '        bypass: (request) => (isLocalCommandRoute(request.url) ? false : undefined),',
     '      },',
     '    },',
     '  },',

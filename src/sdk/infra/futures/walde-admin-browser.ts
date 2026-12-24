@@ -1,6 +1,7 @@
 import type { AutoTopUpRepository } from '@/sdk/domain/ports/out/auto-top-up-repository';
 import type { BillingStandingRepository } from '@/sdk/domain/ports/out/billing-standing-repository';
 import { AgentAvailabilityFuture } from './agent-availability-future';
+import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
 import { Future, Result } from '@/std';
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
@@ -80,6 +81,8 @@ export interface WaldeAdminBrowserConfig {
   chartAdminRepo?: ChartAdminRepository;
   /** The file store admin API. */
   siteFilesRepo?: SiteFilesRepository;
+  /** The list of a site's feeds. */
+  siteFeedsRepo: ISiteFeedsRepository;
   ledgerAdminRepo?: LedgerAdminRepository;
   siteEnvironmentRepo: SiteEnvironmentRepository;
   cloudApiDeploysRepo: CloudApiDeploysRepository;
@@ -122,6 +125,7 @@ export class WaldeAdminBrowser extends Future<never, never> {
       this.config.chartAdminRepo,
       this.config.ledgerAdminRepo,
       this.config.siteFilesRepo,
+      this.config.siteFeedsRepo,
     );
   }
 

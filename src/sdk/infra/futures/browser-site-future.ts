@@ -1,4 +1,6 @@
+import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
+import { SiteFeedsFuture } from './site-feeds-future';
 import { SiteFilesFuture } from './site-files-future';
 import { Future, Result, ok, err } from '@/std';
 import { Site, SiteState } from '@/sdk/domain/entities';
@@ -50,6 +52,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   private readonly chartAdminRepo?: ChartAdminRepository;
   private readonly ledgerAdminRepo?: LedgerAdminRepository;
   private readonly siteFilesRepo?: SiteFilesRepository;
+  private readonly siteFeedsRepo?: ISiteFeedsRepository;
   private readonly siteEnvironmentRepo?: SiteEnvironmentRepository;
   private readonly cloudApiDeploysRepo?: CloudApiDeploysRepository;
   private readonly siteTaskErrorRepo?: SiteTaskErrorRepository;
@@ -68,6 +71,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     chartAdminRepo?: ChartAdminRepository,
     ledgerAdminRepo?: LedgerAdminRepository,
     siteFilesRepo?: SiteFilesRepository,
+    siteFeedsRepo?: ISiteFeedsRepository,
   ) {
     super({ parent: undefined as never });
     this.sitesRepo = sitesRepo;
@@ -77,6 +81,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     this.chartAdminRepo = chartAdminRepo;
     this.ledgerAdminRepo = ledgerAdminRepo;
     this.siteFilesRepo = siteFilesRepo;
+    this.siteFeedsRepo = siteFeedsRepo;
     this.siteEnvironmentRepo = siteEnvironmentRepo;
     this.cloudApiDeploysRepo = cloudApiDeploysRepo;
     this.siteTaskErrorRepo = siteTaskErrorRepo;
@@ -134,6 +139,14 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
       throw new WaldeConfigurationError('SiteFilesRepository not configured on BrowserSiteFuture');
     }
     return new SiteFilesFuture({ repository: this.siteFilesRepo, transfer: null, siteId: this.siteId });
+  }
+
+  /** The site's feeds: `.list()`. Never mediated: a push changes them outside the hub. */
+  feeds(): SiteFeedsFuture {
+    if (!this.siteFeedsRepo) {
+      throw new WaldeConfigurationError('ISiteFeedsRepository not configured on BrowserSiteFuture');
+    }
+    return new SiteFeedsFuture(this.siteFeedsRepo, this.siteId);
   }
 
   private requireChartAdminRepo(): ChartAdminRepository {

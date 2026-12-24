@@ -4,6 +4,8 @@ import { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import { WaldeCloudEventEnvelope } from '@/sdk/domain/entities/walde-cloud-event';
 import type { ITaskEvents } from '@/sdk/domain/entities/task-context';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { EnvironmentEntryKind } from '@/sdk/domain/entities/environment';
+import { getActiveDeclaredEnvironmentProvider } from '@/sdk/domain/ports/out/declared-environment-provider';
 import type { IConfigurationSource } from '@/sdk/domain/ports/out/configuration-source';
 import { CloudEventFuture, WaldeCloudEvents } from './cloud-event-future';
 import { NotificationFuture } from './notification-future';
@@ -66,19 +68,35 @@ export class WaldeCloudRelay extends Future<void, undefined> {
 
   /**
    * Reads one configured plain variable synchronously. Returns `none()` when
-   * no value is injected for that name.
+   * no value is injected for that name, as for one the running task does not
+   * declare, which is also logged.
    */
   variable(name: string): Option<string> {
-    return this.configurationSourceResolver().readVariable(name);
+    return this.warnWhenUndeclared('variable', name, this.configurationSourceResolver().readVariable(name));
   }
 
   /**
    * Reads one configured secret synchronously. Throws `WaldeConfigurationError`
    * if `load()` has not resolved yet, and returns `none()` when no value is
-   * injected for that name.
+   * injected for that name, as for one the running task does not declare,
+   * which is also logged.
    */
   secret(name: string): Option<string> {
-    return this.configurationSourceResolver().readSecret(name);
+    return this.warnWhenUndeclared('secret', name, this.configurationSourceResolver().readSecret(name));
+  }
+
+  /**
+   * Logs, once per execution and name, a read of an entry the running task
+   * does not declare: its Lambda is not meant to hold the value. The value is
+   * never logged. Outside an execution nothing is known to be undeclared.
+   */
+  private warnWhenUndeclared(kind: EnvironmentEntryKind, name: string, value: Option<string>): Option<string> {
+    const active = getActiveDeclaredEnvironmentProvider().current();
+    if (active !== undefined && !active.declaredNames.has(name) && !active.reportedNames.has(name)) {
+      active.reportedNames.add(name);
+      active.logger.warn('Undeclared environment entry read', { name, kind, found: value.isSome() });
+    }
+    return value;
   }
 
   async resolve(): Promise<Result<void, Error>> {

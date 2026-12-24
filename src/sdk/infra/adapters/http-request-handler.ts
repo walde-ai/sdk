@@ -2,11 +2,17 @@ import { WaldeError, WaldeNetworkError, WaldeUnexpectedError } from '@/sdk/domai
 
 const REQUEST_FAILED_MESSAGE = 'HTTP request failed';
 
+/** How one `get` treats the browser's HTTP cache; the browser's default when omitted. */
+export interface HttpGetOptions {
+  /** `no-cache` asks the site whether a stored copy is current before using it. */
+  readonly cache?: RequestCache;
+}
+
 /**
  * Interface for HTTP request handling
  */
 export interface HttpRequestHandler {
-  get<T>(endpoint: string, headers?: Record<string, string>): Promise<T>;
+  get<T>(endpoint: string, headers?: Record<string, string>, options?: HttpGetOptions): Promise<T>;
   post<T>(endpoint: string, body?: any, headers?: Record<string, string>): Promise<T>;
   put<T>(endpoint: string, body?: any, headers?: Record<string, string>): Promise<T>;
   delete<T>(endpoint: string, headers?: Record<string, string>): Promise<T>;
@@ -20,6 +26,7 @@ export interface HttpRequestConfig {
   endpoint: string;
   body?: any;
   headers?: Record<string, string>;
+  cache?: RequestCache;
 }
 
 export type FetchImplementation = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -58,11 +65,12 @@ export class CoreHttpRequestHandler implements HttpRequestHandler {
     this.fetchImpl = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
-  async get<T>(endpoint: string, headers?: Record<string, string>): Promise<T> {
+  async get<T>(endpoint: string, headers?: Record<string, string>, options?: HttpGetOptions): Promise<T> {
     return this.makeRequest<T>({
       method: 'GET',
       endpoint,
-      headers
+      headers,
+      cache: options?.cache
     });
   }
 
@@ -106,6 +114,7 @@ export class CoreHttpRequestHandler implements HttpRequestHandler {
         method: config.method,
         headers: config.headers,
         body: config.body ? JSON.stringify(config.body) : undefined,
+        ...(config.cache !== undefined ? { cache: config.cache } : {}),
       });
 
       if (!response.ok) {

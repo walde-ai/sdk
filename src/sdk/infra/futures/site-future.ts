@@ -1,3 +1,4 @@
+import { SiteFeedsFuture } from './site-feeds-future';
 import { SiteFilesFuture } from './site-files-future';
 import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
@@ -324,6 +325,14 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
       transfer: this.parent.siteFileTransfer,
       siteId: this.siteId,
     });
+  }
+
+  /** The site's feeds: `.list()`. Never mediated. */
+  feeds(): SiteFeedsFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for feed operations');
+    }
+    return new SiteFeedsFuture(this.parent.siteFeedsRepo, this.siteId);
   }
 
   /** The site's charts of accounts: `.list()`. Never mediated. */

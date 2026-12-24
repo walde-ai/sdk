@@ -12,6 +12,7 @@ import {
 import type { TaskContext, TaskKind } from './task-context';
 import type { WaldeInputSchema } from './task-input';
 import type { BaseTriggerSource, TaskTriggerSource } from './task-invocation';
+import type { WaldeTaskRuntime } from './task-runtime-declaration';
 import type { TaskTrigger } from './task-trigger';
 import { createHandlerCloud } from './grant/handler-cloud-binding';
 import type { WaldeGrantedCloud } from './grant/walde-cloud-types';
@@ -92,6 +93,13 @@ export abstract class WaldeTask<
 
   /** Runs once per invocation, with the input `inputSchema` accepted. */
   abstract handler(input: TInput): Promise<TOutput>;
+
+  /**
+   * Where the Task runs, created by a `WaldeRuntime` factory: its memory and
+   * the longest one run may take. A Task that declares none runs in a Lambda
+   * of its own with 512 MB and 30 seconds, as with `WaldeRuntime.dedicated()`.
+   */
+  readonly runtime?: WaldeTaskRuntime;
 
   /**
    * The resource grants the Task declares (for example

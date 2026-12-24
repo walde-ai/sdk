@@ -34,7 +34,8 @@ export class SiteCloudTaskFileFuture extends Future<SiteCloudTaskFileFuture, Wal
 
   /**
    * `onNewRequiredEntries` hears, before the deploy is triggered, the
-   * required entries the push declares that the site does not declare yet.
+   * required entries the push declares that the site does not declare yet;
+   * `onUndeclaredReads` the configuration a task reads and does not declare.
    */
   push(options: SiteCloudTasksPushOptions = {}): SiteCloudTasksPushFuture {
     return new SiteCloudTasksPushFuture({

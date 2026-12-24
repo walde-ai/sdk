@@ -9,13 +9,18 @@ import { pathToFileURL } from 'url';
 import { WaldeApi } from '@/sdk/domain/entities/api';
 import {
   type CloudApiAuthRule,
+  PUBLIC_CLOUD_API_AUTH_RULE,
   buildPublicManifestApis,
   readApiAuth,
+  readAuthRule,
+  type ReadApiAuthPoolEntry,
 } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import {
   buildCloudApiAuthSummary,
   renderAuthSummary,
 } from '@/sdk/domain/entities/cloud-api-auth-summary';
+import { assertCloudApiPaths, describeCustomPath, readDeclaredApiPath, renderCloudApiCustomPaths } from '@/sdk/domain/entities/cloud-api-custom-path';
+import { CLOUD_API_URL_PREFIX } from '@/sdk/domain/entities/cloud-api-path';
 import { CognitoSrpClient } from '@/sdk/domain/entities/auth/srp-client';
 import { CognitoSrpServer } from '@/sdk/domain/entities/auth/srp-server';
 import { SrpVerifierFactory } from '@/sdk/domain/entities/auth/srp-verifier-factory';
@@ -27,6 +32,15 @@ import type { LedgerDefinition } from '@/sdk/domain/entities/ledger-definition';
 import type { StoreDefinition } from '@/sdk/domain/entities/store-definition';
 import { FilesDefinitionReader } from '@/sdk/domain/entities/files-definition-reader';
 import type { FilesDefinition } from '@/sdk/domain/entities/files-definition';
+import { FeedDefinitionReader, feedFilePath } from '@/sdk/domain/entities/feed-definition-reader';
+import type { FeedDefinition } from '@/sdk/domain/entities/feed-definition';
+import { FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
+import { WaldeGrantSet } from '@/sdk/domain/entities/grant/walde-grant-set';
+import { FEEDS_MANIFEST_PATH } from '@/sdk/domain/entities/feed-manifest';
+import { makeFeedAdmission } from '@/sdk/infra/runtime/feed-gate-handler';
+import { LocalFeedBroker } from '@/sdk/infra/dev/local-feed-broker';
+import { LocalFeeds } from '@/sdk/infra/dev/local-feeds';
+import { LOCAL_FEEDS_ROUTE_PREFIX } from '@/sdk/infra/adapters/local-feed-http-client';
 import { LocalFilesEngine } from '@/sdk/infra/dev/local-files-engine';
 import { LocalFilesEngineFactory } from '@/sdk/infra/dev/local-files-engine-factory';
 import {
@@ -46,6 +60,7 @@ import {
   UserPoolDefinitionReader,
   resolveDefaultUserPool,
 } from '@/sdk/domain/entities/user-pool-definition-reader';
+import { declaresRawRequest, rawRequestRefusal } from '@/sdk/domain/entities/raw-request';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { readApiPermissions } from '@/sdk/domain/interactors/cloud/read-api-permissions';
 import { validateCloudPermissions } from '@/sdk/domain/interactors/cloud/validate-cloud-permissions';
@@ -61,13 +76,17 @@ import { LocalTokenIssuer } from '@/sdk/infra/dev/auth/local-token-issuer';
 import { LocalTotp } from '@/sdk/infra/dev/auth/local-totp';
 import { LocalUserPoolIdentity } from '@/sdk/infra/dev/auth/local-user-pool-identity';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
-import { reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
 import { kebabToPascal } from '@/sdk/domain/entities/store-definition-reader';
 import {
   listChartFiles,
   listLedgerFiles,
   listFileStoreFiles,
+  listFeedFiles,
+  feedsDirectoryBeside,
   filesDirectoryBeside,
+  listToolFiles,
+  toolsDirectoryBeside,
+  skillsDirectoryBeside,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
@@ -98,6 +117,13 @@ import { triggerOutcomeDocumentOf, type LocalEventDispatchDocument, type Trigger
 import type { WaldeScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
 import { validateScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
 import { TRIGGER_ID_PATTERN } from '@/sdk/domain/interactors/cloud/read-task-descriptor';
+import { planSharedLambdas } from '@/sdk/domain/interactors/cloud/plan-shared-lambdas';
+import { readApiEnvironmentDeclarations, type EnvironmentDeclarer } from '@/sdk/domain/entities/environment';
+import type { WaldePermissionEntry } from '@/sdk/domain/entities/grant/walde-grant-set';
+import type { CloudTaskRuntimeDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
+import { LOCAL_SITE_ID } from '@/sdk/infra/dev/local-notification-relay';
+import { readTaskRuntime } from '@/sdk/domain/interactors/cloud/read-task-runtime';
 import type { IInvocationAdapter } from '@/sdk/domain/ports/in/invocation-adapter';
 import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
 import { DefaultInvocationAdapterRegistryFactory, type DefaultTriggerSource } from '@/sdk/infra/runtime/default-invocation-adapter-registry';
@@ -105,15 +131,26 @@ import { LocalFileDeadLetterForwarder } from '@/sdk/infra/dev/local-file-dead-le
 import { buildLocalEventDeliveryRecord, buildLocalApplicationEventEnvelope, buildLocalScheduleTickRecord } from '@/sdk/infra/dev/local-trigger-record';
 import { LOCAL_TRIGGERS_ROUTE_PREFIX } from '@/sdk/infra/adapters/local-trigger-http-client';
 import { LOCAL_EVENTS_ROUTE_PREFIX } from '@/sdk/infra/adapters/local-events-http-client';
+import { LOCAL_TOOLS_ROUTE_PREFIX } from '@/sdk/infra/adapters/local-tools-http-client';
+import { ReadToolsModule } from '@/sdk/domain/interactors/cloud/read-tools-module';
+import type { ToolDefinition } from '@/sdk/domain/entities/tool-definition';
+import { ToolDefinitionReader } from '@/sdk/domain/entities/tool-definition-reader';
+import { cloudSourcePathOf } from '@/sdk/domain/entities/cloud-source-path';
+import { isLocalDevCaller } from '@/sdk/infra/dev/is-local-dev-caller';
+import { LocalSkills } from '@/sdk/infra/dev/local-skills';
+import { LocalToolRunner } from '@/sdk/infra/dev/local-tool-runner';
 import { localEventDispatcherSlot } from '@/sdk/infra/adapters/local-event-dispatcher-slot';
 import { LocalEventDispatcher } from '@/sdk/infra/dev/local-event-dispatcher';
 import type { LocalEventSubscriber } from '@/sdk/infra/dev/local-event-dispatcher';
 import { OutcomeRecordingAdapter } from '@/sdk/infra/dev/outcome-recording-adapter';
+import { withTaskTimeout } from '@/sdk/infra/dev/run-with-task-timeout';
 import { describeTriggerOutcome } from '@/sdk/infra/dev/trigger-outcome-description';
 import {
+  getDefaultWaldeAuthSources,
   setDefaultWaldeAuthSources,
   setDefaultWaldeCloudConfigSource,
   setDefaultWaldeConfigurationSource,
+  setDefaultWaldeFeedPublisherFactory,
   setDefaultWaldeFilesEngineFactory,
   setDefaultWaldeFilesTargetSigner,
   setDefaultWaldeStoreEngineFactory,
@@ -121,8 +158,13 @@ import {
   setLocalEventDispatcher,
 } from '@/sdk/make-walde-cloud';
 
-const API_ROUTE_PREFIX = '/_walde/api/';
 const USER_POOLS_MANIFEST_PATH = '/_walde/manifests/user-pools.json';
+
+/** A tool of the workspace and the file it was read from. */
+interface LoadedLocalTool {
+  readonly definition: ToolDefinition;
+  readonly filePath: string;
+}
 
 /** What publishes an event the event route delivers: the terminal, through `walde event emit`. */
 const CLI_EVENT_SOURCE = 'cli';
@@ -148,6 +190,12 @@ interface ServedTask {
   readonly taskName: string;
   readonly defaultTaskKind: TaskKind;
   readonly filePath: string;
+  /** What follows `/_walde/api/` in its URL: the path its class declares, or the task's name. */
+  readonly path: string;
+  /** Whether the class declares its path. */
+  readonly hasCustomPath: boolean;
+  /** The timeout of the task's runtime, which bounds each request. */
+  readonly timeoutSeconds: number;
 }
 
 /** One trigger of a local task the dev server can deliver by hand. */
@@ -172,6 +220,8 @@ interface LocalTriggerTask {
   readonly taskName: string;
   readonly filePath: string;
   readonly triggers: readonly LocalTrigger[];
+  /** The timeout of the task's runtime, which bounds each delivery. */
+  readonly timeoutSeconds: number;
 }
 
 /** The outcome document of a trigger run as the route refuses it: the message, and the code of what was not declared. */
@@ -294,22 +344,30 @@ function realPathThroughMissing(targetPath: string): string {
 
 /**
  * The local server behind `walde dev`. It mounts every API task of the task
- * directories at `/_walde/api/<task-name>` and delegates each request to the
+ * directories at `/_walde/api/<path>`, the path an API declares or its name, and delegates each request to the
  * same task runtime a deployed Lambda runs, so the request contract — raw
  * body, schema validation, response envelope and headers — has exactly one
  * implementation.
  */
 export class WaldeDevServer {
   private readonly tasksDirectories: readonly string[];
+  /** The APIs by name. */
   private readonly servedTasks: Map<string, ServedTask>;
+  /** The same APIs by effective path, which a request must match whole. */
+  private readonly servedTasksByPath = new Map<string, ServedTask>();
   private readonly localTriggerTasks: Map<string, LocalTriggerTask>;
+  private readonly runtimesByTaskName = new Map<string, CloudTaskRuntimeDescriptor>();
   private readonly routeAuthRules: Map<string, CloudApiAuthRule>;
   private localUserPools: readonly LoadedLocalUserPool[] = [];
   private presets: readonly PresetDefinition[] = [];
   private localAuthServer: LocalAuthServer | null = null;
   private fileStores: ReadonlyMap<string, FilesDefinition> = new Map();
+  private tools: readonly LoadedLocalTool[] = [];
+  private localToolRunner: LocalToolRunner = new LocalToolRunner([]);
+  private localSkills: LocalSkills | null = null;
   private localFilesEngine: LocalFilesEngine | null = null;
   private localFilesSigner: LocalFilesTargetSigner | null = null;
+  private localFeeds: LocalFeeds | null = null;
   private httpServer: http.Server | null = null;
 
   constructor(private readonly params: WaldeDevServerParams) {
@@ -327,6 +385,8 @@ export class WaldeDevServer {
     const chartDefinitions = await this.loadCharts();
     const ledgerDefinitions = await this.loadLedgers(chartDefinitions);
     const filesDefinitions = await this.loadFileStores();
+    this.tools = await this.loadTools();
+    this.localToolRunner = new LocalToolRunner(this.tools.map((tool) => tool.definition));
     this.localUserPools = await this.loadUserPools();
     const signingKeys = new LocalSigningKeys({
       localUserPoolRoot: this.params.localUserPoolRoot,
@@ -337,12 +397,29 @@ export class WaldeDevServer {
     // Before any task module loads: a module that publishes an event while
     // it loads must find the dispatcher installed.
     this.installLocalEventDispatcher();
+    const feedBroker = this.installLocalFeedBroker();
+    const feedDefinitions = await this.loadFeeds();
     await this.loadTasks();
-    this.validateRoutePermissions(storeDefinitions, chartDefinitions, ledgerDefinitions, filesDefinitions);
+    this.validateRoutePermissions(storeDefinitions, chartDefinitions, ledgerDefinitions, filesDefinitions, feedDefinitions);
     this.validateAndSummarizeRouteAuth();
+    this.localFeeds = this.serveFeeds(feedDefinitions, feedBroker);
+    this.localSkills = new LocalSkills({
+      skillsDirectory: skillsDirectoryBeside(this.params.storesDirectory),
+      projectTools: this.tools.map(({ definition }) => definition),
+      displayPath: (filePath: string): string => this.displayPath(filePath),
+    });
+    // Last, because it waits for a broken skill to be corrected; `stop()` ends the wait.
+    if (!await this.localSkills.start()) {
+      return;
+    }
 
     const server = http.createServer(async (request, response) => {
       await this.handleRequest(request, response);
+    });
+    server.on('upgrade', (request, socket, head) => {
+      if (this.localFeeds?.handleUpgrade(request, socket, head) !== true) {
+        socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n');
+      }
     });
     this.httpServer = server;
 
@@ -355,11 +432,13 @@ export class WaldeDevServer {
   }
 
   async stop(): Promise<void> {
+    this.localSkills?.stop();
     if (this.httpServer === null) {
       return;
     }
     const server = this.httpServer;
     this.httpServer = null;
+    this.localFeeds?.stop();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
     });
@@ -380,6 +459,7 @@ export class WaldeDevServer {
         .map((localTask) => ({
           taskName: localTask.taskName,
           taskConstructor: localTask.taskConstructor,
+          timeoutSeconds: localTask.timeoutSeconds,
           eventTriggers: localTask.triggers
             .filter((trigger): trigger is LocalTrigger & { readonly eventName: string } => trigger.kind === 'event' && trigger.eventName !== undefined)
             .map((trigger) => ({ id: trigger.id, name: trigger.eventName })),
@@ -558,6 +638,74 @@ export class WaldeDevServer {
     setDefaultWaldeFilesEngineFactory(new LocalFilesEngineFactory({ root, definitions, now }));
     setDefaultWaldeFilesTargetSigner(this.localFilesSigner);
     return definitions;
+  }
+
+  /**
+   * Load every tool file of `dev/cloud/src/tools`, beside the stores
+   * directory, with the reader the push uses, so a tool the push would
+   * refuse never starts under `walde dev`.
+   */
+  private async loadTools(): Promise<LoadedLocalTool[]> {
+    const reader = new ReadToolsModule(new ToolDefinitionReader());
+    const tools: LoadedLocalTool[] = [];
+    for (const filePath of await listToolFiles(toolsDirectoryBeside(this.params.storesDirectory))) {
+      const loadedModule: unknown = await import(pathToFileURL(filePath).href);
+      const definition = reader.execute(loadedModule as object, filePath);
+      tools.push({ definition, filePath });
+      console.log(`Local tool: ${definition.toolName}  ${this.displayPath(filePath)}  (walde tool run ${definition.fileName} --data <json>)`);
+    }
+    return tools;
+  }
+
+  /** Installs what carries a feed's messages under `walde dev`, before any task that publishes loads. */
+  private installLocalFeedBroker(): LocalFeedBroker {
+    const broker = new LocalFeedBroker({ nowMs: () => Date.now(), log: (line) => console.log(line) });
+    setDefaultWaldeFeedPublisherFactory(broker);
+    return broker;
+  }
+
+  /**
+   * Load every feed file of `dev/cloud/src/feeds`, beside the stores
+   * directory, with the reader the push uses, so a feed the push would
+   * refuse never starts under `walde dev`.
+   */
+  private async loadFeeds(): Promise<FeedDefinition[]> {
+    const reader = new FeedDefinitionReader();
+    const definitions: FeedDefinition[] = [];
+    for (const filePath of await listFeedFiles(feedsDirectoryBeside(this.params.storesDirectory))) {
+      const loadedModule: unknown = await import(pathToFileURL(filePath).href);
+      definitions.push(reader.fromModule(loadedModule as object, filePath));
+    }
+    return definitions;
+  }
+
+  /**
+   * Serves the feeds to the pages of this machine, each with its rule read
+   * against the local pools and through the gate a deployed site runs, and
+   * prints who may listen to which.
+   */
+  private serveFeeds(definitions: readonly FeedDefinition[], broker: LocalFeedBroker): LocalFeeds {
+    const pools = this.authPoolEntries();
+    const feeds = definitions.map((definition) => {
+      const file = feedFilePath(definition.name);
+      return { definition, rule: readAuthRule({ owner: definition.feed, pools, source: { label: `${file}: feed "${definition.name}"`, filePath: file } }) };
+    });
+    const localFeeds = new LocalFeeds({
+      feeds,
+      port: this.params.port,
+      broker,
+      admission: makeFeedAdmission(
+        { feeds: definitions.map((definition) => definition.feedClass), userPools: pools.map((pool) => pool.poolClass) },
+        getDefaultWaldeAuthSources(),
+      ),
+      clock: new SystemClock(),
+      log: (line) => console.log(line),
+    });
+    const summary = localFeeds.summary();
+    if (summary !== '') {
+      console.log(summary);
+    }
+    return localFeeds;
   }
 
   /** `dev/cloud/.walde/files`: the `files` directory beside the local store root. */
@@ -939,7 +1087,7 @@ export class WaldeDevServer {
         })),
       })),
       apis: buildPublicManifestApis(
-        [...this.routeAuthRules.entries()].map(([name, auth]) => ({ name, auth })),
+        [...this.routeAuthRules.entries()].map(([name, auth]) => ({ name, auth, path: this.servedTasks.get(name)?.path ?? name })),
       ),
     };
   }
@@ -969,8 +1117,9 @@ export class WaldeDevServer {
    * one task cannot both be served at one route, so the server refuses to
    * start and names both.
    *
-   * An API task gets its route, and one whose route API Gateway reserves
-   * (`ping`, `sping`) refuses the start, as the push refuses it. A plain
+   * An API task gets its route, at the path it declares or at its name. A
+   * path the push refuses, or two APIs whose paths cannot live together,
+   * refuse the start with the push's message. A plain
    * task — a class that extends `WaldeTask` — has none: `walde dev` has no
    * scheduler and no deployed subscriptions, so it is kept with the triggers
    * it declares, one `Local trigger:` line is printed per trigger with the
@@ -983,6 +1132,18 @@ export class WaldeDevServer {
     const filesByName = new Map<string, string>();
     await this.loadTaskFiles(filesByName);
     this.loadPresetApis(filesByName);
+    const served = [...this.servedTasks.values()];
+    assertCloudApiPaths(served.map((task) => ({ name: task.taskName, path: task.path, file: this.displayPath(task.filePath) })));
+    this.servedTasksByPath.clear();
+    for (const task of served) {
+      this.servedTasksByPath.set(task.path, task);
+    }
+  }
+
+  /** The members of a served API that say where it answers, read from its class as the push reads them. */
+  private routeOf(instance: unknown, name: string, filePath: string): Pick<ServedTask, 'path' | 'hasCustomPath'> {
+    const { path: apiPath, declared } = readDeclaredApiPath({ instance, name, file: this.displayPath(filePath) });
+    return { path: apiPath, hasCustomPath: declared };
   }
 
   /**
@@ -1004,25 +1165,22 @@ export class WaldeDevServer {
 
   /**
    * Mount every API a preset contributes at `/_walde/api/<preset>-<key>`,
-   * the route the deployed task serves. A task file of the same name is
+   * or at the path its class declares: the route the deployed task serves. A task file of the same name is
    * refused, as the push refuses it.
    */
   private loadPresetApis(filesByName: Map<string, string>): void {
     for (const preset of this.presets) {
       for (const api of preset.apis) {
         this.claimName(filesByName, 'task', api.name, preset.filePath);
-        const reservedReason = reservedHttpApiRouteReason(api.name);
-        if (reservedReason !== null) {
-          throw new WaldeConfigurationError(
-            `The API ${api.name} of the preset ${this.displayPath(preset.filePath)} cannot be served: ${reservedReason}`,
-            { file: preset.filePath, routeName: api.name },
-          );
-        }
+        const instance = new api.apiClass();
+        this.refuseReservedTaskName(api.name, preset.filePath);
         this.servedTasks.set(api.name, {
           taskConstructor: api.apiClass as unknown as TaskConstructor,
           taskName: api.name,
           defaultTaskKind: 'api',
           filePath: preset.filePath,
+          ...this.routeOf(instance, api.name, preset.filePath),
+          timeoutSeconds: this.timeoutSecondsOf(instance, preset.filePath, api.name, ['http-api']),
         });
       }
     }
@@ -1038,6 +1196,13 @@ export class WaldeDevServer {
       );
     }
     filesByName.set(name, filePath);
+  }
+
+  /** Refuses the task name the push gives the gate of the site's feeds, as the push does. */
+  private refuseReservedTaskName(taskName: string, filePath: string): void {
+    if (taskName === FEED_GATE_TASK_NAME) {
+      throw new WaldeConfigurationError(`${this.displayPath(filePath)}: the task name "${FEED_GATE_TASK_NAME}" is reserved to the platform.`, { file: filePath, name: taskName });
+    }
   }
 
   /** Runs a reader on a class a preset lists, naming the preset file in a refusal. */
@@ -1070,6 +1235,7 @@ export class WaldeDevServer {
           );
         }
         filesByName.set(taskName, filePath);
+        this.refuseReservedTaskName(taskName, filePath);
 
         const loadedModule: Record<string, unknown> = await import(pathToFileURL(filePath).href);
         const taskConstructor = this.pickTaskConstructor(loadedModule, taskName);
@@ -1083,17 +1249,15 @@ export class WaldeDevServer {
         const extendsWaldeApi = Object.prototype.isPrototypeOf.call(WaldeApi.prototype, taskConstructor.prototype);
         const defaultTaskKind: TaskKind = extendsWaldeApi || taskSourceKindOfDirectory(directory) === 'apis' ? 'api' : 'task';
         if (defaultTaskKind === 'api') {
-          // The deployed site could never serve this route, so the local one
-          // refuses it too rather than answer what production cannot.
-          const reservedReason = reservedHttpApiRouteReason(taskName);
-          if (reservedReason !== null) {
-            throw new WaldeConfigurationError(
-              `The API task ${this.displayPath(filePath)} cannot be served: ${reservedReason}`,
-              { file: filePath, routeName: taskName },
-            );
-          }
-
-          this.servedTasks.set(taskName, { taskConstructor, taskName, defaultTaskKind, filePath });
+          const instance = new taskConstructor();
+          this.servedTasks.set(taskName, {
+            taskConstructor,
+            taskName,
+            defaultTaskKind,
+            filePath,
+            ...this.routeOf(instance, taskName, filePath),
+            timeoutSeconds: this.timeoutSecondsOf(instance, filePath, taskName, ['http-api']),
+          });
           continue;
         }
 
@@ -1102,12 +1266,15 @@ export class WaldeDevServer {
           continue;
         }
 
-        const triggers = this.localTriggersOf(new taskConstructor(), taskName, filePath);
+        const instance = new taskConstructor();
+        this.assertRawRequestAllowed(instance, defaultTaskKind, PUBLIC_CLOUD_API_AUTH_RULE, filePath);
+        const triggers = this.localTriggersOf(instance, taskName, filePath);
+        const timeoutSeconds = this.timeoutSecondsOf(instance, filePath, taskName, triggers.map((trigger) => trigger.kind));
         if (triggers.length === 0) {
           console.log(`Local task: ${taskName} declares no trigger walde dev delivers, so it is not mounted (${this.displayPath(filePath)})`);
           continue;
         }
-        this.localTriggerTasks.set(taskName, { taskConstructor, taskName, filePath, triggers });
+        this.localTriggerTasks.set(taskName, { taskConstructor, taskName, filePath, triggers, timeoutSeconds });
       }
     }
 
@@ -1121,6 +1288,35 @@ export class WaldeDevServer {
     }
     if ([...this.localTriggerTasks.values()].some((localTask) => localTask.triggers.some((trigger) => trigger.kind === 'event'))) {
       console.log('Local events: this.context.cloud.events().emit(...) and walde event emit deliver to the subscribed tasks of this process.');
+    }
+  }
+
+  /** The timeout of a task's runtime, read by the push's rules and refused with the push's message; the runtime is kept for the grouping. */
+  private timeoutSecondsOf(instance: unknown, filePath: string, taskName: string, triggerKinds: readonly string[]): number {
+    const runtime = readTaskRuntime({ instance, filePath: this.displayPath(filePath), triggerKinds });
+    this.runtimesByTaskName.set(taskName, runtime);
+    return runtime.timeoutSeconds;
+  }
+
+  /**
+   * Groups the tasks of the shared runtimes as the push does, with its
+   * refusals, and says which tasks one Lambda will run. The local server
+   * runs each task through its own runtime whatever the grouping.
+   */
+  private announceSharedLambdas(tasks: readonly { name: string; instance: unknown; permissions: readonly WaldePermissionEntry[] }[]): void {
+    const planned = planSharedLambdas({
+      tasks: tasks.flatMap(({ name, instance, permissions }) => {
+        const runtime = this.runtimesByTaskName.get(name);
+        return runtime === undefined
+          ? []
+          : [{ name, permissions, environment: readApiEnvironmentDeclarations(instance as EnvironmentDeclarer), runtime }];
+      }),
+      names: cloudLambdaNamesOf(LOCAL_SITE_ID),
+    });
+    for (const lambda of planned) {
+      const last = lambda.tasks[lambda.tasks.length - 1];
+      const names = lambda.tasks.length === 1 ? last : `${lambda.tasks.slice(0, -1).join(', ')} and ${last}`;
+      console.log(`Local runtime: ${lambda.name} (${lambda.kind}) puts ${names} in one Lambda once deployed`);
     }
   }
 
@@ -1239,6 +1435,7 @@ export class WaldeDevServer {
     chartDefinitions: readonly ChartDefinition[] = [],
     ledgerDefinitions: readonly LedgerDefinition[] = [],
     filesDefinitions: readonly FilesDefinition[] = [],
+    feedDefinitions: readonly FeedDefinition[] = [],
   ): void {
     const served = [...this.servedTasks.values()].map((servedTask) => ({ constructor: servedTask.taskConstructor, name: servedTask.taskName, filePath: servedTask.filePath }));
     const local = [...this.localTriggerTasks.values()].map((localTask) => ({ constructor: localTask.taskConstructor, name: localTask.taskName, filePath: localTask.filePath }));
@@ -1248,32 +1445,47 @@ export class WaldeDevServer {
       return {
         name: task.name,
         file: this.displayPath(task.filePath),
+        instance,
         permissions,
       };
     });
+    const tools = this.tools.map(({ definition, filePath }) => ({
+      name: definition.fileName,
+      file: cloudSourcePathOf(filePath),
+      permissions: definition.permissions,
+    }));
+    // What a feed's own `authorize` uses is granted and checked as a task's is.
+    const feeds = feedDefinitions.map(({ name, feed }) => ({ name, file: feedFilePath(name), permissions: WaldeGrantSet.fromPermissions(feed.permissions, feed.constructor.name).entries() }));
     validateCloudPermissions(
       storeDefinitions,
-      apis,
+      [...apis, ...tools, ...feeds],
       this.localUserPools.map((entry) => entry.definition),
       chartDefinitions,
       ledgerDefinitions,
       filesDefinitions,
+      feedDefinitions,
     );
+    this.announceSharedLambdas(apis);
   }
 
-  /**
-   * Computes and validates every route's `CloudApiAuthRule` using the exact
-   * same `readApiAuth` function the push runs, and logs the auth summary when
-   * the project declares user pools.
-   */
-  private validateAndSummarizeRouteAuth(): void {
-    this.routeAuthRules.clear();
-    const poolEntries = this.localUserPools.map((entry) => ({
+  /** The loaded user pools as a rule is read against them. */
+  private authPoolEntries(): ReadApiAuthPoolEntry[] {
+    return this.localUserPools.map((entry) => ({
       name: entry.definition.name,
       poolClass: entry.definition.poolClass,
       groups: entry.definition.groups,
       default: entry.isDefault,
     }));
+  }
+
+  /**
+   * Computes and validates every route's `CloudApiAuthRule` using the exact
+   * same `readApiAuth` function the push runs, and logs the auth summary when
+   * the project declares user pools, then the APIs with a path of their own.
+   */
+  private validateAndSummarizeRouteAuth(): void {
+    this.routeAuthRules.clear();
+    const poolEntries = this.authPoolEntries();
 
     const summaryInputs: Array<{ readonly name: string; readonly auth: CloudApiAuthRule }> = [];
     for (const servedTask of this.servedTasks.values()) {
@@ -1283,6 +1495,7 @@ export class WaldeDevServer {
         pools: poolEntries,
         filePath: this.displayPath(servedTask.filePath),
       });
+      this.assertRawRequestAllowed(instance, servedTask.defaultTaskKind, rule, servedTask.filePath);
       this.routeAuthRules.set(servedTask.taskName, rule);
       summaryInputs.push({ name: servedTask.taskName, auth: rule });
     }
@@ -1296,6 +1509,24 @@ export class WaldeDevServer {
           console.log(line);
         }
       }
+    }
+    const customPaths = renderCloudApiCustomPaths([...this.servedTasks.values()]
+      .filter((servedTask) => servedTask.hasCustomPath)
+      .map((servedTask) => describeCustomPath({
+        name: servedTask.taskName,
+        path: servedTask.path,
+        auth: (this.routeAuthRules.get(servedTask.taskName) ?? PUBLIC_CLOUD_API_AUTH_RULE).mode,
+      })));
+    for (const line of customPaths === '' ? [] : customPaths.split('\n')) {
+      console.log(line);
+    }
+  }
+
+  /** The push's refusals of `WaldeInput.rawRequest()`, before anything is served. */
+  private assertRawRequestAllowed(instance: unknown, kind: TaskKind, auth: CloudApiAuthRule, filePath: string): void {
+    const refusal = rawRequestRefusal({ instance, kind, auth, file: this.displayPath(filePath) });
+    if (refusal !== null) {
+      throw new WaldeConfigurationError(refusal, { file: filePath });
     }
   }
 
@@ -1357,6 +1588,17 @@ export class WaldeDevServer {
       return;
     }
 
+    if (this.localFeeds !== null && pathname === FEEDS_MANIFEST_PATH && method === 'GET') {
+      this.writeRawJsonResponse(response, 200, this.localFeeds.manifest());
+      this.logRequest(requestPath, 200);
+      return;
+    }
+
+    if (this.localFeeds !== null && pathname.startsWith(LOCAL_FEEDS_ROUTE_PREFIX)) {
+      this.logRequest(pathname, await this.localFeeds.handleRequest(request, async () => await this.readRawBody(request), response));
+      return;
+    }
+
     if (this.localAuthServer !== null && pathname.startsWith('/_walde/auth/')) {
       await this.localAuthServer.handleRequest(request, response);
       return;
@@ -1377,19 +1619,15 @@ export class WaldeDevServer {
       return;
     }
 
-    const routeMatch = pathname.match(/^\/_walde\/api\/([a-z0-9-]+)$/);
-
-    if (!routeMatch) {
-      this.writeJsonResponse(response, 404, {
-        payload: {},
-        metadata: { error: 'Not found' },
-      });
-      this.logRequest(requestPath, 404);
+    if (pathname.startsWith(LOCAL_TOOLS_ROUTE_PREFIX)) {
+      await this.handleToolRequest(pathname, method, request, response);
       return;
     }
 
-    const routeKey = routeMatch[1];
-    const servedTask = this.servedTasks.get(routeKey);
+    // The whole path, as API Gateway matches a route: neither a trailing
+    // slash, another letter case nor one more part reaches the API.
+    const routeKey = pathname.startsWith(CLOUD_API_URL_PREFIX) ? pathname.slice(CLOUD_API_URL_PREFIX.length) : '';
+    const servedTask = this.servedTasksByPath.get(routeKey);
 
     if (!servedTask) {
       this.writeJsonResponse(response, 404, {
@@ -1410,13 +1648,13 @@ export class WaldeDevServer {
     }
 
     try {
-      const rawBody = method === 'POST' ? await this.readRawBody(request) : undefined;
+      const bodyBytes = method === 'POST' ? await this.readBodyBytes(request) : undefined;
       const headers = this.normalizeIncomingHeaders(request.headers);
       const proxyResult = await this.invokeSharedHandler(servedTask, {
         method,
         requestPath,
         routeKey,
-        rawBody,
+        bodyBytes,
         headers,
       });
       this.writeProxyResult(response, proxyResult);
@@ -1445,6 +1683,38 @@ export class WaldeDevServer {
       }
     }
     return normalized;
+  }
+
+  /**
+   * The tools route, `POST /_walde/dev/tools/<tool>`: one run of a tool,
+   * which `walde tool run` posts to with
+   * `{ "input": <json>, "person": null | { "email", "name", "language" } }`.
+   * It answers the outcome. The caller chooses the person, so the route
+   * answers a local command alone and never sends a CORS header.
+   */
+  private async handleToolRequest(pathname: string, method: string, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    const answer = (statusCode: number, body: unknown): void => {
+      response.statusCode = statusCode;
+      response.setHeader('Content-Type', 'application/json');
+      response.setHeader('Cache-Control', 'no-store');
+      response.end(JSON.stringify(body));
+      this.logRequest(pathname, statusCode);
+    };
+    if (!isLocalDevCaller(request)) {
+      answer(403, { code: 'not-local', error: 'This route answers only to a Walde command on this machine.' });
+      return;
+    }
+    const match = pathname.match(/^\/_walde\/dev\/tools\/([^/]+)$/);
+    if (match === null || method !== 'POST') {
+      answer(404, { code: 'not-found', error: 'Not found' });
+      return;
+    }
+    try {
+      const result = await this.localToolRunner.run(decodeURIComponent(match[1]), await this.readRawBody(request));
+      answer(result.status, result.body);
+    } catch (error) {
+      answer(500, { error: error instanceof Error ? error.message : 'Unexpected error' });
+    }
   }
 
   /**
@@ -1619,7 +1889,7 @@ export class WaldeDevServer {
     );
 
     // A fresh instance per delivery, as a cold Lambda start is per invocation.
-    const taskInstance = new localTask.taskConstructor();
+    const taskInstance = withTaskTimeout(new localTask.taskConstructor(), { timeoutSeconds: localTask.timeoutSeconds });
     const handler = createTaskHandler(taskInstance, {
       taskName,
       defaultTaskKind: 'task',
@@ -1677,14 +1947,18 @@ export class WaldeDevServer {
       method: string;
       requestPath: string;
       routeKey: string;
-      rawBody: string | undefined;
+      bodyBytes: Buffer | undefined;
       headers: Record<string, string>;
     }
   ): Promise<LambdaProxyResult> {
     // A fresh instance per request, as a cold Lambda start is per invocation.
     // The deploy path is duck-typed: a handler class of the legacy directory
     // may extend nothing, and the runtime reads its members regardless.
-    const taskInstance = new servedTask.taskConstructor();
+    let timedOut = false;
+    const taskInstance = withTaskTimeout(new servedTask.taskConstructor(), {
+      timeoutSeconds: servedTask.timeoutSeconds,
+      onTimeout: () => { timedOut = true; },
+    });
     const handler = createTaskHandler(taskInstance, {
       taskName: servedTask.taskName,
       defaultTaskKind: servedTask.defaultTaskKind,
@@ -1697,10 +1971,12 @@ export class WaldeDevServer {
     // request-body string and `headers` carries lower-cased header names,
     // matching the Lambda runtime.
     const event = {
-      body: request.rawBody === '' ? undefined : request.rawBody,
-      headers: request.headers,
+      ...(declaresRawRequest(taskInstance) ? this.rawRequestMembers(request) : {
+        body: request.bodyBytes?.length === 0 ? undefined : request.bodyBytes?.toString('utf8'),
+        headers: request.headers,
+      }),
       rawPath: request.requestPath,
-      routeKey: `${request.method} ${API_ROUTE_PREFIX}${request.routeKey}`,
+      routeKey: `${request.method} ${CLOUD_API_URL_PREFIX}${request.routeKey}`,
       requestContext: {
         requestId: `local-${randomUUID()}`,
         http: {
@@ -1709,7 +1985,31 @@ export class WaldeDevServer {
         },
       },
     };
-    return (await handler.handle(event)) as LambdaProxyResult;
+    const proxyResult = (await handler.handle(event)) as LambdaProxyResult;
+    // The gateway in front of a deployed API answers a run Lambda stopped
+    // with 504; the envelope stays the one of every other failure.
+    return timedOut ? { ...proxyResult, statusCode: 504 } : proxyResult;
+  }
+
+  /**
+   * The members of the event that differ for an API that takes the raw
+   * request: the bytes as base64, which a string would destroy when they are
+   * not UTF-8, the query string, and the headers without the cookies, which
+   * API Gateway puts in a member of their own.
+   */
+  private rawRequestMembers(request: {
+    readonly requestPath: string;
+    readonly bodyBytes: Buffer | undefined;
+    readonly headers: Record<string, string>;
+  }): Record<string, unknown> {
+    const { cookie: _cookie, ...headers } = request.headers;
+    const queryStart = request.requestPath.indexOf('?');
+    return {
+      body: request.bodyBytes?.toString('base64'),
+      isBase64Encoded: true,
+      rawQueryString: queryStart === -1 ? '' : request.requestPath.slice(queryStart + 1),
+      headers,
+    };
   }
 
   private writeProxyResult(response: http.ServerResponse, proxyResult: LambdaProxyResult): void {
@@ -1721,6 +2021,11 @@ export class WaldeDevServer {
   }
 
   private async readRawBody(request: http.IncomingMessage): Promise<string | undefined> {
+    return (await this.readBodyBytes(request))?.toString('utf8');
+  }
+
+  /** The bytes of a request's body; undefined when it has none. */
+  private async readBodyBytes(request: http.IncomingMessage): Promise<Buffer | undefined> {
     const chunks: Uint8Array[] = [];
 
     await new Promise<void>((resolve, reject) => {
@@ -1739,7 +2044,7 @@ export class WaldeDevServer {
       return undefined;
     }
 
-    return Buffer.concat(chunks).toString('utf8');
+    return Buffer.concat(chunks);
   }
 
   private writeJsonResponse(

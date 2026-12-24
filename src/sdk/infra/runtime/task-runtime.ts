@@ -8,6 +8,10 @@ import { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import type { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
 import type { IInvocationAdapter } from '@/sdk/domain/ports/in/invocation-adapter';
 import type { ITaskContextProvider } from '@/sdk/domain/ports/out/task-context-provider';
+import {
+  getActiveDeclaredEnvironmentProvider,
+  type IDeclaredEnvironmentProvider,
+} from '@/sdk/domain/ports/out/declared-environment-provider';
 import type { ITaskCallerGate, TaskCallerAdmission } from '@/sdk/domain/ports/out/task-caller-gate';
 import { WaldeForbiddenError } from '@/sdk/domain/errors/walde-forbidden-error';
 import { formatInputIssues } from '@/sdk/infra/lambda/format-input-issues';
@@ -38,6 +42,8 @@ export type TaskCloudFactory = () => ITaskCloud;
 export interface TaskRuntimeDependencies<TSource extends BaseTriggerSource<string, unknown>> {
   readonly adapters: InvocationAdapterRegistry<TSource>;
   readonly contextProvider: ITaskContextProvider;
+  /** Binds the entries the Task declares, for the warning of an undeclared read; the active provider when omitted. */
+  readonly declaredEnvironmentProvider?: IDeclaredEnvironmentProvider;
   readonly callerGate: ITaskCallerGate;
   readonly loggerFactory: TaskLoggerFactory;
   readonly cloudFactory: TaskCloudFactory;
@@ -69,6 +75,7 @@ interface TaskMembers {
   readonly triggers?: unknown;
   readonly inputSchema?: unknown;
   readonly loadEnvironment?: unknown;
+  readonly environment?: unknown;
   readonly handler: (input: unknown) => Promise<unknown>;
 }
 
@@ -282,8 +289,10 @@ export class TaskRuntime<
     }
     const boundContext = this.contextWithParsedInput(context, parsed.data);
 
+    const declaredEnvironment = this.deps.declaredEnvironmentProvider ?? getActiveDeclaredEnvironmentProvider();
     const outcome = (await this.deps.contextProvider.run(boundContext, async () =>
-      await this.executeBound(logger, matched.event.id, admission, parsed.data),
+      await declaredEnvironment.run({ declaredNames: this.declaredEnvironmentNames(), logger }, async () =>
+        await this.executeBound(logger, matched.event.id, admission, parsed.data)),
     )) as TaskExecutionOutcome<TOutput>;
     return { outcome, matched };
   }
@@ -469,6 +478,12 @@ export class TaskRuntime<
       return this.kindOf() === 'api' ? Object.freeze([WaldeTrigger.httpApi()]) : Object.freeze([]);
     }
     return Array.isArray(declared) ? (declared as readonly WaldeTrigger<string>[]) : Object.freeze([]);
+  }
+
+  /** The names of the entries the Task declares; none for a class that declares no environment. */
+  private declaredEnvironmentNames(): ReadonlySet<string> {
+    const declared = membersOf(this.task).environment;
+    return new Set(typeof declared === 'object' && declared !== null ? Object.keys(declared) : []);
   }
 
   /** The kind of the Task: the one its class declares, or the default for a class that declares none. */

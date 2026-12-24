@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { EMPTY_CLOUD_DEPLOY_CHANGES } from '@/sdk/domain/entities/cloud-deploy-changes';
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
+import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
 import type { CloudDeployStatus } from '@/sdk/domain/entities/cloud-deploy-status';
 import type { IBundleBuilder, BundleBuilderInput, CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
 import type { DeployBucketCredentials, IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
@@ -12,6 +13,8 @@ import type { ICloudApiDeployStatusReader } from '@/sdk/domain/ports/out/cloud-a
 import { WaldeCloudDeployError, WaldeConfigurationError } from '@/sdk/domain/errors';
 import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
 import type { ReadCloudDescriptor } from '../cloud/read-cloud-descriptor';
+import { FindUndeclaredEnvironmentReads } from '../cloud/find-undeclared-environment-reads';
+import { FileSystemScaffoldingRepo } from '@/sdk/infra/adapters/filesystem/file-system-scaffolding-repo';
 import { PushCloudApis } from '../cloud/push-cloud-apis';
 import { PushCloudTasks, UNCONFIRMED_DEPLOY_WARNING } from '../cloud/push-cloud-tasks';
 
@@ -34,6 +37,7 @@ const DESCRIPTOR: CloudDescriptor = {
     schema: { currentVersion: '', versionCount: 0, jsonSchema: {} },
     exportComplete: true,
   }],
+  feeds: [],
   userPools: [{
     name: 'users',
     default: true,
@@ -56,6 +60,7 @@ const DESCRIPTOR: CloudDescriptor = {
     triggers: [{ kind: 'http-api', routeName: 'contact-form' }],
     permissions: [{ kind: 'store', name: 'leads', capabilities: ['read', 'write'] }],
     auth: PUBLIC_CLOUD_API_AUTH_RULE,
+    runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 },
   }],
   warnings: [],
 };
@@ -75,6 +80,7 @@ const TASK_PUSH = {
   storeFilePaths: [],
   userPoolFilePaths: [],
   storesDirectoryPath: '/project/src/stores',
+  projectRootPath: '/project',
 };
 
 function harness(
@@ -90,7 +96,7 @@ function harness(
     build: vi.fn(async (input: BundleBuilderInput): Promise<CloudTaskBundle[]> => {
       order.push('bundles');
       bundleInput = input;
-      return input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', bundle: new Uint8Array([1]) }));
+      return input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: new Uint8Array([1]), sourceFilePaths: [] }));
     }),
   };
   const credentialsProvider: IDeployBucketCredentialsProvider = {
@@ -128,10 +134,11 @@ function harness(
     }),
   };
 
+  const undeclaredReadsFinder = new FindUndeclaredEnvironmentReads(new FileSystemScaffoldingRepo());
   return {
     order,
-    pushApis: new PushCloudApis(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor),
-    pushTasks: new PushCloudTasks(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor),
+    pushApis: new PushCloudApis(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, cloudLambdaNamesOf),
+    pushTasks: new PushCloudTasks(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, cloudLambdaNamesOf),
     descriptorInput: (): CloudDescriptorRunInput | undefined => descriptorInput,
     uploaded: (): UploadDeployArtifactsInput | undefined => uploaded,
     bundleInput: (): BundleBuilderInput | undefined => bundleInput,
@@ -149,6 +156,7 @@ describe('PushCloudTasks', () => {
       storeFilePaths: ['/project/src/stores/leads.ts'],
       userPoolFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
+      projectRootPath: '/project',
     });
 
     expect(result.isOk()).toBe(true);
@@ -160,12 +168,15 @@ describe('PushCloudTasks', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
     });
     expect(h.bundleInput()).toEqual({
       siteId: 'site-1',
-      tasks: [{ name: 'contact-form', kind: 'api', filePath: '/project/src/tasks/contact-form.ts' }],
+      tasks: [{ name: 'contact-form', kind: 'api', filePath: '/project/src/tasks/contact-form.ts', routeName: 'contact-form' }],
       userPoolFilePaths: [],
+      sharedLambdas: [],
+      feedFilePaths: [],
     });
     expect(h.uploaded()?.tasks).toEqual(DESCRIPTOR.tasks);
   });
@@ -180,6 +191,7 @@ describe('PushCloudApis', () => {
       storeFilePaths: ['/project/src/stores/leads.ts'],
       userPoolFilePaths: ['/project/src/user-pools/users.ts'],
       storesDirectoryPath: '/project/src/stores',
+      projectRootPath: '/project',
     });
 
     expect(result.isOk()).toBe(true);
@@ -191,12 +203,15 @@ describe('PushCloudApis', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
     });
     expect(h.bundleInput()).toEqual({
       siteId: 'site-1',
-      tasks: [{ name: 'contact-form', kind: 'api', filePath: '/project/src/apis/contact-form.ts' }],
+      tasks: [{ name: 'contact-form', kind: 'api', filePath: '/project/src/apis/contact-form.ts', routeName: 'contact-form' }],
       userPoolFilePaths: ['/project/src/user-pools/users.ts'],
+      sharedLambdas: [],
+      feedFilePaths: [],
     });
   });
 
@@ -208,6 +223,7 @@ describe('PushCloudApis', () => {
       storeFilePaths: ['/project/src/stores/leads.ts'],
       userPoolFilePaths: ['/project/src/user-pools/users.ts'],
       storesDirectoryPath: '/project/src/stores',
+      projectRootPath: '/project',
     });
 
     const uploaded = h.uploaded();
@@ -230,6 +246,7 @@ describe('PushCloudApis', () => {
       storeFilePaths: ['/project/src/stores/leads.ts'],
       userPoolFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
+      projectRootPath: '/project',
     });
 
     expect(result.isErr()).toBe(true);
@@ -249,17 +266,22 @@ describe('PushCloudApis', () => {
       storeFilePaths: [],
       userPoolFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
+      projectRootPath: '/project',
     });
     expect(result.unwrap()).toEqual({
       deployId: 'site-1-deploy-1',
       deployState: 'completed',
       changes: EMPTY_CLOUD_DEPLOY_CHANGES,
+      publishedTaskVersions: [],
+      keptTaskVersions: [],
+      containerWarnings: [],
       created: [],
       updated: [],
       deleted: [],
       warnings: [],
       unconfiguredRequired: [],
       unconfiguredRequiredEntries: [],
+      undeclaredReads: [],
       authSummary: {
         defaultPool: 'users',
         public: [{ name: 'contact-form', detail: '' }],
@@ -267,6 +289,8 @@ describe('PushCloudApis', () => {
         restricted: [],
       },
       triggerSummary: [],
+      sharedLambdas: [],
+      customPaths: [],
     });
   });
 
@@ -283,6 +307,7 @@ describe('PushCloudApis', () => {
       storeFilePaths: ['/project/src/stores/leads.ts'],
       userPoolFilePaths: [],
       storesDirectoryPath: '/project/src/stores',
+      projectRootPath: '/project',
     });
 
     expect(result.isOk()).toBe(true);
@@ -371,6 +396,21 @@ describe('PushCloudApis', () => {
 
     expect(pushed).toMatchObject({ deployId: 'site-1-deploy-1', deployState: 'completed', changes, created: [], updated: [], deleted: [] });
     expect(pushed.warnings).not.toContain(UNCONFIRMED_DEPLOY_WARNING);
+  });
+
+  it('carries the task versions the platform reports', async () => {
+    const versions = { publishedTaskVersions: ['orders.accept@5'], keptTaskVersions: ['orders.accept@3', 'orders.accept@4'] };
+    const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'completed', ...versions }]);
+    expect((await h.pushTasks.execute(TASK_PUSH)).unwrap()).toMatchObject(versions);
+  });
+
+  it('carries what the platform says about the containers of the account', async () => {
+    const warning = 'This account can run 6 vCPU at the same time and this project can use 16.';
+    const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'completed', containerWarnings: [warning] }]);
+    const pushed = (await h.pushTasks.execute(TASK_PUSH)).unwrap();
+
+    expect(pushed.containerWarnings).toEqual([warning]);
+    expect(pushed.warnings).toEqual([]);
   });
 
   it('answers zero changes for a completed deploy whose platform reported none', async () => {

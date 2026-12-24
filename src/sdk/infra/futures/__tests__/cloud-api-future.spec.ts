@@ -2,9 +2,13 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { err, none, ok, some } from '@/std';
 import { WaldeCloudApiError, WaldeNetworkError, WaldeUnexpectedError } from '@/sdk/domain/errors';
+import type { ICloudApiPathSource } from '@/sdk/domain/ports/out/cloud-api-path-source';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import type { FrontendHttpClient } from '@/sdk/infra/adapters/frontend-http-client';
 import { CloudFuture } from '../cloud-api-future';
+
+/** A site whose APIs declare no path. */
+const AT_THEIR_NAMES: ICloudApiPathSource = { pathOf: async (apiName) => ok(apiName) };
 
 describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', () => {
   it('sends GET with Authorization header and no body for a no-input API that has a token', async () => {
@@ -15,7 +19,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
       getToken: vi.fn(async () => ok(some('id-token-123'))),
     };
 
-    const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
+    const api = new CloudFuture(httpClient, tokenSource, AT_THEIR_NAMES).api() as unknown as {
       getMyCart: () => { resolve: () => Promise<{ isOk(): boolean; unwrap(): unknown }> };
     };
     const result = await api.getMyCart().resolve();
@@ -37,7 +41,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
       getToken: vi.fn(async () => ok(some('id-token-456'))),
     };
 
-    const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
+    const api = new CloudFuture(httpClient, tokenSource, AT_THEIR_NAMES).api() as unknown as {
       addCartItem: (input: { sku: string }) => { resolve: () => Promise<{ isOk(): boolean; unwrap(): unknown }> };
     };
     const result = await api.addCartItem({ sku: 'book-1' }).resolve();
@@ -59,7 +63,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
       getToken: vi.fn(async () => ok(none())),
     };
 
-    const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
+    const api = new CloudFuture(httpClient, tokenSource, AT_THEIR_NAMES).api() as unknown as {
       getCatalog: () => { resolve: () => Promise<{ isOk(): boolean; unwrap(): unknown }> };
     };
     const result = await api.getCatalog().resolve();
@@ -80,7 +84,7 @@ describe('CloudFuture / CloudApiCallFuture token attachment and 401 mapping', ()
       getToken: vi.fn(async () => ok(none())),
     };
 
-    const api = new CloudFuture(httpClient, tokenSource).api() as unknown as {
+    const api = new CloudFuture(httpClient, tokenSource, AT_THEIR_NAMES).api() as unknown as {
       getMyCart: () => { resolve: () => Promise<{ isErr(): boolean; unwrapErr(): string }> };
     };
     const gateway401 = await api.getMyCart().resolve();
@@ -115,7 +119,7 @@ type DetailedCall = {
 function apiWith(get: () => Promise<unknown>): { failTask: () => DetailedCall } {
   const httpClient = { get: vi.fn(get), post: vi.fn() } as unknown as FrontendHttpClient;
   const tokenSource: ICloudApiTokenSource = { getToken: vi.fn(async () => ok(none())) };
-  return new CloudFuture(httpClient, tokenSource).api() as unknown as { failTask: () => DetailedCall };
+  return new CloudFuture(httpClient, tokenSource, AT_THEIR_NAMES).api() as unknown as { failTask: () => DetailedCall };
 }
 
 const internalError500 = (): WaldeNetworkError =>
@@ -254,6 +258,7 @@ describe('CloudApiCallFuture keeps the envelope error fields (#1882)', () => {
     const api = new CloudFuture(
       { get, post } as unknown as FrontendHttpClient,
       { getToken: async () => err(offline) },
+      AT_THEIR_NAMES,
     ).api() as unknown as { failTask: (input?: unknown) => DetailedCall };
 
     const failure = (await api.failTask().resolveDetailed()).unwrapErr();
@@ -272,5 +277,33 @@ describe('CloudApiCallFuture keeps the envelope error fields (#1882)', () => {
 
     expect(result.isOk()).toBe(true);
     expect(result.unwrap()).toEqual({ done: true });
+  });
+});
+
+describe('CloudApiCallFuture and the path of the API (#2045)', () => {
+  const noToken: ICloudApiTokenSource = { getToken: async () => ok(none()) };
+
+  it('calls the path the API declares, asked by its name', async () => {
+    const post = vi.fn(async () => ({ payload: { id: '1' }, metadata: {} }));
+    const get = vi.fn(async () => ({ payload: {}, metadata: {} }));
+    const pathOf = vi.fn(async () => ok('orders/status'));
+    const api = new CloudFuture({ get, post } as unknown as FrontendHttpClient, noToken, { pathOf }).api() as unknown as { getOrderStatus: (input?: unknown) => DetailedCall };
+
+    expect((await api.getOrderStatus({ id: '1' }).resolve()).isErr()).toBe(false);
+    await api.getOrderStatus().resolve();
+
+    expect(pathOf).toHaveBeenCalledWith('get-order-status');
+    expect(post).toHaveBeenCalledWith('/_walde/api/orders/status', { id: '1' }, undefined);
+    expect(get).toHaveBeenCalledWith('/_walde/api/orders/status', undefined);
+  });
+
+  it('sends nothing when the path cannot be read, and answers that error as the cause', async () => {
+    const offline = new WaldeNetworkError('HTTP 503: Service Unavailable', new Error('HTTP 503'), { statusCode: 503 });
+    const [get, post] = [vi.fn(), vi.fn()];
+    const api = new CloudFuture({ get, post } as unknown as FrontendHttpClient, noToken, { pathOf: async () => err(offline) }).api() as unknown as { failTask: (input?: unknown) => DetailedCall };
+
+    expect((await api.failTask({ id: '1' }).resolveDetailed()).unwrapErr().cause).toBe(offline);
+    expect(get).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   });
 });

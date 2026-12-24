@@ -13,12 +13,15 @@ import type { DefaultTriggerSource } from '@/sdk/infra/runtime/default-invocatio
 import { LocalFileDeadLetterForwarder } from '@/sdk/infra/dev/local-file-dead-letter-forwarder';
 import { buildLocalEventDeliveryRecord } from '@/sdk/infra/dev/local-trigger-record';
 import { OutcomeRecordingAdapter } from '@/sdk/infra/dev/outcome-recording-adapter';
+import { withTaskTimeout } from '@/sdk/infra/dev/run-with-task-timeout';
 import { describeEventDelivery } from '@/sdk/infra/dev/trigger-outcome-description';
 
 /** A task the dev server loaded that declares an event trigger, with the triggers it subscribes under. */
 export interface LocalEventSubscriber {
   readonly taskName: string;
   readonly taskConstructor: new () => RuntimeTaskInstance;
+  /** The timeout of the task's runtime, which bounds each delivery. */
+  readonly timeoutSeconds: number;
   /** The task's event triggers: the id of each, and the event name it subscribes to. */
   readonly eventTriggers: readonly LocalEventSubscriberTrigger[];
 }
@@ -110,7 +113,8 @@ export class LocalEventDispatcher implements ILocalEventDispatcher {
         adapters.all().map((adapter) => (adapter.triggerKind === 'event' ? new OutcomeRecordingAdapter(adapter, (captured) => { outcome = captured; }) : adapter)),
       );
       // A fresh instance per delivery, as a cold Lambda start is per invocation.
-      const handler = createTaskHandler(new subscriber.taskConstructor() as WaldeTask<unknown, unknown, DefaultTriggerSource>, {
+      const taskInstance = withTaskTimeout(new subscriber.taskConstructor(), { timeoutSeconds: subscriber.timeoutSeconds });
+      const handler = createTaskHandler(taskInstance as WaldeTask<unknown, unknown, DefaultTriggerSource>, {
         taskName: subscriber.taskName,
         defaultTaskKind: 'task',
         userPools: this.params.userPools(),

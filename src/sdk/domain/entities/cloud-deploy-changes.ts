@@ -13,6 +13,8 @@ export interface CloudDeployChanges {
   readonly fileStoresCreated: number;
   readonly fileStoresUpdated: number;
   readonly fileStoresDeleted: number;
+  readonly feedsCreated: number;
+  readonly feedsDeleted: number;
   readonly userPoolsCreated: number;
   readonly userPoolsUpdated: number;
   readonly userPoolsDeleted: number;
@@ -31,6 +33,8 @@ export const EMPTY_CLOUD_DEPLOY_CHANGES: CloudDeployChanges = Object.freeze({
   fileStoresCreated: 0,
   fileStoresUpdated: 0,
   fileStoresDeleted: 0,
+  feedsCreated: 0,
+  feedsDeleted: 0,
   userPoolsCreated: 0,
   userPoolsUpdated: 0,
   userPoolsDeleted: 0,
@@ -48,6 +52,8 @@ const PHRASES: ReadonlyArray<{ key: keyof CloudDeployChanges; singular: string; 
   { key: 'fileStoresCreated', singular: 'file store created', plural: 'file stores created' },
   { key: 'fileStoresUpdated', singular: 'file store updated', plural: 'file stores updated' },
   { key: 'fileStoresDeleted', singular: 'file store deleted', plural: 'file stores deleted' },
+  { key: 'feedsCreated', singular: 'feed created', plural: 'feeds created' },
+  { key: 'feedsDeleted', singular: 'feed deleted', plural: 'feeds deleted' },
   { key: 'userPoolsCreated', singular: 'user pool created', plural: 'user pools created' },
   { key: 'userPoolsUpdated', singular: 'user pool updated', plural: 'user pools updated' },
   { key: 'userPoolsDeleted', singular: 'user pool deleted', plural: 'user pools deleted' },
@@ -55,7 +61,7 @@ const PHRASES: ReadonlyArray<{ key: keyof CloudDeployChanges; singular: string; 
 
 /**
  * One line naming what a deploy changed: the non-zero counts of tasks,
- * stores, file stores and user pools in that order, joined with ` · `
+ * stores, file stores, feeds and user pools in that order, joined with ` · `
  * (`4 tasks deployed · 1 store created · 1 file store created`), or
  * `no resource changes` when all of them are zero. The authorizer counts are
  * not named.

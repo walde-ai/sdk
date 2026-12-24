@@ -58,6 +58,23 @@ afterEach(() => {
 });
 
 describe('SiteCloudTasksFuture', () => {
+  it('names files from the workspace that holds the sources, and passes the callbacks of the push on', async () => {
+    const project = tempProject({ 'walde.json': '{}', 'dev/cloud/src/tasks/a.ts': handler('A') });
+    const onUndeclaredReads = (): void => undefined;
+
+    await new SiteCloudTasksFuture({ parent: fakeAdmin(), siteId: 'site-1' })
+      .directories({
+        tasks: [project.pathOf('dev/cloud/src/tasks')],
+        stores: project.pathOf('dev/cloud/src/stores'),
+        userPools: project.pathOf('dev/cloud/src/user-pools'),
+      })
+      .push({ onUndeclaredReads })
+      .resolve();
+
+    expect(capturedInputs[0].projectRootPath).toBe(fs.realpathSync(project.root));
+    expect(capturedInputs[0].onUndeclaredReads).toBe(onUndeclaredReads);
+  });
+
   it('pushes task files from both tasks/ and apis/, tagging each with its directory kind', async () => {
     const project = tempProject({
       'tasks/contact-form.ts': handler('ContactForm'),
@@ -88,7 +105,9 @@ describe('SiteCloudTasksFuture', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
+      projectRootPath: process.cwd(),
     }]);
   });
 
@@ -112,7 +131,9 @@ describe('SiteCloudTasksFuture', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
+      projectRootPath: process.cwd(),
     }]);
   });
 
@@ -162,7 +183,9 @@ describe('SiteCloudApiFuture.directory', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: stores,
+      projectRootPath: process.cwd(),
     }]);
   });
 
@@ -184,7 +207,9 @@ describe('SiteCloudApiFuture.directory', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: stores,
+      projectRootPath: process.cwd(),
     });
   });
 
@@ -204,7 +229,9 @@ describe('SiteCloudApiFuture.directory', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
+      projectRootPath: process.cwd(),
     });
   });
 
@@ -245,7 +272,9 @@ describe('SiteCloudApiFuture.file', () => {
       chartFilePaths: [],
       ledgerFilePaths: [],
       fileFilePaths: [],
+      feedFilePaths: [],
       storesDirectoryPath: project.pathOf('stores'),
+      projectRootPath: process.cwd(),
     }]);
   });
 

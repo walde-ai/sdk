@@ -50,6 +50,23 @@ function scaffoldCloudPackage(files: Record<string, string>): ScaffoldedCloudPac
   };
 }
 
+/**
+ * Replaces the SDK of the package with one as old as the published 0.10.0:
+ * the built SDK without the readers of tools, skills and feeds, and with task
+ * descriptors that carry no runtime.
+ */
+function installOlderSdk(cloud: ScaffoldedCloudPackage): void {
+  const packageDir = cloud.file('node_modules/@walde.ai/sdk');
+  fs.rmSync(packageDir);
+  fs.mkdirSync(packageDir);
+  fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify({ name: '@walde.ai/sdk', main: './index.js', exports: { '.': './index.js', './node': './index.js' } }), 'utf-8');
+  fs.writeFileSync(path.join(packageDir, 'index.js'), [
+    `const { readToolsModule, readSkillsModule, readFeedsModule, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+    'module.exports = { ...sdk, readTaskDescriptor: (...args) => { const { runtime, ...task } = sdk.readTaskDescriptor(...args); return task; } };',
+    '',
+  ].join('\n'), 'utf-8');
+}
+
 /** A temporary root of its own for one runner: no other runner, in this worker or another, writes to it. */
 function createTemporaryRoot(): string {
   const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'walde-descriptor-spec-temp-'));
@@ -64,6 +81,9 @@ function runnerWithTimeout(timeoutMs: number): EsbuildCloudDescriptorRunner {
     temporaryRootDirectory: createTemporaryRoot(),
   });
 }
+
+/** What a task that declares no runtime runs in. */
+const DEFAULT_RUNTIME = { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 };
 
 const DEFAULT_STORE = [
   "import { WaldeStore } from '@walde.ai/sdk';",
@@ -177,9 +197,139 @@ describe('EsbuildCloudDescriptorRunner', () => {
         permissions: [{ kind: 'store', name: 'leads', capabilities: ['read', 'write'] }],
         auth: { mode: 'public', branches: [] },
         environment: [],
+        runtime: DEFAULT_RUNTIME,
       },
     ]);
     expect(output.taskFiles).toEqual({ 'contact-form': cloud.file('src/tasks/contact-form.ts') });
+  });
+
+  it('reads a tool and a task whose classes share one name, each under its own', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/stores/leads.ts': DEFAULT_STORE,
+      'src/tools/contact-form.ts': [
+        "import { WaldeTool } from '@walde.ai/sdk';",
+        "import { z } from 'zod';",
+        "import { LeadsStore } from '../stores/leads';",
+        'export class ContactForm extends WaldeTool<{ email: string }, string> {',
+        "  readonly description = 'Records a lead.';",
+        '  readonly inputSchema = z.object({ email: z.string() });',
+        '  readonly outputSchema = z.string();',
+        '  readonly permissions = [LeadsStore.grant().write()];',
+        "  async handler(): Promise<string> { return 'ok'; }",
+        '}',
+      ].join('\n'),
+      'src/tasks/contact-form.ts': `${STORE_IMPORT}${DECLARING_API}`,
+    });
+    fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), cloud.file('node_modules/zod'), 'dir');
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [{ filePath: cloud.file('src/tasks/contact-form.ts'), sourceKind: 'tasks' }],
+      storeFilePaths: [cloud.file('src/stores/leads.ts')],
+      toolFilePaths: [cloud.file('src/tools/contact-form.ts')],
+      storesDirectoryPath: cloud.storesDir,
+      userPoolFilePaths: [],
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.tasks.map((task) => task.name)).toEqual(['contact-form']);
+    expect(output.tools).toEqual([{
+      filePath: cloud.file('src/tools/contact-form.ts'),
+      fileName: 'contact-form',
+      toolName: 'contact_form',
+      className: 'ContactForm',
+      description: 'Records a lead.',
+      inputJsonSchema: { type: 'object', properties: { email: { type: 'string' } }, required: ['email'] },
+      outputJsonSchema: { type: 'string' },
+      permissions: [{ kind: 'store', name: 'leads', capabilities: ['write'] }],
+    }]);
+  });
+
+  it('reads a skill and a tool whose classes share one name, with the text of SKILL.md and the names of its tools', async () => {
+    const tool = (className: string): string => [
+      "import { WaldeTool } from '@walde.ai/sdk';",
+      "import { z } from 'zod';",
+      `export class ${className} extends WaldeTool<unknown, string> {`,
+      "  readonly description = 'Records a refund.';",
+      '  readonly inputSchema = z.object({});',
+      '  readonly outputSchema = z.string();',
+      "  async handler(): Promise<string> { return 'ok'; }",
+      '}',
+    ].join('\n');
+    const cloud = scaffoldCloudPackage({
+      'src/tools/refunds.ts': tool('Refunds'),
+      'src/tools/record-refund-2.ts': tool('RecordRefund2'),
+      'src/skills/refunds.ts': [
+        "import { WaldeSkill } from '@walde.ai/sdk';",
+        "import { Refunds as RefundsTool } from '../tools/refunds';",
+        "import { RecordRefund2 } from '../tools/record-refund-2';",
+        'export class Refunds extends WaldeSkill {',
+        '  readonly tools = [RecordRefund2, RefundsTool];',
+        "  readonly files = [{ name: 'policy', text: 'Within 30 days.' }];",
+        '}',
+      ].join('\n'),
+      'src/skills/refunds/SKILL.md': '---\nname: refunds\ndescription: How to refund.\n---\n\n# Refunds\n',
+    });
+    fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), cloud.file('node_modules/zod'), 'dir');
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [],
+      storeFilePaths: [],
+      toolFilePaths: [cloud.file('src/tools/record-refund-2.ts'), cloud.file('src/tools/refunds.ts')],
+      skillFilePaths: [cloud.file('src/skills/refunds.ts')],
+      storesDirectoryPath: cloud.storesDir,
+      userPoolFilePaths: [],
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.skills).toEqual([{
+      filePath: cloud.file('src/skills/refunds.ts'),
+      className: 'Refunds',
+      name: 'refunds',
+      description: 'How to refund.',
+      text: '# Refunds\n',
+      files: [{ name: 'policy', text: 'Within 30 days.' }],
+      toolNames: ['record_refund_2', 'refunds'],
+    }]);
+  });
+
+  it('leaves out the tools, skills and feeds directories when the SDK of the project has no reader for them', async () => {
+    // Neither helper compiles into the bundle: a top-level await is no CommonJS.
+    const helper = 'await Promise.resolve();\nexport const helper = 1;\n';
+    const cloud = scaffoldCloudPackage({
+      'src/tasks/status-api.ts': DEFAULT_SILENT_API,
+      'src/tools/import-prices.ts': helper,
+      'src/skills/score.ts': helper,
+      'src/feeds/rss.ts': helper,
+    });
+    installOlderSdk(cloud);
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [{ filePath: cloud.file('src/tasks/status-api.ts'), sourceKind: 'tasks' }],
+      storeFilePaths: [],
+      toolFilePaths: [cloud.file('src/tools/import-prices.ts')],
+      skillFilePaths: [cloud.file('src/skills/score.ts')],
+      feedFilePaths: [cloud.file('src/feeds/rss.ts')],
+      storesDirectoryPath: cloud.storesDir,
+      userPoolFilePaths: [],
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.tasks.map((task) => [task.name, task.runtime])).toEqual([['status-api', undefined]]);
+    expect(output.tools).toEqual([]);
+    expect(output.skills).toEqual([]);
+    expect(output.feeds).toEqual([]);
+    expect(output.unreadDirectories).toEqual(['tools', 'skills', 'feeds']);
+  });
+
+  it('refuses a declared feed when the SDK of the project has no reader for it', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/feeds/announcements.ts': "import { WaldeFeed } from '@walde.ai/sdk';\nexport class Announcements extends WaldeFeed {}\n",
+    });
+    installOlderSdk(cloud);
+    await expect(runnerWithTimeout(20_000).run({
+      taskFilePaths: [],
+      storeFilePaths: [],
+      feedFilePaths: [cloud.file('src/feeds/announcements.ts')],
+      storesDirectoryPath: cloud.storesDir,
+      userPoolFilePaths: [],
+    })).rejects.toThrow(/declares a feed, and the @walde\.ai\/sdk installed in dev\/cloud does not support feeds/);
   });
 
   it('reads a chart module of src/charts and a task that grants it', async () => {
@@ -363,7 +513,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
 
     expect(output.failures).toEqual([]);
     expect(output.tasks).toEqual([
-      { name: 'daily-digest', kind: 'task', triggers: [], permissions: [], auth: { mode: 'public', branches: [] }, environment: [] },
+      { name: 'daily-digest', kind: 'task', triggers: [], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
     ]);
   });
 
@@ -393,8 +543,12 @@ describe('EsbuildCloudDescriptorRunner', () => {
     expect(output).toEqual({
       stores: [],
       charts: [],
+      tools: [],
+      skills: [],
       ledgers: [],
       files: [],
+      unreadDirectories: [],
+      feeds: [],
       userPools: [],
       tasks: [],
       taskFiles: {},
@@ -415,7 +569,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
       userPoolFilePaths: [],
     });
     expect(output.tasks).toEqual([
-      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [] },
+      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
     ]);
     expect(output.stores).toEqual([]);
   });
@@ -478,7 +632,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
     });
     expect(output.failures).toEqual([]);
     expect(output.tasks).toEqual([
-      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [] },
+      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
     ]);
     expect(output.taskFiles).toEqual({ 'status-api': cloud.file('src/apis/status-api.ts') });
   });
@@ -495,8 +649,68 @@ describe('EsbuildCloudDescriptorRunner', () => {
     });
     expect(output.failures).toEqual([]);
     expect(output.tasks).toEqual([
-      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [] },
+      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
     ]);
+  });
+
+  it('reads the runtime each task declares, one value shared by two tasks included, and the defaults for a legacy class that extends nothing', async () => {
+    const task = (className: string): string => [
+      "import { WaldeInput, WaldeSchedule, WaldeTask, WaldeTrigger } from '@walde.ai/sdk';",
+      "import { LONG_RUN } from '../runtimes';",
+      '',
+      `export class ${className} extends WaldeTask {`,
+      '  readonly inputSchema = WaldeInput.none();',
+      '  readonly runtime = LONG_RUN;',
+      "  readonly triggers = [WaldeTrigger.schedule('nightly', WaldeSchedule.daily().at('02:00').inTimeZone('UTC'))];",
+      '  async handler(): Promise<void> {}',
+      '}',
+      '',
+    ].join('\n');
+    const cloud = scaffoldCloudPackage({
+      'src/runtimes.ts': "import { WaldeRuntime } from '@walde.ai/sdk';\nexport const LONG_RUN = WaldeRuntime.dedicated({ memory: 2048, timeout: '10m' });\n",
+      'src/tasks/import-prices.ts': task('ImportPrices'),
+      'src/tasks/sync-stock.ts': task('SyncStock'),
+      'src/apis/legacy-ping.ts': 'export class LegacyPing {\n  readonly inputSchema = { safeParse: (input: unknown) => ({ success: true, data: input }) };\n  async handler(): Promise<unknown> { return {}; }\n}\n',
+    });
+
+    const output = await runnerWithTimeout(30_000).run({
+      taskFilePaths: [
+        { filePath: cloud.file('src/tasks/import-prices.ts'), sourceKind: 'tasks' },
+        { filePath: cloud.file('src/tasks/sync-stock.ts'), sourceKind: 'tasks' },
+        { filePath: cloud.file('src/apis/legacy-ping.ts'), sourceKind: 'apis' },
+      ],
+      storeFilePaths: [],
+      storesDirectoryPath: cloud.storesDir,
+      userPoolFilePaths: [],
+    });
+
+    expect(output.failures).toEqual([]);
+    const runtimes = Object.fromEntries(output.tasks.map((read) => [read.name, read.runtime]));
+    expect(runtimes).toEqual({
+      'import-prices': { kind: 'dedicated', memoryMb: 2048, timeoutSeconds: 600 },
+      'sync-stock': { kind: 'dedicated', memoryMb: 2048, timeoutSeconds: 600 },
+      'legacy-ping': DEFAULT_RUNTIME,
+    });
+  });
+
+  it('refuses a runtime that does not fit its task, naming the file', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/tasks/status-api.ts': DEFAULT_SILENT_API
+        .replace('{ WaldeApi }', '{ WaldeApi, WaldeRuntime }')
+        .replace("  async handler", "  readonly runtime = WaldeRuntime.dedicated({ timeout: '45s' });\n\n  async handler"),
+    });
+
+    const output = await runnerWithTimeout(30_000).run({
+      taskFilePaths: [{ filePath: cloud.file('src/tasks/status-api.ts'), sourceKind: 'tasks' }],
+      storeFilePaths: [],
+      storesDirectoryPath: cloud.storesDir,
+      userPoolFilePaths: [],
+    });
+
+    expect(output.tasks).toEqual([]);
+    expect(output.failures).toHaveLength(1);
+    expect(output.failures[0].file).toBe(cloud.file('src/tasks/status-api.ts'));
+    expect(output.failures[0].message).toContain('declares a runtime with timeout "45s", but a task reached over HTTP answers within 30 seconds; shorten the timeout, or move the long work to a task started by an event.');
   });
 
   it('fails the push when a module hangs: the child is killed after the timeout', async () => {
@@ -791,6 +1005,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
         permissions: [],
         auth: { mode: 'required', branches: [{ pool: 'users', rule: 'signed-in', values: [] }] },
         environment: [],
+        runtime: DEFAULT_RUNTIME,
       },
       {
         name: 'open-endpoint',
@@ -799,10 +1014,55 @@ describe('EsbuildCloudDescriptorRunner', () => {
         permissions: [],
         auth: { mode: 'public', branches: [] },
         environment: [],
+        runtime: DEFAULT_RUNTIME,
       },
     ]);
     expect(output.failures).toHaveLength(1);
     expect(output.failures[0].file).toBe(cloud.file('src/apis/bad-group.ts'));
     expect(output.failures[0].message).toContain('nonexistent');
+  });
+
+  it('reads feeds after the pools, with the rule resolved and the grants of authorize, and reports a feed that breaks a rule', async () => {
+    const feed = (name: string, members: string[]): string => [
+      "import { WaldeAuth, WaldeFeed, WaldeInput } from '@walde.ai/sdk';",
+      "import { LeadsStore } from '../stores/leads';",
+      "import { UsersUserPool } from '../user-pools/users';",
+      'const any = { safeParse: (value: any) => ({ success: true as const, data: value }) };',
+      "const order = { safeParse: (value: any) => typeof value?.orderId === 'string' ? { success: true as const, data: value } : { success: false as const, error: new Error('orderId') } };",
+      `export class ${name} extends WaldeFeed {`,
+      ...members,
+      '}',
+    ].join('\n');
+    const cloud = scaffoldCloudPackage({
+      'src/stores/leads.ts': DEFAULT_STORE,
+      'src/user-pools/users.ts': "import { WaldeUserPool } from '@walde.ai/sdk';\nexport class UsersUserPool extends WaldeUserPool {}\n",
+      'src/feeds/announcements.ts': feed('Announcements', ['readonly params = WaldeInput.none();', 'readonly message = any;', 'readonly auth = WaldeAuth.public();']),
+      'src/feeds/order-status.ts': feed('OrderStatus', [
+        'readonly params = order;', 'readonly message = any;', 'readonly auth = WaldeAuth.pool(UsersUserPool);',
+        'readonly permissions = [LeadsStore.grant().read()];', 'async authorize() { return true; }',
+      ]),
+      'src/feeds/unchecked.ts': feed('Unchecked', ['readonly params = order;', 'readonly message = any;', 'readonly auth = WaldeAuth.pool(UsersUserPool);']),
+    });
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [],
+      storeFilePaths: [cloud.file('src/stores/leads.ts')],
+      userPoolFilePaths: [cloud.file('src/user-pools/users.ts')],
+      feedFilePaths: ['announcements', 'order-status', 'unchecked'].map((name) => cloud.file(`src/feeds/${name}.ts`)),
+      storesDirectoryPath: cloud.storesDir,
+    });
+    expect(output.feeds).toEqual([
+      { name: 'announcements', auth: { mode: 'public', branches: [] }, parameters: false, check: 'none', permissions: [] },
+      {
+        name: 'order-status',
+        auth: { mode: 'required', branches: [{ pool: 'users', rule: 'signed-in', values: [] }] },
+        parameters: true,
+        check: 'method',
+        permissions: [{ kind: 'store', name: 'leads', capabilities: ['read'] }],
+      },
+    ]);
+    expect(output.failures).toEqual([{
+      file: cloud.file('src/feeds/unchecked.ts'),
+      message: expect.stringContaining('dev/cloud/src/feeds/unchecked.ts: feed "unchecked" is private and has parameters, so it must say who may use which.'),
+    }]);
   });
 });

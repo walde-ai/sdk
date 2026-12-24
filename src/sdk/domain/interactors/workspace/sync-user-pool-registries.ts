@@ -10,6 +10,7 @@ import type {
   ICloudDescriptorRunner,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+import { directSourceFiles } from './direct-source-files';
 import { writeUserPoolRegistries, type UserPoolRegistryEntry } from './render-user-pool-registries';
 
 const USER_POOLS_RELATIVE_PATH = 'dev/cloud/src/user-pools';
@@ -22,17 +23,6 @@ export interface SyncUserPoolRegistriesParams {
   readonly targetPath: string;
   /** Whether to write the generated cloud and UI registries (false for `--local` list). */
   readonly writeRegistries: boolean;
-}
-
-function directUserPoolFiles(userPoolsDir: string, listedPaths: readonly string[]): string[] {
-  const normalizedDir = path.resolve(userPoolsDir);
-  return listedPaths
-    .filter((filePath) => {
-      const resolved = path.resolve(filePath);
-      const base = path.basename(resolved);
-      return path.dirname(resolved) === normalizedDir && base.endsWith('.ts') && base !== 'index.ts';
-    })
-    .sort();
 }
 
 function descriptorToSiteUserPool(descriptor: CloudUserPoolDescriptor): SiteUserPool {
@@ -70,9 +60,9 @@ export class SyncUserPoolRegistries {
     try {
       const userPoolsDir = path.join(params.targetPath, USER_POOLS_RELATIVE_PATH);
       const listed = await this.scaffoldingRepo.listFiles(userPoolsDir);
-      const userPoolFilePaths = directUserPoolFiles(userPoolsDir, listed);
+      const userPoolFilePaths = directSourceFiles(userPoolsDir, listed);
       const presetsDir = path.join(params.targetPath, PRESETS_RELATIVE_PATH);
-      const presetFilePaths = directUserPoolFiles(presetsDir, await this.scaffoldingRepo.listFiles(presetsDir));
+      const presetFilePaths = directSourceFiles(presetsDir, await this.scaffoldingRepo.listFiles(presetsDir));
 
       if (userPoolFilePaths.length === 0 && presetFilePaths.length === 0) {
         if (params.writeRegistries) {

@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WaldeApi } from '@/sdk/domain/entities/api';
 import { WaldeAuth } from '@/sdk/domain/entities/auth-rule';
+import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
+import { WaldeInput } from '@/sdk/domain/entities/task-input';
 import { WaldeStore } from '@/sdk/domain/entities/store';
 import { StoreDefinitionReader } from '@/sdk/domain/entities/store-definition-reader';
 import { WaldeUserAttribute } from '@/sdk/domain/entities/user-attribute';
@@ -509,5 +511,21 @@ describe('WaldeApiHandler', () => {
         'The Cloud API LeakyPublicApi is public, so it has no signed-in user. Remove the read of this.user() or declare a rule other than WaldeAuth.public().',
       );
     });
+  });
+});
+
+/** The older wrapper reads the same declaration as `createTaskHandler` (#2078). */
+describe('WaldeApiHandler of a raw API', () => {
+  it('gives the handler the request as it arrived', async () => {
+    class Hook extends WaldeApi<WaldeRawRequest, string> {
+      readonly inputSchema = WaldeInput.rawRequest();
+
+      async handler(request: WaldeRawRequest): Promise<string> {
+        return `${request.query} ${request.text()}`;
+      }
+    }
+    const answer = await new WaldeApiHandler(new Hook(), { userPools: [] }).handle({ rawPath: '/hook', rawQueryString: 'a=1', body: 'not json' });
+    expect(answer.statusCode).toBe(200);
+    expect(JSON.parse(answer.body).payload).toBe('a=1 not json');
   });
 });

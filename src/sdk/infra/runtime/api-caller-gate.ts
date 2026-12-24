@@ -3,6 +3,7 @@ import {
   type CloudApiAuthRule,
   readApiAuth,
 } from '@/sdk/domain/entities/cloud-api-auth-rule';
+import { rawRequestRefusal } from '@/sdk/domain/entities/raw-request';
 import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
 import type { UserPoolDefinition } from '@/sdk/domain/entities/user-pool-definition';
 import { UserPoolDefinitionReader } from '@/sdk/domain/entities/user-pool-definition-reader';
@@ -162,6 +163,11 @@ export class ApiCallerGate implements ITaskCallerGate {
       pools: definitions,
       filePath: input.taskName,
     });
+    // The push refuses this declaration; a CLI older than the raw request does not know it.
+    const refusal = rawRequestRefusal({ instance: input.task, kind: 'api', auth: rule, file: input.taskName });
+    if (refusal !== null) {
+      throw new WaldeConfigurationError(refusal, { task: input.taskName });
+    }
     const poolsByName = new Map<string, UserPoolDefinition>();
     for (const definition of definitions) {
       poolsByName.set(definition.name, definition);

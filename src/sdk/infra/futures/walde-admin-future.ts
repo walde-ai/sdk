@@ -1,6 +1,7 @@
 import type { AutoTopUpRepository } from '@/sdk/domain/ports/out/auto-top-up-repository';
 import type { BillingStandingRepository } from '@/sdk/domain/ports/out/billing-standing-repository';
 import { AgentAvailabilityFuture } from './agent-availability-future';
+import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
 import type { ISiteFileTransfer } from '@/sdk/domain/ports/out/site-file-transfer';
 import { Future, Result } from '@/std';
@@ -118,6 +119,8 @@ interface WaldeAdminConfig {
   ledgerAdminRepo?: LedgerAdminRepository;
   /** The file store admin API. */
   siteFilesRepo?: SiteFilesRepository;
+  /** The list of a site's feeds. */
+  siteFeedsRepo: ISiteFeedsRepository;
   /** The node client's transfer of a file from or to disk; absent on the browser client. */
   siteFileTransfer?: ISiteFileTransfer;
   siteEnvironmentRepo: SiteEnvironmentRepository;
@@ -388,6 +391,10 @@ export class WaldeAdmin extends Future<never, never> {
       throw new WaldeConfigurationError('SiteFilesRepository not configured on WaldeAdmin');
     }
     return this.config.siteFilesRepo;
+  }
+
+  get siteFeedsRepo(): ISiteFeedsRepository {
+    return this.config.siteFeedsRepo;
   }
 
   /** The transfer of a file from or to disk, or `null` on the browser client. */

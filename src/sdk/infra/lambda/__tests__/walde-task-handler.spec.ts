@@ -11,7 +11,10 @@ import { WaldeInput } from '@/sdk/domain/entities/task-input';
 import { TRIGGER_BRAND, TRIGGER_PAYLOAD, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import type { WaldeTrigger as WaldeTriggerDescriptor } from '@/sdk/domain/entities/task-trigger';
 import type { BaseTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
-import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { WaldeAuth } from '@/sdk/domain/entities/auth-rule';
+import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
+import { WaldeUserPool } from '@/sdk/domain/entities/user-pool';
+import { WaldeConfigurationError, WaldeForbiddenError } from '@/sdk/domain/errors';
 import type { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import type { IStoreEngine, IStoreEngineFactory } from '@/sdk/domain/ports/out/store-engine';
 import type { IInvocationAdapter, InvocationDecodeResult } from '@/sdk/domain/ports/in/invocation-adapter';
@@ -22,6 +25,7 @@ import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adap
 
 import { setDefaultWaldeStoreEngineFactory } from '@/sdk/make-walde-cloud';
 
+import { ApiCallerGate } from '../../runtime/api-caller-gate';
 import { createTaskHandler, WaldeTaskHandler } from '../walde-task-handler';
 import type { LambdaProxyResult } from '../../runtime/http-api-invocation-adapter';
 import { tickEnvelope } from '../../runtime/__tests__/queued-fixtures';
@@ -592,5 +596,81 @@ describe('WaldeTaskHandler.handle with an SQS event', () => {
     await expect(handler.handle({ Records: [tick] })).resolves.toBeUndefined();
 
     expect(forwarder.forwards).toEqual([expect.objectContaining({ rejection: 'trigger-not-declared', taskName: 'on-identity', trigger: 'nightly', messageGroupId: 'nightly' })]);
+  });
+});
+
+/** A Cloud API that takes the raw request, end to end (#2078). */
+describe('createTaskHandler of a raw API', () => {
+  class Hook extends WaldeApi<WaldeRawRequest, { bytes: number }> {
+    readonly inputSchema = WaldeInput.rawRequest();
+
+    async handler(request: WaldeRawRequest): Promise<{ bytes: number }> {
+      const signature = request.header('X-Signature');
+      if (!signature.isSome() || signature.value !== 'signature-good') {
+        throw new WaldeForbiddenError('the signature is not valid.');
+      }
+      if (request.text() === 'explode') {
+        throw new Error('the event is not understood');
+      }
+      return { bytes: request.body.byteLength };
+    }
+  }
+
+  class UsersUserPool extends WaldeUserPool {
+    static readonly default = true;
+  }
+
+  const send = async (task: WaldeApi<WaldeRawRequest, unknown>, body: string, signature: string, userPools: (typeof UsersUserPool)[] = []): Promise<LambdaProxyResult> =>
+    (await createTaskHandler(task, { taskName: 'hook', defaultTaskKind: 'api', userPools }).handle({
+      rawPath: '/hook',
+      rawQueryString: 'token=query-secret',
+      headers: { 'x-signature': signature },
+      body,
+      requestContext: { requestId: 'req-1', http: { method: 'POST', path: '/hook' } },
+    })) as LambdaProxyResult;
+  const written = (): string => vi.mocked(console.log).mock.calls.map((call) => String(call[0])).join('\n');
+
+  it('gives the handler a body that is not JSON, and an empty one', async () => {
+    expect(JSON.parse((await send(new Hook(), 'body-secret é\n', 'signature-good')).body)).toEqual({ payload: { bytes: 15 }, metadata: {} });
+    expect(JSON.parse((await send(new Hook(), '', 'signature-good')).body).payload).toEqual({ bytes: 0 });
+  });
+
+  it('answers 403 for a refused signature and 500 for any other error, and logs no body, header or query string', async () => {
+    const forged = await send(new Hook(), 'body-secret', 'signature-bad');
+    expect(forged.statusCode).toBe(403);
+    expect(JSON.parse(forged.body).metadata.error).toBe('Forbidden: the signature is not valid.');
+    const failed = await send(new Hook(), 'explode', 'signature-good');
+    expect(failed.statusCode).toBe(500);
+    expect(JSON.parse(failed.body).metadata.error).toBe('Internal error (error id req-1)');
+
+    expect(written()).toContain('Task invoked');
+    for (const secret of ['body-secret', 'signature-bad', 'signature-good', 'query-secret']) {
+      expect(written()).not.toContain(secret);
+    }
+  });
+
+  it('leaves a JSON API beside it as it was', async () => {
+    const answer = (await createTaskHandler(new HealthApi(), { taskName: 'health-api', defaultTaskKind: 'api', userPools: [] }).handle({ body: 'not json' })) as LambdaProxyResult;
+    expect(answer.statusCode).toBe(400);
+    expect(JSON.parse(answer.body).metadata.error).toBe('Invalid JSON body');
+  });
+
+  it('is misconfigured when its rule is for signed-in users, declared or by default', async () => {
+    class Optional extends Hook {
+      readonly auth = WaldeAuth.optional();
+    }
+    for (const task of [new Hook(), new Optional()]) {
+      const answer = await send(task, 'body-secret', 'signature-good', [UsersUserPool]);
+      expect(answer.statusCode).toBe(500);
+      expect(JSON.parse(answer.body).metadata.code).toBe('misconfigured');
+    }
+    expect(await new ApiCallerGate([UsersUserPool]).admit({ rawEvent: {}, triggerKind: 'http-api', task: new Hook(), taskName: 'hook' })).toMatchObject({
+      kind: 'refused',
+      outcome: { kind: 'misconfigured', reason: 'invalid-auth', message: expect.stringContaining('its auth rule is for signed-in users') },
+    });
+    class Public extends Hook {
+      readonly auth = WaldeAuth.public();
+    }
+    expect((await send(new Public(), 'x', 'signature-good', [UsersUserPool])).statusCode).toBe(200);
   });
 });

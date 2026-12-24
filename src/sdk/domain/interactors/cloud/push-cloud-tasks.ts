@@ -4,8 +4,10 @@ import { Result, err, ok } from '@/std';
 
 import { buildCloudApiAuthSummary } from '@/sdk/domain/entities/cloud-api-auth-summary';
 import type { EnvironmentEntryKind } from '@/sdk/domain/entities/environment';
-import { CloudDeployResult, type CloudDeployTriggerSummaryRow } from '@/sdk/domain/entities/cloud-deploy-result';
+import { CloudDeployResult, describeSharedLambda, type CloudDeployTriggerSummaryRow } from '@/sdk/domain/entities/cloud-deploy-result';
+import { describeCustomPath } from '@/sdk/domain/entities/cloud-api-custom-path';
 import { describeSchedule } from '@/sdk/domain/entities/schedule';
+import type { CloudLambdaNames } from '@/sdk/domain/entities/shared-lambda';
 import { WaldeError, WaldeUnexpectedError } from '@/sdk/domain/errors';
 import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
@@ -16,12 +18,18 @@ import type {
   CloudTaskDescriptor,
   CloudTaskSourceFile,
   CloudTaskTriggerDescriptor,
+  CloudSkillFolder,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import { planSharedLambdas } from '@/sdk/domain/interactors/cloud/plan-shared-lambdas';
+import { FindUndeclaredEnvironmentReads } from '@/sdk/domain/interactors/cloud/find-undeclared-environment-reads';
+import type { UndeclaredEnvironmentRead } from '@/sdk/domain/entities/undeclared-environment-read';
 import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import type { UnconfiguredRequiredEntry } from '@/sdk/domain/entities/site-environment';
+import { FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
+import { feedGateTaskOf } from '@/sdk/domain/interactors/cloud/feed-gate-task';
 import { ReadCloudDescriptor, userPoolEnvironmentDeclarations } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import { AwaitCloudDeployOutcome } from '@/sdk/domain/interactors/cloud/await-cloud-deploy-outcome';
 import { EMPTY_CLOUD_DEPLOY_CHANGES } from '@/sdk/domain/entities/cloud-deploy-changes';
@@ -48,6 +56,14 @@ export interface PushCloudTasksInput {
   ledgerFilePaths?: readonly string[];
   /** The file store files of the files directory; absent or empty when the directory is missing. */
   fileFilePaths?: readonly string[];
+  /** The tool files of the tools directory; absent or empty when the directory is missing. */
+  toolFilePaths?: readonly string[];
+  /** The skill files of the skills directory; absent or empty when the directory is missing. */
+  skillFilePaths?: readonly string[];
+  /** The folders of the skills directory; absent or empty when there are none. */
+  skillFolders?: readonly CloudSkillFolder[];
+  /** The feed files of the feeds directory; absent or empty when the directory is missing. */
+  feedFilePaths?: readonly string[];
   /** The preset files of the presets directory; empty, or absent, when the directory is missing. */
   presetFilePaths?: readonly string[];
   /**
@@ -63,6 +79,14 @@ export interface PushCloudTasksInput {
    * none, or when the site's environment cannot be read.
    */
   onNewRequiredEntries?: (entries: readonly UnconfiguredRequiredEntry[]) => void;
+  /** The project's root: the directory the reported files are named from. */
+  projectRootPath: string;
+  /**
+   * Called once, before the deploy is triggered, with the reads of
+   * configuration by a task that does not declare it. Not called when there
+   * are none.
+   */
+  onUndeclaredReads?: (reads: readonly UndeclaredEnvironmentRead[]) => void;
 }
 
 /**
@@ -81,8 +105,10 @@ function presetFilePathsOf(input: { presetFilePaths?: readonly string[] }): { pr
  * It has three sources of input beside the site: the task files, the stores
  * directory and the user pool files. The descriptor comes first — the project's modules are read
  * once, and a module that breaks a rule of the authoring surface stops the
- * push before any bundle is built — then one Lambda bundle is built per
- * task, the bundles are uploaded with the store and user pool lists, each task's
+ * push before any bundle is built — then the tasks of the `grouped` and
+ * `pooled` runtimes are planned onto their shared Lambdas, one bundle is
+ * built per Lambda, and one for the gate when the project has a feed, the files behind each are scanned for configuration the task reads
+ * and does not declare, the bundles are uploaded with the store and user pool lists, each task's
  * kind, triggers, grants, auth rule and environment declarations, and the
  * asynchronous deploy is triggered. The push then waits for the deploy's
  * terminal outcome (`AwaitCloudDeployOutcome`): a refused or failed deploy,
@@ -100,10 +126,14 @@ export class PushCloudTasks {
     private readonly deployTrigger: ICloudApiDeployTrigger,
     private readonly deployOutcome: AwaitCloudDeployOutcome,
     private readonly descriptorReader: ReadCloudDescriptor,
+    private readonly undeclaredReadsFinder: FindUndeclaredEnvironmentReads,
+    /** How the platform names the Lambdas of a site. */
+    private readonly lambdaNamesOf: (siteId: string) => CloudLambdaNames,
     private readonly siteEnvironmentRepo?: SiteEnvironmentRepository,
   ) {}
 
   async execute(input: PushCloudTasksInput): Promise<Result<CloudDeployResult, WaldeError>> {
+    let contactedPlatform = false;
     try {
       const descriptor = await this.descriptorReader.execute({
         taskFilePaths: input.taskFiles,
@@ -112,13 +142,21 @@ export class PushCloudTasks {
         chartFilePaths: [...(input.chartFilePaths ?? [])],
         ledgerFilePaths: [...(input.ledgerFilePaths ?? [])],
         fileFilePaths: [...(input.fileFilePaths ?? [])],
+        ...(input.toolFilePaths !== undefined && input.toolFilePaths.length > 0 ? { toolFilePaths: [...input.toolFilePaths] } : {}),
+        ...(input.skillFilePaths !== undefined && input.skillFilePaths.length > 0 ? { skillFilePaths: [...input.skillFilePaths] } : {}),
+        ...(input.skillFolders !== undefined && input.skillFolders.length > 0 ? { skillFolders: [...input.skillFolders] } : {}),
+        feedFilePaths: [...(input.feedFilePaths ?? [])],
         ...presetFilePathsOf(input),
         storesDirectoryPath: input.storesDirectoryPath,
       });
+      const sharedLambdas = planSharedLambdas({ tasks: descriptor.tasks, names: this.lambdaNamesOf(input.siteId) });
       const bundles = await this.bundleBuilder.build({
         siteId: input.siteId,
         tasks: this.bundleTasksOf(descriptor.tasks, input.taskFiles, descriptor.presetApis ?? []),
+        sharedLambdas,
         userPoolFilePaths: [...input.userPoolFilePaths],
+        // An older project SDK leaves the feeds directory unread: no feed, no gate.
+        feedFilePaths: descriptor.feeds.length === 0 ? [] : [...(input.feedFilePaths ?? [])],
         ...presetFilePathsOf(input),
       });
       const declarers = this.environmentDeclarersOf(descriptor);
@@ -128,6 +166,17 @@ export class PushCloudTasks {
           input.onNewRequiredEntries(newRequired);
         }
       }
+      // The gate is left out: a feed cannot declare an entry, so a finding
+      // would tell the developer nothing they can act on.
+      const undeclaredReads = await this.undeclaredReadsFinder.execute({
+        bundles: bundles.filter((bundle) => bundle.name !== FEED_GATE_TASK_NAME),
+        declarers,
+        projectRootPath: input.projectRootPath,
+      });
+      if (undeclaredReads.length > 0) {
+        input.onUndeclaredReads?.(undeclaredReads);
+      }
+      contactedPlatform = true;
       const credentials = await this.credentialsProvider.request(input.siteId);
       const uploaded = await this.uploader.upload({
         bundles,
@@ -136,8 +185,22 @@ export class PushCloudTasks {
         charts: descriptor.charts,
         ledgers: descriptor.ledgers,
         files: descriptor.files,
+        feeds: descriptor.feeds,
         userPools: descriptor.userPools,
-        tasks: descriptor.tasks,
+        tasks: descriptor.feeds.length === 0 ? descriptor.tasks : [...descriptor.tasks, feedGateTaskOf(descriptor.feeds)],
+        // A task whose code reads what it does not declare keeps the whole
+        // site's configuration, so this push does not break it. One in a
+        // shared Lambda never does: the tasks beside it would receive it too.
+        // One whose SDK would not log such a read keeps it too: the scan can
+        // miss a read, and nobody would learn of it.
+        // The gate always does: the scan can miss a read, and a gate without
+        // the value it reads would refuse every subscription.
+        tasksWithSiteEnvironment: new Set([
+          ...undeclaredReads.filter((read) => !read.sharedRuntime).map((read) => read.taskName),
+          ...(descriptor.tasksWithoutUndeclaredReadLog ?? []),
+          ...(descriptor.feeds.length === 0 ? [] : [FEED_GATE_TASK_NAME]),
+        ]),
+        sharedLambdas,
       });
       const triggered = await this.deployTrigger.trigger({
         siteId: input.siteId,
@@ -159,20 +222,32 @@ export class PushCloudTasks {
         changes: outcome.state === 'completed' && outcome.changes !== undefined
           ? { ...outcome.changes }
           : { ...EMPTY_CLOUD_DEPLOY_CHANGES },
+        publishedTaskVersions: outcome.publishedTaskVersions ?? [],
+        keptTaskVersions: outcome.keptTaskVersions ?? [],
+        containerWarnings: outcome.containerWarnings ?? [],
         created: [],
         updated: [],
         deleted: [],
         warnings: [...outcomeWarnings, ...descriptor.warnings],
         unconfiguredRequired: unconfiguredRequiredEntries.map((entry) => entry.name),
         unconfiguredRequiredEntries,
+        undeclaredReads,
         authSummary,
         triggerSummary: this.triggerSummaryOf(descriptor.tasks),
+        sharedLambdas: sharedLambdas.map(describeSharedLambda),
+        customPaths: descriptor.tasks.flatMap((task) => (task.declaredPath === undefined
+          ? []
+          : [describeCustomPath({ name: task.name, path: task.declaredPath, auth: task.auth.mode })])),
       });
     } catch (error) {
       if (error instanceof WaldeError) {
         return err(error);
       }
-      return err(new WaldeUnexpectedError('Cloud code push failed', error as Error));
+      // Until the credentials are requested the push only reads and compiles
+      // the project, so the cause names no resource and no credential of the
+      // platform. A later cause can, and stays off the message.
+      const cause = !contactedPlatform && error instanceof Error ? `: ${error.message}` : '';
+      return err(new WaldeUnexpectedError(`Cloud code push failed${cause}`, error as Error));
     }
   }
 
@@ -214,6 +289,8 @@ export class PushCloudTasks {
     presetApis: readonly CloudPresetApiSource[],
   ): readonly BundleTaskInput[] {
     return tasks.map((task): BundleTaskInput => {
+      const httpTrigger = task.triggers.find((trigger) => trigger.kind === 'http-api');
+      const route = httpTrigger?.kind === 'http-api' ? { routeName: httpTrigger.routeName } : {};
       const presetApi = presetApis.find((candidate) => candidate.name === task.name);
       if (presetApi !== undefined) {
         return {
@@ -221,6 +298,7 @@ export class PushCloudTasks {
           kind: task.kind,
           filePath: presetApi.filePath,
           presetApi: { preset: presetApi.preset, key: presetApi.key },
+          ...route,
         };
       }
       const file = taskFiles.find((candidate) => path.parse(candidate.filePath).name === task.name);
@@ -231,7 +309,7 @@ export class PushCloudTasks {
           { taskName: task.name },
         );
       }
-      return { name: task.name, kind: task.kind, filePath: file.filePath };
+      return { name: task.name, kind: task.kind, filePath: file.filePath, ...route };
     });
   }
 

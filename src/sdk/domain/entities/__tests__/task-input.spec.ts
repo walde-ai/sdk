@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
+import { WaldeRawRequest } from '../raw-request';
 import { WaldeInput } from '../task-input';
 
 /**
@@ -45,5 +46,31 @@ describe('WaldeInput.unknown', () => {
 describe('WaldeInput', () => {
   it('is frozen itself', () => {
     expect(Object.isFrozen(WaldeInput)).toBe(true);
+  });
+});
+
+describe('WaldeInput.rawRequest', () => {
+  const params = { method: 'POST', path: '/_walde/api/hook', query: '', headers: {}, body: new Uint8Array() };
+
+  it('hands a raw request to the handler as it is', () => {
+    const request = new WaldeRawRequest(params);
+    expect(WaldeInput.rawRequest().safeParse(request).data).toBe(request);
+  });
+
+  it('accepts a request of a second copy of the SDK, as under walde dev', async () => {
+    vi.resetModules();
+    const other = await import('../raw-request');
+    expect(other.WaldeRawRequest).not.toBe(WaldeRawRequest);
+    expect(WaldeInput.rawRequest().safeParse(new other.WaldeRawRequest(params)).success).toBe(true);
+  });
+
+  it.each([undefined, null, 'body', params])('refuses %j, naming the test helper', (input) => {
+    const result = WaldeInput.rawRequest().safeParse(input);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues[0].message).toContain('simulateRawRequest()');
+  });
+
+  it('returns a frozen schema', () => {
+    expect(Object.isFrozen(WaldeInput.rawRequest())).toBe(true);
   });
 });

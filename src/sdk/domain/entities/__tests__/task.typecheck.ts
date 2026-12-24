@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { WaldeApi, WaldeEnv, WaldeInput, WaldeStore, WaldeTask } from '@/node';
+import { WaldeApi, WaldeEnv, WaldeInput, WaldeRuntime, WaldeStore, WaldeTask } from '@/node';
 import type { ApiTaskContext, TaskContext, TaskKind } from '@/sdk/domain/entities/task-context';
 import { TRIGGER_BRAND, TRIGGER_PAYLOAD } from '@/sdk/domain/entities/task-trigger';
 import type { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
@@ -199,7 +199,45 @@ class NoHandler extends WaldeTask {
   readonly triggers: readonly WaldeTrigger<'http-api'>[] = [];
 }
 
+// --- The runtime ------------------------------------------------------------------
+
+class WithRuntime extends WaldeTask {
+  readonly runtime = WaldeRuntime.dedicated({ memory: 2048, timeout: '10m' });
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers: readonly WaldeTrigger<'http-api'>[] = [];
+
+  async handler(): Promise<void> {}
+}
+
+class ApiWithRuntime extends WaldeApi {
+  readonly runtime = WaldeRuntime.dedicated({ memory: 1024 });
+  readonly inputSchema = WaldeInput.none();
+
+  async handler(): Promise<void> {}
+}
+
+// A member of another meaning under the same name does not compile.
+class RuntimeOfItsOwn extends WaldeTask {
+  // @ts-expect-error a runtime is a value of a WaldeRuntime factory
+  readonly runtime = 'nodejs22.x';
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers: readonly WaldeTrigger<'http-api'>[] = [];
+
+  async handler(): Promise<void> {}
+}
+
+// @ts-expect-error a duration names its unit
+const withoutUnit = WaldeRuntime.dedicated({ timeout: 600 });
+
+// @ts-expect-error a duration has one unit
+const twoUnits = WaldeRuntime.dedicated({ timeout: '1m 30s' });
+
 void [
+  WithRuntime,
+  ApiWithRuntime,
+  RuntimeOfItsOwn,
+  withoutUnit,
+  twoUnits,
   NoSchema,
   NoTriggers,
   MismatchedSchema,

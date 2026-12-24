@@ -19,6 +19,11 @@ export interface CloudApiDeployWireRow {
   userPoolName?: string;
   /** The counts of a completed deploy; an older platform omits the newer counts. */
   changes?: Readonly<Record<string, unknown>>;
+  /** Absent on a platform older than task versions. */
+  publishedTaskVersions?: readonly string[];
+  keptTaskVersions?: readonly string[];
+  /** Sentences about the containers of the account, on a completed deploy; an older platform omits them. */
+  containerWarnings?: readonly string[];
 }
 
 interface CloudApiDeployWire {
@@ -38,6 +43,9 @@ export function cloudDeploySummaryFromWire(wire: CloudApiDeployWireRow): CloudDe
     ...(wire.storeName !== undefined ? { storeName: wire.storeName } : {}),
     ...(wire.userPoolName !== undefined ? { userPoolName: wire.userPoolName } : {}),
     ...(wire.changes !== undefined && wire.changes !== null && typeof wire.changes === 'object' ? { changes: cloudDeployChangesFromWire(wire.changes) } : {}),
+    ...(wire.publishedTaskVersions !== undefined ? { publishedTaskVersions: [...wire.publishedTaskVersions] } : {}),
+    ...(wire.keptTaskVersions !== undefined ? { keptTaskVersions: [...wire.keptTaskVersions] } : {}),
+    ...(Array.isArray(wire.containerWarnings) ? { containerWarnings: [...wire.containerWarnings] } : {}),
   };
 }
 

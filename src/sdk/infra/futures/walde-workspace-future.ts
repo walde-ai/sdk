@@ -18,9 +18,17 @@ import { ReadPresetUserPools } from '@/sdk/domain/interactors/workspace/read-pre
 import { PresetWorkspaceFuture, type PresetWorkspaceParams } from './preset-workspace-future';
 import { SyncUserPoolRegistries } from '@/sdk/domain/interactors/workspace/sync-user-pool-registries';
 import { ScaffoldFiles } from '@/sdk/domain/interactors/workspace/scaffold-files';
+import { ScaffoldFeed } from '@/sdk/domain/interactors/workspace/scaffold-feed';
+import { SyncFeedsRegistries } from '@/sdk/domain/interactors/workspace/sync-feeds-registries';
 import { SyncFilesRegistries } from '@/sdk/domain/interactors/workspace/sync-files-registries';
+import { FeedWorkspaceFuture, type FeedWorkspaceParams } from './feed-workspace-future';
+import { FeedsWorkspaceFuture, type FeedsWorkspaceParams } from './feeds-workspace-future';
 import { FileStoresWorkspaceFuture, FilesWorkspaceFuture } from './files-workspace-future';
 import type { FileStoresWorkspaceParams, FilesWorkspaceParams } from './files-workspace-future';
+import { ScaffoldTool } from '@/sdk/domain/interactors/workspace/scaffold-tool';
+import { ScaffoldSkill } from '@/sdk/domain/interactors/workspace/scaffold-skill';
+import { SkillWorkspaceFuture, type SkillWorkspaceParams } from './skill-workspace-future';
+import { ToolWorkspaceFuture, type ToolWorkspaceParams } from './tool-workspace-future';
 import { FindLegacyStoreAccess } from '@/sdk/domain/interactors/workspace/find-legacy-store-access';
 import type { ICloudDescriptorRunner } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
@@ -44,9 +52,13 @@ import {
 } from './user-pools-workspace-future';
 import { LocalTriggersFuture, type LocalTriggersParams } from './local-triggers-future';
 import { LocalEventsFuture, type LocalEventsParams } from './local-events-future';
+import { LocalToolsFuture, type LocalToolsParams } from './local-tools-future';
+import { LocalFeedsFuture, type LocalFeedsParams } from './local-feeds-future';
 import { LocalTasksFuture, type LocalTasksParams } from './local-tasks-future';
 import { LOCAL_DEV_SERVER_PORT, LocalTriggerHttpClient } from '@/sdk/infra/adapters/local-trigger-http-client';
 import { LocalEventsHttpClient } from '@/sdk/infra/adapters/local-events-http-client';
+import { LocalToolsHttpClient } from '@/sdk/infra/adapters/local-tools-http-client';
+import { LocalFeedHttpClient } from '@/sdk/infra/adapters/local-feed-http-client';
 
 export interface ScaffoldProjectParams {
   targetPath: string;
@@ -89,6 +101,10 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   private readonly syncUserPoolRegistriesInteractor: SyncUserPoolRegistries;
   private readonly scaffoldFilesInteractor: ScaffoldFiles;
   private readonly syncFilesRegistriesInteractor: SyncFilesRegistries;
+  private readonly scaffoldToolInteractor: ScaffoldTool;
+  private readonly scaffoldSkillInteractor: ScaffoldSkill;
+  private readonly scaffoldFeedInteractor: ScaffoldFeed;
+  private readonly syncFeedsRegistriesInteractor: SyncFeedsRegistries;
   private readonly findLegacyStoreAccessInteractor: FindLegacyStoreAccess;
   private readonly descriptorRunner: ICloudDescriptorRunner;
 
@@ -110,7 +126,11 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
     this.syncUserPoolRegistriesInteractor = new SyncUserPoolRegistries(scaffoldingRepo, this.descriptorRunner);
     this.scaffoldFilesInteractor = new ScaffoldFiles(scaffoldingRepo);
     this.syncFilesRegistriesInteractor = new SyncFilesRegistries(scaffoldingRepo, this.descriptorRunner);
+    this.scaffoldFeedInteractor = new ScaffoldFeed(scaffoldingRepo);
+    this.syncFeedsRegistriesInteractor = new SyncFeedsRegistries(scaffoldingRepo, this.descriptorRunner);
     this.readPresetUserPoolsInteractor = new ReadPresetUserPools(scaffoldingRepo, this.descriptorRunner);
+    this.scaffoldToolInteractor = new ScaffoldTool(scaffoldingRepo);
+    this.scaffoldSkillInteractor = new ScaffoldSkill(scaffoldingRepo);
     this.findLegacyStoreAccessInteractor = new FindLegacyStoreAccess(scaffoldingRepo);
   }
 
@@ -173,6 +193,38 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
    */
   fileStores(params: FileStoresWorkspaceParams): FileStoresWorkspaceFuture {
     return new FileStoresWorkspaceFuture(this.syncFilesRegistriesInteractor, params);
+  }
+
+  /**
+   * A tool to scaffold: `tool({ name, path }).scaffold().resolve()` writes
+   * `dev/cloud/src/tools/<name>.ts` with a tool an agent can call.
+   */
+  tool(params: ToolWorkspaceParams): ToolWorkspaceFuture {
+    return new ToolWorkspaceFuture(this.scaffoldToolInteractor, params);
+  }
+
+  /**
+   * A skill to scaffold: `skill({ name, path }).scaffold().resolve()` writes
+   * `dev/cloud/src/skills/<name>.ts` and the `SKILL.md` in its folder.
+   */
+  skill(params: SkillWorkspaceParams): SkillWorkspaceFuture {
+    return new SkillWorkspaceFuture(this.scaffoldSkillInteractor, params);
+  }
+
+  /**
+   * A feed to scaffold: `feed({ name, path, audience, params }).scaffold().resolve()`
+   * writes `dev/cloud/src/feeds/<name>.ts` and refreshes the two feed registries.
+   */
+  feed(params: FeedWorkspaceParams): FeedWorkspaceFuture {
+    return new FeedWorkspaceFuture(this.scaffoldFeedInteractor, params);
+  }
+
+  /**
+   * The project's feeds: `feeds({ path }).sync().resolve()` evaluates them
+   * and regenerates the registries `walde.feed('<name>')` is typed from.
+   */
+  feeds(params: FeedsWorkspaceParams): FeedsWorkspaceFuture {
+    return new FeedsWorkspaceFuture(this.syncFeedsRegistriesInteractor, params);
   }
 
   /**
@@ -244,6 +296,30 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
       { port },
       new LocalEventsHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }),
     );
+  }
+
+  /**
+   * Local tools over the running `walde dev`:
+   * `localTools({ port }).run({ toolName, data, person }).resolve()` runs one
+   * tool with no agent and no model, used by `walde tool run`.
+   */
+  localTools(params: LocalToolsParams): LocalToolsFuture {
+    const port = params.port ?? LOCAL_DEV_SERVER_PORT;
+    return new LocalToolsFuture(
+      { port },
+      new LocalToolsHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }),
+    );
+  }
+
+  /**
+   * The feeds of the running `walde dev`: `localFeeds({ port }).publish({ feed,
+   * params, message }).resolve()` sends a message to whoever listens, and
+   * `.listen({ feed, params, ... })` receives them, used by `walde feed
+   * publish` and `walde feed listen`. Neither reaches a deployed site.
+   */
+  localFeeds(params: LocalFeedsParams): LocalFeedsFuture {
+    const port = params.port ?? LOCAL_DEV_SERVER_PORT;
+    return new LocalFeedsFuture(port, new LocalFeedHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }));
   }
 
   /**

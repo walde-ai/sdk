@@ -257,6 +257,7 @@ describe('Auth interactors — lowercasing, USER_ID_FOR_SRP, validation, and cha
     // ResolveSessionTokens returns the stored pair for Part 4
     const tokensResult = await new ResolveSessionTokens(sessionRegistry).execute({
       poolSelector: undefined,
+      maxAgeMs: Number.POSITIVE_INFINITY,
     });
     expect(tokensResult.isOk()).toBe(true);
     expect(tokensResult.unwrap().isSome()).toBe(true);

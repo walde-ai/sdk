@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
 import type { HttpApiTriggerSource } from '@/sdk/domain/entities/task-invocation';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
 import { HttpApiInvocationAdapter, decodeApiGatewayV2Event, isApiGatewayV2Event } from '../http-api-invocation-adapter';
@@ -332,5 +333,68 @@ describe('HttpApiInvocationAdapter.canHandle beside the AWS event records', () =
     const adapter = new HttpApiInvocationAdapter();
     expect(adapter.canHandle({ version: '2.0', routeKey: 'POST /x', body: '{}' })).toBe(true);
     expect(adapter.canHandle({ requestContext: { http: { method: 'GET' } }, body: '{}' })).toBe(true);
+  });
+});
+
+/** With `rawRequest` the input is the request as it arrived (#2078). */
+describe('HttpApiInvocationAdapter with rawRequest', () => {
+  const adapter = new HttpApiInvocationAdapter({ rawRequest: true });
+  const eventOf = (members: Record<string, unknown> = {}, path = '/hook'): Record<string, unknown> => ({
+    version: '2.0',
+    routeKey: 'POST /hook',
+    rawPath: path,
+    requestContext: { requestId: 'req-1', http: { method: 'POST', path, sourceIp: '192.0.2.1', userAgent: 'sender/1' } },
+    ...members,
+  });
+  const requestOf = (event: unknown): WaldeRawRequest => {
+    const decoded = adapter.decode(event);
+    if (!decoded.ok) {
+      throw new Error(decoded.rejection.message);
+    }
+    return decoded.invocation.input as WaldeRawRequest;
+  };
+
+  it('keeps the bytes of a text body, JSON or not', () => {
+    for (const body of ['{ "name":  "Zoë" }\n', 'a=1&b=two+words', 'not json']) {
+      expect(Buffer.from(requestOf(eventOf({ body, isBase64Encoded: false })).body).toString('utf8')).toBe(body);
+    }
+  });
+
+  it('decodes a base64 body, also of bytes that are not UTF-8', () => {
+    const bytes = Buffer.from([0xff, 0x00, 0xfe, 0x0a]);
+    expect([...requestOf(eventOf({ body: bytes.toString('base64'), isBase64Encoded: true })).body]).toEqual([...bytes]);
+  });
+
+  it.each([undefined, null, ''])('answers an empty body for %j', (body) => {
+    expect(requestOf(eventOf({ body })).body.byteLength).toBe(0);
+  });
+
+  it('answers the path the sender called, with or without the prefix CloudFront removes', () => {
+    expect(requestOf(eventOf()).path).toBe('/_walde/api/hook');
+    expect(requestOf(eventOf({}, '/_walde/api/hook?a=1')).path).toBe('/_walde/api/hook');
+    expect(requestOf({ rawPath: '/hook', body: '' }).path).toBe('/_walde/api/hook');
+  });
+
+  it('keeps repeated parameters in the query string and joined headers, and passes no cookie', () => {
+    const request = requestOf(eventOf({
+      rawQueryString: 'b=2&a=1&a=x%20y+z',
+      queryStringParameters: { a: '1,x y z', b: '2' },
+      headers: { 'X-Tag': 'one,two', authorization: 'Basic abc', cookie: 'session=1' },
+      cookies: ['session=1'],
+    }));
+    expect(request.query).toBe('b=2&a=1&a=x%20y+z');
+    expect(new URLSearchParams(request.query).getAll('a')).toEqual(['1', 'x y z']);
+    expect(request.headers).toEqual({ 'x-tag': 'one,two', authorization: 'Basic abc' });
+  });
+
+  it('leaves the trigger source as every other API has it', () => {
+    const event = eventOf({ body: '{}', rawQueryString: 'token=secret', headers: { 'x-signature': 'abc' } });
+    const raw = adapter.decode(event);
+    const json = new HttpApiInvocationAdapter().decode(event);
+    expect(raw.ok && raw.invocation.event.source).toEqual(json.ok && json.invocation.event.source);
+  });
+
+  it('refuses a body that is not a string', () => {
+    expect(adapter.decode(eventOf({ body: { a: 1 } }))).toMatchObject({ ok: false, rejection: { reason: 'malformed-payload' } });
   });
 });

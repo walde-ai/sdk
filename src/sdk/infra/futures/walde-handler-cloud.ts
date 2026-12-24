@@ -27,6 +27,11 @@ import type { IFilesEngineFactory } from '@/sdk/domain/ports/out/files-engine';
 import type { IFilesTargetSigner } from '@/sdk/domain/ports/out/files-target-signer';
 import type { ITaskLogger } from '@/sdk/domain/entities/task-context';
 import { FilesFuture } from './files-future';
+import type { WaldeFeedClass } from '@/sdk/domain/entities/feed';
+import { FeedDefinitionReader } from '@/sdk/domain/entities/feed-definition-reader';
+import type { WaldeFeedOperations } from '@/sdk/domain/ports/in/feed-operations';
+import type { IFeedPublisherFactory } from '@/sdk/domain/ports/out/feed-publisher';
+import { CloudFeedFuture } from './cloud-feed-future';
 
 /**
  * What `this.cloud()` is bound to: the handler's validated grants and the
@@ -40,6 +45,9 @@ export interface WaldeHandlerCloudParams {
   readonly userPoolAdminEngineFactory: () => IUserPoolAdminEngineFactory;
   readonly filesEngineFactory: () => IFilesEngineFactory;
   readonly filesTargetSigner: () => IFilesTargetSigner;
+  readonly feedPublisherFactory: () => IFeedPublisherFactory;
+  readonly now: () => Date;
+  readonly newId: () => string;
   readonly logger: () => ITaskLogger;
 }
 
@@ -97,6 +105,18 @@ export class WaldeHandlerCloud implements IWaldeHandlerCloud {
       logger: this.params.logger,
       grants: this.grants,
     }, definition);
+  }
+
+  /** Reach one stream of a feed, to publish to the browsers that listen to it. */
+  feed<TFeedClass extends WaldeFeedClass>(feedClass: TFeedClass, params?: unknown): WaldeFeedOperations<InstanceType<TFeedClass>> {
+    const definition = new FeedDefinitionReader().fromClass(feedClass);
+    return new CloudFeedFuture({
+      publisherFactory: this.params.feedPublisherFactory,
+      logger: this.params.logger,
+      grants: this.grants,
+      now: this.params.now,
+      newId: this.params.newId,
+    }, { definition, params });
   }
 
   userPool<TPoolClass extends WaldeUserPoolClass>(

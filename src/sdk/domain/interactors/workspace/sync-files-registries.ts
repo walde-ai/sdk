@@ -6,6 +6,7 @@ import { WaldeError, WaldeUnexpectedError } from '@/sdk/domain/errors';
 import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import type { CloudFilesDescriptor, ICloudDescriptorRunner } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+import { directSourceFiles } from './direct-source-files';
 import { writeFilesRegistries } from './render-files-registries';
 
 export const FILES_RELATIVE_PATH = 'dev/cloud/src/files';
@@ -16,18 +17,6 @@ export interface SyncFilesRegistriesParams {
   readonly targetPath: string;
   /** Whether to write the two registries; false reads and validates alone. */
   readonly writeRegistries: boolean;
-}
-
-/** The store files directly under `dev/cloud/src/files`, `index.ts` excluded, sorted. */
-export function directFilesStoreFiles(filesDirectory: string, listedPaths: readonly string[]): string[] {
-  const normalized = path.resolve(filesDirectory);
-  return listedPaths
-    .filter((filePath) => {
-      const resolved = path.resolve(filePath);
-      const base = path.basename(resolved);
-      return path.dirname(resolved) === normalized && base.endsWith('.ts') && base !== 'index.ts';
-    })
-    .sort();
 }
 
 /**
@@ -50,7 +39,7 @@ export class SyncFilesRegistries {
   async execute(params: SyncFilesRegistriesParams): Promise<Result<CloudFilesDescriptor[], WaldeError>> {
     try {
       const filesDirectory = path.join(params.targetPath, FILES_RELATIVE_PATH);
-      const fileFilePaths = directFilesStoreFiles(filesDirectory, await this.scaffoldingRepo.listFiles(filesDirectory));
+      const fileFilePaths = directSourceFiles(filesDirectory, await this.scaffoldingRepo.listFiles(filesDirectory));
       let stores: CloudFilesDescriptor[] = [];
       if (fileFilePaths.length > 0) {
         const descriptor = await this.descriptorReader.execute({

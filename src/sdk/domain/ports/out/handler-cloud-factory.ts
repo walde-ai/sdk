@@ -9,6 +9,8 @@ import type { WaldeStoreOperations, WaldeStoreTransactionFuture } from '@/sdk/do
 import type { WaldeUserPoolOperations } from '@/sdk/domain/ports/in/user-pool-operations';
 import type { WaldeFilesClass } from '@/sdk/domain/entities/files';
 import type { WaldeFilesOperations } from '@/sdk/domain/ports/in/files-operations';
+import type { WaldeFeedClass } from '@/sdk/domain/entities/feed';
+import type { WaldeFeedOperations } from '@/sdk/domain/ports/in/feed-operations';
 
 /**
  * Runtime handler client returned behind `WaldeApi.cloud()`.
@@ -19,6 +21,7 @@ export interface IWaldeHandlerCloud {
   chart<TChartClass extends WaldeChartOfAccountsClass>(chartClass: TChartClass): WaldeChartOperations<TChartClass>;
   ledger<TLedgerClass extends WaldeLedgerClass>(ledgerClass: TLedgerClass): WaldeLedgerOperations;
   files<TFilesClass extends WaldeFilesClass>(filesClass: TFilesClass): WaldeFilesOperations;
+  feed<TFeedClass extends WaldeFeedClass>(feedClass: TFeedClass, params?: unknown): WaldeFeedOperations<InstanceType<TFeedClass>>;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     poolClass: TPoolClass,
   ): WaldeUserPoolOperations<TPoolClass>;

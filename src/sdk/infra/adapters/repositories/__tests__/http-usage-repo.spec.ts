@@ -64,7 +64,7 @@ const WIRE_SUMMARY = {
 };
 
 const WIRE_BREAKDOWN = {
-  apiVersion: '2026-12-14',
+  apiVersion: '2026-12-23',
   fromDt: '2026-11-01',
   toDt: '2026-11-21',
   agents: [
@@ -97,6 +97,8 @@ const WIRE_BREAKDOWN = {
       overageMicroCredits: 4860000,
     },
   ],
+  // Counted in the lines above already, so the total leaves it out.
+  workflows: [{ projectId: 'proj-1', projectName: 'Acme Site', workflow: 'refund-request', microCredits: 2410000 }],
   // The two agent lines plus the project's overage: 100,000,000 + 37,480,000 + 4,860,000.
   totalMicroCredits: 142340000,
 };
@@ -156,9 +158,20 @@ describe('HttpUsageRepository', () => {
       toDt: '2026-11-21',
       agents: WIRE_BREAKDOWN.agents,
       projects: WIRE_BREAKDOWN.projects,
+      workflows: WIRE_BREAKDOWN.workflows,
       totalMicroCredits: 142340000,
     });
     expect('apiVersion' in breakdown).toBe(false);
+  });
+
+  it('getBreakdown answers no workflows when an older platform omits them', async () => {
+    const { workflows: _workflows, ...older } = WIRE_BREAKDOWN;
+    const { repo } = makeRepo({ ...older, apiVersion: '2026-12-14' });
+
+    const breakdown = await repo.getBreakdown({ fromDt: '2026-11-01', toDt: '2026-11-21' });
+
+    expect(breakdown.workflows).toEqual([]);
+    expect(breakdown.projects).toEqual(WIRE_BREAKDOWN.projects);
   });
 
   it('adds no client-side validation: an implausible range still reaches the query string verbatim', async () => {

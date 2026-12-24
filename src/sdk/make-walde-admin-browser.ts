@@ -25,6 +25,7 @@ import { HttpAutoTopUpRepository } from './infra/adapters/repositories/http-auto
 import { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
 import { HttpChartAdminRepository } from './infra/adapters/repositories/http-chart-admin-repo';
+import { HttpSiteFeedsRepository } from './infra/adapters/repositories/http-site-feeds-repo';
 import { HttpSiteFilesRepository } from './infra/adapters/repositories/http-site-files-repo';
 import { HttpLedgerAdminRepository } from './infra/adapters/repositories/http-ledger-admin-repo';
 import { HttpSiteEnvironmentRepository } from './infra/adapters/repositories/http-site-environment-repo';
@@ -109,6 +110,7 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     storeAdminRepo: new HttpStoreAdminRepository(apiClient),
     chartAdminRepo: new HttpChartAdminRepository(apiClient),
     siteFilesRepo: new HttpSiteFilesRepository(apiClient),
+    siteFeedsRepo: new HttpSiteFeedsRepository(apiClient),
     ledgerAdminRepo: new HttpLedgerAdminRepository(apiClient),
     siteEnvironmentRepo: new HttpSiteEnvironmentRepository(apiClient),
     cloudApiDeploysRepo: new HttpCloudApiDeploysRepository(apiClient),

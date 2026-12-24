@@ -13,7 +13,8 @@ export interface WaldeLedgerLine {
 
 /**
  * A posted entry, as every read and post answers it. `postedBy` is the
- * tenant user's email for a manual entry and `''` for a handler's;
+ * tenant user's email for a manual entry, or the user's id when they have no
+ * verified email, and `''` for a handler's;
  * `reverses` names the entry a reversal undoes, and `reversedBy` the
  * reversal that undid this one, both `''` when there is none.
  */

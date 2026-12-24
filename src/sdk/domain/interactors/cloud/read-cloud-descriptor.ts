@@ -9,17 +9,28 @@ import { resolveDefaultUserPool } from '@/sdk/domain/entities/user-pool-definiti
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
 import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-provider';
 import type {
+  CloudApiPermission,
   CloudChartDescriptor,
   CloudDescriptor,
+  CloudFeedDescriptor,
   CloudFilesDescriptor,
   CloudLedgerDescriptor,
   CloudDescriptorRunInput,
   CloudDescriptorRunOutput,
   CloudTaskDescriptor,
+  CloudToolDescriptor,
+  CloudSkillDescriptor,
   CloudUserPoolDescriptor,
   ICloudDescriptorRunner,
+  UnreadCloudDirectory,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { assertCloudApiPaths } from '@/sdk/domain/entities/cloud-api-custom-path';
+import { cloudSourcePathOf } from '@/sdk/domain/entities/cloud-source-path';
+import { checkSkillFolders } from './read-skills-module';
+import { DEDICATED_RUNTIME_DEFAULTS } from '@/sdk/domain/entities/dedicated-runtime-rule';
+import { FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
+import { feedFilePath } from '@/sdk/domain/entities/feed-definition-reader';
 import { validateCloudPermissions } from './validate-cloud-permissions';
 
 /** The trigger an `api` task declares exactly one of, and a plain task none of. */
@@ -31,6 +42,10 @@ function plainTaskWithoutTrigger(file: string): WaldeConfigurationError {
     `The task file "${file}" declares a task of kind "task" with no trigger; declare one with WaldeTrigger.schedule(...) or WaldeTrigger.event(...), or extend WaldeApi to serve it over HTTP.`,
     { file },
   );
+}
+
+function unreadDirectoryWarning(directory: UnreadCloudDirectory): string {
+  return `dev/cloud/src/${directory} was not read: the @walde.ai/sdk installed in dev/cloud does not support ${directory}. If this folder declares ${directory}, update the package and push again.`;
 }
 
 const ENVIRONMENT_KINDS: readonly string[] = Object.freeze(['variable', 'secret']);
@@ -53,6 +68,18 @@ function comparePermissions(
     return left.name < right.name ? -1 : 1;
   }
   return 0;
+}
+
+function freezePermissions(permissions: readonly CloudApiPermission[]): readonly CloudApiPermission[] {
+  return Object.freeze(
+    [...permissions]
+      .sort(comparePermissions)
+      .map((entry) => Object.freeze({
+        kind: entry.kind,
+        name: entry.name,
+        capabilities: Object.freeze([...entry.capabilities]),
+      })),
+  );
 }
 
 function freezeAuth(rule: CloudApiAuthRule): CloudApiAuthRule {
@@ -105,6 +132,10 @@ function environmentKindConflict(
  * is deployable, that every grant names a store or pool the project
  * defines with capabilities it allows, and that two tasks declaring one
  * environment name agree on its kind. Every list comes back sorted by name.
+ *
+ * The project's installed SDK describes the modules, and it can be older than
+ * the push. What it does not send gets its default here, so every later step
+ * reads a complete descriptor.
  */
 export class ReadCloudDescriptor {
   constructor(private readonly runner: ICloudDescriptorRunner) {}
@@ -112,6 +143,11 @@ export class ReadCloudDescriptor {
   async execute(input: CloudDescriptorRunInput): Promise<CloudDescriptor> {
     this.assertUniqueInputTaskFiles(input);
     const output = await this.runner.run(input);
+    const unreadDirectories = output.unreadDirectories ?? [];
+    // Skills an SDK cannot read are no skills: their folders follow no rule.
+    const skillWarnings = unreadDirectories.includes('skills')
+      ? []
+      : checkSkillFolders(input.skillFilePaths ?? [], input.skillFolders ?? []);
 
     if (output.failures.length > 0) {
       const [first] = output.failures;
@@ -122,7 +158,9 @@ export class ReadCloudDescriptor {
     }
 
     this.assertUniqueTaskNames(output);
+    this.assertNoReservedTaskName(output);
     this.assertDeployable(output);
+    this.assertApiPaths(output);
 
     const rawPools = output.userPools;
     const defaultPoolName = resolveDefaultUserPool(
@@ -139,21 +177,41 @@ export class ReadCloudDescriptor {
     this.assertLedgers(rawLedgers, rawCharts);
     const rawFiles = output.files ?? [];
     this.assertUniqueFileStoreNames(rawFiles);
+    const rawTools = output.tools ?? [];
+    const rawFeeds = output.feeds ?? [];
+    this.assertUniqueFeedNames(rawFeeds);
     validateCloudPermissions(
       output.stores,
-      output.tasks.map((task) => ({
-        name: task.name,
-        file: this.fileOf(output, task),
-        permissions: task.permissions,
-      })),
+      [
+        ...output.tasks.map((task) => ({
+          name: task.name,
+          file: this.fileOf(output, task),
+          permissions: task.permissions,
+        })),
+        ...rawTools.map((tool) => ({
+          name: tool.fileName,
+          file: cloudSourcePathOf(tool.filePath),
+          permissions: tool.permissions,
+        })),
+        ...rawFeeds.map((feed) => ({
+          name: feed.name,
+          file: feedFilePath(feed.name),
+          permissions: feed.permissions,
+        })),
+      ],
       rawPools,
       rawCharts,
       rawLedgers,
       rawFiles,
+      rawFeeds,
     );
     this.assertEnvironmentKinds(output);
 
-    const stores = Object.freeze([...output.stores].sort(byName).map((store) => Object.freeze({ ...store })));
+    const stores = Object.freeze([...output.stores].sort(byName).map((store) => Object.freeze({
+      ...store,
+      sortKey: store.sortKey ?? '',
+      indexes: store.indexes ?? Object.freeze([]),
+    })));
     const charts: readonly CloudChartDescriptor[] = Object.freeze([...rawCharts].sort(byName).map((chart) => Object.freeze({
       name: chart.name,
       terminationProtection: chart.terminationProtection,
@@ -170,6 +228,21 @@ export class ReadCloudDescriptor {
       accept: Object.freeze([...store.accept]),
       maxSizeBytes: store.maxSizeBytes,
       terminationProtection: store.terminationProtection,
+    })));
+    const tools: readonly CloudToolDescriptor[] = Object.freeze(
+      [...rawTools]
+        .sort((left, right) => byName({ name: left.fileName }, { name: right.fileName }))
+        .map((tool) => Object.freeze({ ...tool })),
+    );
+    const skills: readonly CloudSkillDescriptor[] = Object.freeze(
+      [...(output.skills ?? [])].sort(byName).map((skill) => Object.freeze({ ...skill })),
+    );
+    const feeds: readonly CloudFeedDescriptor[] = Object.freeze([...rawFeeds].sort(byName).map((feed) => Object.freeze({
+      name: feed.name,
+      auth: freezeAuth(feed.auth),
+      parameters: feed.parameters,
+      check: feed.check,
+      permissions: freezePermissions(feed.permissions),
     })));
     const userPools: readonly CloudUserPoolDescriptor[] = Object.freeze(
       [...rawPools]
@@ -193,26 +266,24 @@ export class ReadCloudDescriptor {
           }),
         ),
     );
-    const tasks = Object.freeze(
+    const tasks: readonly CloudTaskDescriptor[] = Object.freeze(
       [...output.tasks]
         .sort(byName)
         .map((task) => Object.freeze({
           ...task,
           triggers: Object.freeze(task.triggers.map((trigger) => Object.freeze({ ...trigger }))),
-          permissions: Object.freeze(
-            [...task.permissions]
-              .sort(comparePermissions)
-              .map((entry) => Object.freeze({
-                kind: entry.kind,
-                name: entry.name,
-                capabilities: Object.freeze([...entry.capabilities]),
-              })),
-          ),
+          permissions: freezePermissions(task.permissions),
           auth: freezeAuth(task.auth ?? PUBLIC_CLOUD_API_AUTH_RULE),
           environment: Object.freeze((task.environment ?? []).map((declaration) => Object.freeze({ ...declaration }))),
+          // The project's own SDK reads the task, and one that predates runtimes sends none.
+          runtime: Object.freeze({ ...(task.runtime ?? { kind: 'dedicated' as const, ...DEDICATED_RUNTIME_DEFAULTS }) }),
         })),
     );
+    // An SDK that sends no runtime also logs no read of an undeclared entry: the two came together.
+    const tasksWithoutUndeclaredReadLog = Object.freeze(output.tasks.filter((task) => task.runtime === undefined).map((task) => task.name).sort());
     const warnings = Object.freeze([
+      ...unreadDirectories.map(unreadDirectoryWarning),
+      ...skillWarnings,
       ...stores
         .filter((store): boolean => !store.exportComplete)
         .map(
@@ -234,7 +305,7 @@ export class ReadCloudDescriptor {
         .sort((left, right) => byName({ name: left.pool }, { name: right.pool }))
         .map((pool) => Object.freeze({ ...pool })),
     );
-    return Object.freeze({ stores, charts, ledgers, files, userPools, tasks, warnings, presetApis, presetUserPools });
+    return Object.freeze({ stores, charts, ledgers, files, tools, skills, feeds, userPools, tasks, tasksWithoutUndeclaredReadLog, warnings, presetApis, presetUserPools });
   }
 
   /**
@@ -270,6 +341,38 @@ export class ReadCloudDescriptor {
         );
       }
       seen.add(store.name);
+    }
+  }
+
+  /**
+   * Two feed files cannot name one feed. Files of one directory never
+   * collide, so this guards runners that return descriptors directly.
+   */
+  private assertUniqueFeedNames(feeds: readonly CloudFeedDescriptor[]): void {
+    const seen = new Set<string>();
+    for (const feed of feeds) {
+      if (seen.has(feed.name)) {
+        throw new WaldeConfigurationError(
+          `Two feed files declare the feed "${feed.name}"; a feed name is the name of its file under dev/cloud/src/feeds and belongs to one file.`,
+          { name: feed.name },
+        );
+      }
+      seen.add(feed.name);
+    }
+  }
+
+  /**
+   * The push builds the task that admits the listeners of the project's
+   * feeds, so no file of the project may take its name, feeds or not.
+   */
+  private assertNoReservedTaskName(output: CloudDescriptorRunOutput): void {
+    const reserved = output.tasks.find((task) => task.name === FEED_GATE_TASK_NAME);
+    if (reserved !== undefined) {
+      const file = `dev/cloud/src/tasks/${FEED_GATE_TASK_NAME}.ts`;
+      throw new WaldeConfigurationError(
+        `${file}: the task name "${FEED_GATE_TASK_NAME}" is reserved to the platform.`,
+        { file, name: FEED_GATE_TASK_NAME },
+      );
     }
   }
 
@@ -343,6 +446,15 @@ export class ReadCloudDescriptor {
         { files: [seen, file], name: task.name },
       );
     }
+  }
+
+  /** Two APIs cannot answer at one path, and no API can take the name of another as its path. */
+  private assertApiPaths(output: CloudDescriptorRunOutput): void {
+    assertCloudApiPaths(output.tasks.filter((task) => task.kind === 'api').map((task) => ({
+      name: task.name,
+      path: task.declaredPath ?? task.name,
+      file: this.fileOf(output, task),
+    })));
   }
 
   /**

@@ -36,6 +36,8 @@ export interface LocalRouteRequest {
   readonly port: number;
   /** The body of the `POST`; absent sends none. */
   readonly body?: string;
+  /** The headers beside `Content-Type`; a guarded route needs the one of the local commands. */
+  readonly headers?: Readonly<Record<string, string>>;
   /** What the route was asked for, as an error message completes it: `the trigger "x" of the task "y"`. */
   readonly subject: string;
 }
@@ -100,7 +102,7 @@ export class LocalTriggerHttpClient implements ILocalTriggerRunner {
     try {
       response = await this.params.fetchImpl(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(request.headers ?? {}) },
         ...(request.body !== undefined ? { body: request.body } : {}),
       });
     } catch (error) {

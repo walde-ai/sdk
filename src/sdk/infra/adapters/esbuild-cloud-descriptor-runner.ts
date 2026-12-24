@@ -11,6 +11,7 @@ import type {
   CloudDescriptorRunOutput,
   CloudTaskSourceFile,
   ICloudDescriptorRunner,
+  UnreadCloudDirectory,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
 /**
@@ -74,6 +75,9 @@ function buildEntrySource(input: {
   chartFilePaths: readonly string[];
   ledgerFilePaths: readonly string[];
   fileFilePaths: readonly string[];
+  toolFilePaths: readonly string[];
+  skillFilePaths: readonly string[];
+  feedFilePaths: readonly string[];
   userPoolFilePaths: readonly string[];
   presetFilePaths: readonly string[];
   taskFilePaths: readonly CloudTaskSourceFile[];
@@ -82,8 +86,9 @@ function buildEntrySource(input: {
   const lines: string[] = [
     `const sdk = require(${quote(input.sdkEntryPath)});`,
     "const fs = require('node:fs');",
-    'const output = { stores: [], charts: [], ledgers: [], files: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
+    'const output = { stores: [], charts: [], ledgers: [], files: [], tools: [], skills: [], feeds: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
     'const loadedChartClasses = [];',
+    'const loadedTools = [];',
     'const loadedUserPoolDefs = [];',
     'const seenStoreClasses = new Set();',
     'const seenUserPoolClasses = new Set();',
@@ -153,6 +158,40 @@ function buildEntrySource(input: {
       '  try {',
       `    const namespace = require(${quote(filePath)});`,
       `    output.files.push(sdk.readFilesModule(namespace, ${quote(filePath)}));`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  input.toolFilePaths.forEach((filePath, index): void => {
+    const loader = `loadTool${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    const descriptor = sdk.readToolsModule(namespace, ${quote(filePath)});`,
+      '    loadedTools.push({ toolClass: namespace[descriptor.className], toolName: descriptor.toolName });',
+      '    output.tools.push(descriptor);',
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  // Skills load after tools: a skill's tools are named by the files of the
+  // tool classes it lists, compared by identity.
+  input.skillFilePaths.forEach((filePath, index): void => {
+    const loader = `loadSkill${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    output.skills.push(sdk.readSkillsModule(namespace, ${quote(filePath)}, loadedTools));`,
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
       '  }',
@@ -243,6 +282,22 @@ function buildEntrySource(input: {
     '  }',
     '}',
   );
+
+  // A feed's rule names pools too, so feeds load after the pools resolve.
+  input.feedFilePaths.forEach((filePath, index): void => {
+    const loader = `loadFeed${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    output.feeds.push(sdk.readFeedsModule(namespace, ${quote(filePath)}, resolvedAuthPools));`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
 
   input.taskFilePaths.forEach((taskFile, index): void => {
     const loader = `loadTask${index}`;
@@ -338,6 +393,28 @@ function resolveSdkEntryPath(cloudPackageDirectory: string): string {
   }
 }
 
+/**
+ * The SDK function that reads each directory a project may have used for its
+ * own helpers before the SDK gave it a meaning. The project's installed SDK
+ * may be older than the function.
+ */
+const DIRECTORY_READERS: Readonly<Record<UnreadCloudDirectory, string>> = Object.freeze({
+  tools: 'readToolsModule',
+  skills: 'readSkillsModule',
+  feeds: 'readFeedsModule',
+});
+
+/** The program that writes which of the readers the project's SDK exports. */
+function buildReaderProbeSource(sdkEntryPath: string, outputPath: string): string {
+  return [
+    `const sdk = require(${quote(sdkEntryPath)});`,
+    `const exported = ${JSON.stringify(Object.values(DIRECTORY_READERS))}.filter((name) => typeof sdk[name] === 'function');`,
+    `require('node:fs').writeFileSync(${quote(outputPath)}, JSON.stringify(exported), 'utf8');`,
+    'process.exit(0);',
+    '',
+  ].join('\n');
+}
+
 function runChild(params: {
   nodeExecutablePath: string;
   bundlePath: string;
@@ -374,6 +451,28 @@ function runChild(params: {
   });
 }
 
+/** Throws unless the child finished in time and exited with status 0. */
+function assertChildSucceeded(outcome: ChildOutcome, timeoutMs: number): void {
+  if (outcome.timedOut) {
+    throw new WaldeConfigurationError(
+      `The cloud code did not finish within ${timeoutMs / 1000} seconds while Walde read its store, user pool and task declarations, so the push stopped it. ` +
+      'A module that hangs or waits when it loads blocks every push; move that work inside the handler.',
+      { timeoutMs },
+    );
+  }
+  if (outcome.exitCode !== 0) {
+    const reason = outcome.exitCode === null ? `was terminated by ${String(outcome.signal)}` : `exited with status ${outcome.exitCode}`;
+    const tail = tailLines(outcome.stderrTail);
+    const report = tail.length === 0
+      ? ''
+      : ` Last ${tail.length} line${tail.length === 1 ? '' : 's'} of its error output:\n${tail.join('\n')}`;
+    throw new WaldeConfigurationError(
+      `The cloud code ${reason} before Walde finished reading its store, user pool and task declarations.${report}`,
+      { exitCode: outcome.exitCode, signal: outcome.signal },
+    );
+  }
+}
+
 function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDescriptorRunOutput {
   let parsed: unknown;
   try {
@@ -400,6 +499,9 @@ function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDesc
     charts: Array.isArray(candidate.charts) ? candidate.charts : [],
     ledgers: Array.isArray(candidate.ledgers) ? candidate.ledgers : [],
     files: Array.isArray(candidate.files) ? candidate.files : [],
+    tools: Array.isArray(candidate.tools) ? candidate.tools : [],
+    skills: Array.isArray(candidate.skills) ? candidate.skills : [],
+    feeds: Array.isArray(candidate.feeds) ? candidate.feeds : [],
     userPools: candidate.userPools,
     tasks: candidate.tasks,
     taskFiles: candidate.taskFiles as Record<string, string>,
@@ -436,6 +538,7 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
       const entryPath = path.join(tempDirectory, 'walde-cloud-descriptor.entry.js');
       const bundlePath = path.join(tempDirectory, 'walde-cloud-descriptor.bundle.js');
       const outputPath = path.join(tempDirectory, 'walde-cloud-descriptor.output.json');
+      const unreadDirectories = await this.findUnreadDirectories(input, { sdkEntryPath, cloudPackageDirectory, tempDirectory });
       await fs.writeFile(entryPath, buildEntrySource({
         sdkEntryPath,
         outputPath,
@@ -443,6 +546,9 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         chartFilePaths: input.chartFilePaths ?? [],
         ledgerFilePaths: input.ledgerFilePaths ?? [],
         fileFilePaths: input.fileFilePaths ?? [],
+        toolFilePaths: unreadDirectories.includes('tools') ? [] : input.toolFilePaths ?? [],
+        skillFilePaths: unreadDirectories.includes('skills') ? [] : input.skillFilePaths ?? [],
+        feedFilePaths: unreadDirectories.includes('feeds') ? [] : input.feedFilePaths ?? [],
         userPoolFilePaths: input.userPoolFilePaths,
         presetFilePaths: input.presetFilePaths ?? [],
         taskFilePaths: input.taskFilePaths,
@@ -459,6 +565,9 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
           target: 'node22',
           outfile: bundlePath,
           external: ['esbuild'],
+          // Two files may declare one class name, a tool and a task of one
+          // operation for example; the readers compare the name as written.
+          keepNames: true,
         });
       } catch (error) {
         throw new WaldeConfigurationError(
@@ -475,28 +584,68 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         timeoutMs: this.params.timeoutMs,
       });
 
-      if (outcome.timedOut) {
-        throw new WaldeConfigurationError(
-          `The cloud code did not finish within ${this.params.timeoutMs / 1000} seconds while Walde read its store, user pool and task declarations, so the push stopped it. ` +
-          'A module that hangs or waits when it loads blocks every push; move that work inside the handler.',
-          { timeoutMs: this.params.timeoutMs },
-        );
-      }
-      if (outcome.exitCode !== 0) {
-        const reason = outcome.exitCode === null ? `was terminated by ${String(outcome.signal)}` : `exited with status ${outcome.exitCode}`;
-        const tail = tailLines(outcome.stderrTail);
-        const report = tail.length === 0
-          ? ''
-          : ` Last ${tail.length} line${tail.length === 1 ? '' : 's'} of its error output:\n${tail.join('\n')}`;
-        throw new WaldeConfigurationError(
-          `The cloud code ${reason} before Walde finished reading its store, user pool and task declarations.${report}`,
-          { exitCode: outcome.exitCode, signal: outcome.signal },
-        );
-      }
+      assertChildSucceeded(outcome, this.params.timeoutMs);
 
-      return parseOutput(outputPath, input.storesDirectoryPath);
+      return { ...parseOutput(outputPath, input.storesDirectoryPath), unreadDirectories };
     } finally {
       await fs.rm(tempDirectory, { recursive: true, force: true });
+    }
+  }
+
+  /**
+   * The directories the project has and its SDK exports no reader for. They
+   * are left out before the bundle is built: until the project updates its
+   * SDK their files are its own, and one that does not compile into the
+   * bundle must not fail the push. A project without them runs no probe.
+   */
+  private async findUnreadDirectories(
+    input: CloudDescriptorRunInput,
+    paths: { sdkEntryPath: string; cloudPackageDirectory: string; tempDirectory: string },
+  ): Promise<UnreadCloudDirectory[]> {
+    const present: UnreadCloudDirectory[] = [];
+    if ((input.toolFilePaths ?? []).length > 0) {
+      present.push('tools');
+    }
+    if ((input.skillFilePaths ?? []).length > 0 || (input.skillFolders ?? []).length > 0) {
+      present.push('skills');
+    }
+    if ((input.feedFilePaths ?? []).length > 0) {
+      present.push('feeds');
+    }
+    if (present.length === 0) {
+      return [];
+    }
+    const probePath = path.join(paths.tempDirectory, 'walde-sdk-readers.js');
+    const outputPath = path.join(paths.tempDirectory, 'walde-sdk-readers.output.json');
+    await fs.writeFile(probePath, buildReaderProbeSource(paths.sdkEntryPath, outputPath), 'utf8');
+    const outcome = await runChild({
+      nodeExecutablePath: this.params.nodeExecutablePath,
+      bundlePath: probePath,
+      outputPath,
+      cwd: paths.cloudPackageDirectory,
+      timeoutMs: this.params.timeoutMs,
+    });
+    assertChildSucceeded(outcome, this.params.timeoutMs);
+    const exported = JSON.parse(await fs.readFile(outputPath, 'utf8')) as string[];
+    const unread = present.filter((directory) => !exported.includes(DIRECTORY_READERS[directory]));
+    if (unread.includes('feeds')) {
+      await this.assertNoFeedDeclared(input.feedFilePaths ?? []);
+    }
+    return unread;
+  }
+
+  /**
+   * A manifest without feeds asks the platform to remove the site's, so a
+   * directory that declares one is refused instead of left out.
+   */
+  private async assertNoFeedDeclared(feedFilePaths: readonly string[]): Promise<void> {
+    for (const filePath of feedFilePaths) {
+      if (/\bWaldeFeed\b/.test(await fs.readFile(filePath, 'utf8'))) {
+        throw new WaldeConfigurationError(
+          `The file "${filePath}" declares a feed, and the @walde.ai/sdk installed in dev/cloud does not support feeds. Update the package and push again.`,
+          { file: filePath },
+        );
+      }
     }
   }
 }

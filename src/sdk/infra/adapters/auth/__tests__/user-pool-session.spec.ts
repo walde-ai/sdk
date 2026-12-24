@@ -8,6 +8,7 @@ import { IdTokenUserMapper, type WaldeUser } from '@/sdk/domain/entities/auth/wa
 import type { IClock } from '@/sdk/domain/ports/out/clock';
 import type { IUserPoolIdentityProvider, RefreshedTokensResponse } from '@/sdk/domain/ports/out/user-pool-identity-provider';
 import type { IUserPoolManifestReader } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
+import { ANY_TOKEN_AGE_MS } from '@/sdk/domain/ports/out/user-pool-session';
 import { InProcessAuthRefreshLock } from '../in-process-auth-refresh-lock';
 import {
   LocalStorageAuthSessionStore,
@@ -245,8 +246,8 @@ describe('UserPoolSession', () => {
       },
     });
 
-    const p1 = session.resolveTokens();
-    const p2 = session.resolveTokens();
+    const p1 = session.resolveTokens({ maxAgeMs: ANY_TOKEN_AGE_MS });
+    const p2 = session.resolveTokens({ maxAgeMs: ANY_TOKEN_AGE_MS });
     for (let i = 0; i < 10; i += 1) {
       await Promise.resolve();
     }
@@ -572,7 +573,7 @@ describe('UserPoolSession across tabs (#1959)', () => {
       },
     });
 
-    expect((await session.resolveTokens()).unwrap().isNone()).toBe(true);
+    expect((await session.resolveTokens({ maxAgeMs: ANY_TOKEN_AGE_MS })).unwrap().isNone()).toBe(true);
 
     expect(storage.getItem(SESSION_KEY)).toBeNull();
   });
@@ -593,7 +594,7 @@ describe('UserPoolSession across tabs (#1959)', () => {
       },
     });
 
-    const tokens = (await session.resolveTokens()).unwrap();
+    const tokens = (await session.resolveTokens({ maxAgeMs: ANY_TOKEN_AGE_MS })).unwrap();
 
     expect(tokens.isSome() && tokens.value.accessToken).toBe('access-of-refresh-2');
     expect(JSON.parse(storage.getItem(SESSION_KEY) ?? '{}')).toMatchObject({ refreshToken: 'refresh-2' });
@@ -639,5 +640,105 @@ describe('UserPoolSession.signOut() of a site that changed its default pool (#19
     await sessionOver({ storage, reader: offlineReader() }).signOut();
 
     expect(storage.length).toBe(0);
+  });
+});
+
+describe('UserPoolSession.resolveTokens() with a maximum age', () => {
+  const FIVE_MINUTES = 5 * 60 * 1000;
+  /** The issue time in the token is an hour off the device's clock, as on a device whose clock is wrong. */
+  const TOKEN_IAT = Math.floor(1_700_000_000_000 / 1000) - 3600;
+
+  function tokenOf(label: string): string {
+    return makeFakeJwt({ ...USER_CLAIMS, label, iat: TOKEN_IAT, exp: TOKEN_IAT + 3600 });
+  }
+
+  /** A session issued now, on a clock the test moves, whose refreshes it counts and answers. */
+  function issuedNow(onRefresh: () => Promise<Result<RefreshedTokensResponse, any>>, storage = new FakeStorage(), clock = new FakeClock(), lock = new InProcessAuthRefreshLock()) {
+    const session = new UserPoolSession({
+      poolSelector: 'users',
+      manifestReader: makeManifestReader(POOL),
+      identityProvider: makeFakeProvider(onRefresh),
+      sessionStore: new LocalStorageAuthSessionStore(storage, null),
+      refreshLock: lock,
+      clock,
+      userMapper: new IdTokenUserMapper(),
+    });
+    session.saveAuthenticatedTokens({ pool: POOL, tokens: { idToken: tokenOf('first'), accessToken: 'access-1', refreshToken: 'refresh-1', expiresIn: 3600 } });
+    return { session, storage, clock, lock };
+  }
+
+  async function idTokenOf(session: UserPoolSession, maxAgeMs: number): Promise<string> {
+    const tokens = (await session.resolveTokens({ maxAgeMs })).unwrap();
+    return tokens.isSome() ? tokens.value.idToken : '';
+  }
+
+  it('keeps a token issued more recently, and refreshes an older one', async () => {
+    let refreshes = 0;
+    const { session, clock } = issuedNow(async () => {
+      refreshes += 1;
+      return ok({ idToken: tokenOf('second'), accessToken: 'access-2', expiresIn: 3600 });
+    });
+
+    clock.currentMs += FIVE_MINUTES;
+    expect(await idTokenOf(session, FIVE_MINUTES)).toBe(tokenOf('first'));
+    clock.currentMs += 1;
+    expect(await idTokenOf(session, FIVE_MINUTES)).toBe(tokenOf('second'));
+    expect(await idTokenOf(session, FIVE_MINUTES)).toBe(tokenOf('second'));
+    expect(refreshes).toBe(1);
+  });
+
+  it('leaves the token alone for a caller that takes any age', async () => {
+    let refreshes = 0;
+    const { session, clock } = issuedNow(async () => {
+      refreshes += 1;
+      return ok({ idToken: tokenOf('second'), accessToken: 'access-2', expiresIn: 3600 });
+    });
+
+    clock.currentMs += 50 * 60 * 1000;
+    expect(await idTokenOf(session, ANY_TOKEN_AGE_MS)).toBe(tokenOf('first'));
+    expect(refreshes).toBe(0);
+  });
+
+  it('refreshes a token that does not tell when it was issued', async () => {
+    const { session } = issuedNow(async () => ok({ idToken: tokenOf('second'), accessToken: 'access-2', expiresIn: 3600 }));
+    session.saveAuthenticatedTokens({ pool: POOL, tokens: { idToken: makeFakeJwt(USER_CLAIMS), accessToken: 'a', refreshToken: 'refresh-1', expiresIn: 3600 } });
+
+    expect(await idTokenOf(session, FIVE_MINUTES)).toBe(tokenOf('second'));
+  });
+
+  it('refreshes once for two tabs that ask together, whatever the age they accept', async () => {
+    let refreshes = 0;
+    const onRefresh = async (): Promise<Result<RefreshedTokensResponse, any>> => {
+      refreshes += 1;
+      await Promise.resolve();
+      return ok({ idToken: tokenOf(`refresh-${refreshes}`), accessToken: 'access-2', expiresIn: 3600 });
+    };
+    const first = issuedNow(onRefresh);
+    const second = issuedNow(onRefresh, first.storage, first.clock, first.lock);
+    first.clock.currentMs += 60_000;
+
+    const answers = await Promise.all([idTokenOf(first.session, 0), idTokenOf(second.session, 0)]);
+
+    expect(refreshes).toBe(1);
+    expect(answers).toEqual([tokenOf('refresh-1'), tokenOf('refresh-1')]);
+  });
+
+  it('answers the stored token when Cognito throttles, for as long as it is valid', async () => {
+    const throttled = new WaldeAuthFlowError('too-many-requests', 'Too many attempts.');
+    const { session, clock } = issuedNow(async () => err(throttled));
+
+    clock.currentMs += 58 * 60 * 1000;
+    expect(await idTokenOf(session, FIVE_MINUTES)).toBe(tokenOf('first'));
+    expect((await session.resolveTokens({ maxAgeMs: ANY_TOKEN_AGE_MS })).unwrapErr()).toBe(throttled);
+    clock.currentMs += 2 * 60 * 1000;
+    expect((await session.resolveTokens({ maxAgeMs: FIVE_MINUTES })).unwrapErr()).toBe(throttled);
+  });
+
+  it('answers nobody when the session is over', async () => {
+    const { session, clock, storage } = issuedNow(async () => err(new WaldeAuthFlowError('session-expired', 'expired')));
+    clock.currentMs += 10 * 60 * 1000;
+
+    expect((await session.resolveTokens({ maxAgeMs: FIVE_MINUTES })).unwrap().isNone()).toBe(true);
+    expect(storage.getItem(SESSION_KEY)).toBeNull();
   });
 });

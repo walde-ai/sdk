@@ -72,6 +72,7 @@ const BREAKDOWN: UsageBreakdown = {
       overageMicroCredits: 4860000,
     },
   ],
+  workflows: [{ projectId: 'proj-1', projectName: 'Acme Site', workflow: 'refund-request', microCredits: 2410000 }],
   totalMicroCredits: 142340000,
 };
 
@@ -235,6 +236,27 @@ describe('the browser entry', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(String(fetchImpl.mock.calls[0]?.[0])).toBe('https://api.walde.ai/v1/usage/summary');
     expect(fetchImpl.mock.calls[0]?.[1]?.headers).toMatchObject({ Authorization: expect.stringMatching(/^Bearer /) });
+  });
+
+  it('answers the workflows of the breakdown', async () => {
+    const fetchImpl = vi.fn<FetchImplementation>().mockResolvedValue(
+      envelopeResponse(200, { payload: { apiVersion: '2026-12-23', ...BREAKDOWN }, metadata: {} }),
+    );
+
+    const breakdown = await makeBrowserAdmin(fetchImpl).usage().breakdown(RANGE).resolve();
+
+    expect(breakdown.unwrap()).toEqual(BREAKDOWN);
+  });
+
+  it('answers no workflows for a platform that does not name them', async () => {
+    const { workflows: _workflows, ...older } = BREAKDOWN;
+    const fetchImpl = vi.fn<FetchImplementation>().mockResolvedValue(
+      envelopeResponse(200, { payload: { apiVersion: '2026-12-14', ...older }, metadata: {} }),
+    );
+
+    const breakdown = await makeBrowserAdmin(fetchImpl).usage().breakdown(RANGE).resolve();
+
+    expect(breakdown.unwrap()).toEqual({ ...BREAKDOWN, workflows: [] });
   });
 
   it("surfaces a server 400's metadata.error as the Err string", async () => {

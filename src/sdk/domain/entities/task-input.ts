@@ -1,3 +1,5 @@
+import { RAW_REQUEST_SCHEMA_BRAND, type WaldeRawRequest, isRawRequest } from './raw-request';
+
 /**
  * A single issue reported by an input schema validation failure. Structurally
  * mirrors zod's issue shape (v3 and v4): a `path` of property keys locating the
@@ -33,9 +35,12 @@ export interface WaldeInputBuilder {
   none(): WaldeInputSchema<undefined>;
   /** A schema that performs no structural validation and types the input as `unknown`. */
   unknown(): WaldeInputSchema<unknown>;
+  /** The input is the HTTP request as it arrived, neither parsed nor validated. Only for a public WaldeApi. */
+  rawRequest(): WaldeInputSchema<WaldeRawRequest>;
 }
 
 const NO_INPUT_MESSAGE = 'Expected no input (undefined)';
+const NOT_A_RAW_REQUEST_MESSAGE = 'Expected the raw request of a Cloud API; a test builds one with simulateRawRequest() from @walde.ai/sdk/node';
 
 function refused(message: string): WaldeInputSchemaResult<never> {
   return {
@@ -66,6 +71,15 @@ export const WaldeInput: WaldeInputBuilder = Object.freeze({
     return Object.freeze({
       safeParse(rawInput: unknown): WaldeInputSchemaResult<unknown> {
         return { success: true, data: rawInput };
+      },
+    });
+  },
+
+  rawRequest(): WaldeInputSchema<WaldeRawRequest> {
+    return Object.freeze({
+      [RAW_REQUEST_SCHEMA_BRAND]: true as const,
+      safeParse(rawInput: unknown): WaldeInputSchemaResult<WaldeRawRequest> {
+        return isRawRequest(rawInput) ? { success: true, data: rawInput } : refused(NOT_A_RAW_REQUEST_MESSAGE);
       },
     });
   },

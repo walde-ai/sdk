@@ -1,20 +1,26 @@
 import { createHash } from 'crypto';
+import { createRequire } from 'module';
 import * as fs from 'fs';
+import { createRequire } from 'module';
 import * as os from 'os';
+import { createRequire } from 'module';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { feedChannelPath, feedGenerationAt } from '@/sdk/domain/entities/feed-address';
 import { WaldeSystemError } from '@/sdk/domain/errors';
 import type { BundleTaskInput } from '@/sdk/domain/ports/out/bundle-builder';
-import { BundleBuilder, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/adapters/bundle-builder';
+import { BundleBuilder, SHARED_BUNDLE_MAX_BYTES, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/adapters/bundle-builder';
 
 // Every esbuild.build call goes through the real esbuild, counted.
-const esbuildBuildCalls = vi.hoisted(() => ({ count: 0 }));
+const esbuildBuildCalls = vi.hoisted(() => ({ count: 0, withoutMetafile: false, lastOutput: undefined as Uint8Array | undefined }));
 vi.mock('esbuild', async (importOriginal) => {
   const actual = await importOriginal<typeof import('esbuild')>();
   const build = (async (options: Parameters<typeof actual.build>[0]) => {
     esbuildBuildCalls.count += 1;
-    return actual.build(options);
+    const result = await actual.build(esbuildBuildCalls.withoutMetafile ? { ...options, metafile: false } : options);
+    esbuildBuildCalls.lastOutput = result.outputFiles?.[0].contents;
+    return result;
   }) as typeof actual.build;
   return { ...actual, build, default: { ...actual, build } };
 });
@@ -76,9 +82,26 @@ afterEach(() => {
 
 beforeEach(() => {
   esbuildBuildCalls.count = 0;
+  esbuildBuildCalls.withoutMetafile = false;
 });
 
 describe('BundleBuilder', () => {
+  it('keeps the name of a class that another module of the bundle declares too', async () => {
+    const cloud = scaffoldCloud({
+      'src/lib/refunds.ts': 'export class Refunds {}',
+      'src/apis/refunds.ts': [
+        "import { Refunds as Policy } from '../lib/refunds';",
+        apiSource('refunds').replace("return { answer: \"ok\" };", 'return { answer: `${Policy.name} ${Refunds.name}` };'),
+      ].join('\n'),
+    });
+    const [built] = await new BundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'refunds')], userPoolFilePaths: [] });
+    const bundlePath = cloud.file('refunds.cjs');
+    fs.writeFileSync(bundlePath, built.bundle);
+    const { handler } = createRequire(bundlePath)(bundlePath) as { handler(event: unknown): Promise<{ body: string }> };
+    const response = await handler({ version: '2.0', rawPath: '/refunds', requestContext: { http: { method: 'POST', path: '/refunds' } }, headers: {} });
+    expect(response.body).toContain('Refunds Refunds');
+  }, BUILD_TIMEOUT_MS);
+
   it('imports every user pool file into each Lambda entry, passes them to createTaskHandler, and changes the bundle hash when a pool changes', async () => {
     const cloud = scaffoldCloud({
       'src/user-pools/users.ts': [
@@ -181,6 +204,7 @@ describe('BundleBuilder', () => {
     expect(esbuildBuildCalls.count).toBe(2);
 
     esbuildBuildCalls.count = 0;
+  esbuildBuildCalls.withoutMetafile = false;
     const single = await new BundleBuilder({ maxEntryPointsPerBuild: 11 }).build(input);
     expect(esbuildBuildCalls.count).toBe(1);
 
@@ -211,5 +235,203 @@ describe('BundleBuilder', () => {
     await expect(attempt).rejects.toBeInstanceOf(WaldeSystemError);
     await expect(attempt).rejects.toThrow('A task file must be a .ts file');
     expect(esbuildBuildCalls.count).toBe(0);
+  });
+
+  it('names the project files each task is built from: not the entry, packages, the SDK or a file whose code was removed', async () => {
+    const cloud = scaffoldCloud({
+      'node_modules/rates-client/package.json': JSON.stringify({ name: 'rates-client', main: 'index.js' }),
+      'node_modules/rates-client/index.js': 'exports.rates = () => [1];',
+      'src/lib/rates.ts': "import { rates } from 'rates-client';\nexport function readRates() { return rates(); }",
+      'src/lib/unused.ts': "export function neverCalled() { return 'removed'; }",
+      'src/lib/types.ts': 'export interface Rate { value: number }',
+      'src/user-pools/users.ts': "import { WaldeUserPool } from '@walde.ai/sdk';\nexport class UsersUserPool extends WaldeUserPool {}",
+      'src/apis/get-plan.ts': apiSource('get-plan'),
+      'src/apis/get-rates.ts': [
+        "import { readRates } from '../lib/rates';",
+        "import { neverCalled } from '../lib/unused';",
+        "import type { Rate } from '../lib/types';",
+        apiSource('get-rates').replace('return {', 'const read: Rate[] = readRates().map((value: number) => ({ value })); return { count: read.length,'),
+      ].join('\n'),
+    });
+    const root = fs.realpathSync(cloud.rootDir);
+
+    const bundles = await new BundleBuilder().build({
+      siteId: 'site-1',
+      tasks: [apiTask(cloud, 'get-plan'), apiTask(cloud, 'get-rates')],
+      userPoolFilePaths: [cloud.file('src/user-pools/users.ts')],
+    });
+
+    // The monorepo links the SDK's own dependencies too, which an installed SDK holds under node_modules.
+    const ownFiles = (files: readonly string[]): string[] =>
+      files.filter((file) => file.startsWith(root)).map((file) => path.relative(root, file));
+    expect(bundles.flatMap(({ sourceFilePaths }) => sourceFilePaths).filter((file) => file.startsWith(`${SDK_PACKAGE_ROOT}${path.sep}`))).toEqual([]);
+    expect(bundles.map(({ name, sourceFilePaths }) => [name, ownFiles(sourceFilePaths)])).toEqual([
+      ['get-plan', ['src/apis/get-plan.ts', 'src/user-pools/users.ts']],
+      ['get-rates', ['src/apis/get-rates.ts', 'src/lib/rates.ts', 'src/user-pools/users.ts']],
+    ]);
+    // The SDK's own code is in the bundle, linked from outside a node_modules directory.
+    expect(text(bundles[0].bundle)).toContain('createTaskHandler');
+  }, BUILD_TIMEOUT_MS);
+
+  it('builds the bytes esbuild builds without a metafile, so hashes do not change', async () => {
+    const cloud = scaffoldCloud({ 'src/apis/get-plan.ts': apiSource('get-plan') });
+    const build = async (): Promise<string> =>
+      (await new BundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'get-plan')], userPoolFilePaths: [] }))[0].hash;
+
+    const withMetafile = await build();
+    esbuildBuildCalls.withoutMetafile = true;
+    // Without the metafile the build cannot name its sources, so the raw output is read from the call.
+    await expect(build()).rejects.toThrow();
+
+    expect(`sha256:${createHash('sha256').update(esbuildBuildCalls.lastOutput!).digest('hex')}`).toBe(withMetafile);
+  }, BUILD_TIMEOUT_MS);
+
+  describe('a shared Lambda', () => {
+    const LAMBDA = 'site-1-5f1c9a2e';
+
+    /** Loads a bundle as Lambda does and answers its handler. */
+    function handlerOf(bundle: Uint8Array, directory: string): (event: unknown) => Promise<{ statusCode: number; body: string }> {
+      const file = path.join(directory, `loaded-${createHash('sha256').update(bundle).digest('hex').slice(0, 8)}.cjs`);
+      fs.writeFileSync(file, bundle);
+      return (createRequire(file)(file) as { handler: (event: unknown) => Promise<{ statusCode: number; body: string }> }).handler;
+    }
+
+    it('holds every task in one bundle with one copy of the SDK, the same whatever the order of the tasks', async () => {
+      const cloud = scaffoldCloud({
+        'src/apis/get-order.ts': apiSource('get-order', 'one order'),
+        'src/apis/list-orders.ts': apiSource('list-orders', 'all orders'),
+        'src/apis/health.ts': apiSource('health'),
+      });
+      const tasks = ['list-orders', 'health', 'get-order'].map((name) => ({ ...apiTask(cloud, name), routeName: name }));
+      const build = async (input: BundleTaskInput[], names: string[]) => await new BundleBuilder().build({
+        siteId: 'site-1', tasks: input, userPoolFilePaths: [], sharedLambdas: [{ lambdaName: LAMBDA, tasks: names }],
+      });
+
+      const bundles = await build(tasks, ['list-orders', 'get-order']);
+      const [list, health, get] = bundles;
+      expect(bundles.map(({ name, lambdaName, sharedLambda }) => [name, lambdaName, sharedLambda])).toEqual([
+        ['list-orders', LAMBDA, true], ['health', health.lambdaName, false], ['get-order', LAMBDA, true],
+      ]);
+      expect(list.bundle).toBe(get.bundle);
+      expect(list.hash).toBe(get.hash);
+      expect(list.bundle.length).toBeLessThan(health.bundle.length * 1.2);
+      expect((await build([...tasks].reverse(), ['get-order', 'list-orders'])).find(({ name }) => name === 'get-order')?.hash).toBe(get.hash);
+
+      // The Lambda of its own is byte for byte the one built without any shared Lambda.
+      const [alone] = await new BundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'health')], userPoolFilePaths: [] });
+      expect(health.hash).toBe(alone.hash);
+    }, BUILD_TIMEOUT_MS);
+
+    it('names for each task only the files that task is built from', async () => {
+      const cloud = scaffoldCloud({
+        'src/lib/erp.ts': "export const erp = () => 'erp';",
+        'src/user-pools/users.ts': "import { WaldeUserPool } from '@walde.ai/sdk';\nexport class UsersUserPool extends WaldeUserPool {}",
+        'src/apis/get-order.ts': apiSource('get-order'),
+        'src/apis/put-order.ts': `import { erp } from '../lib/erp';\n${apiSource('put-order').replace('answer: "ok"', 'answer: erp()')}`,
+      });
+      const root = fs.realpathSync(cloud.rootDir);
+      const bundles = await new BundleBuilder().build({
+        siteId: 'site-1',
+        tasks: [apiTask(cloud, 'get-order'), apiTask(cloud, 'put-order')],
+        userPoolFilePaths: [cloud.file('src/user-pools/users.ts')],
+        sharedLambdas: [{ lambdaName: LAMBDA, tasks: ['get-order', 'put-order'] }],
+      });
+      expect(bundles.map(({ name, sourceFilePaths }) =>
+        [name, sourceFilePaths.filter((file) => file.startsWith(root)).map((file) => path.relative(root, file))])).toEqual([
+        ['get-order', ['src/apis/get-order.ts', 'src/user-pools/users.ts']],
+        ['put-order', ['src/apis/put-order.ts', 'src/lib/erp.ts', 'src/user-pools/users.ts']],
+      ]);
+    }, BUILD_TIMEOUT_MS);
+
+    it('answers each route with its own task once loaded, and a module that throws fails its own route alone, every time', async () => {
+      const cloud = scaffoldCloud({
+        'src/apis/broken.ts': `${apiSource('broken')}\nthrow new Error('no ERP');`,
+        'src/apis/get-order.ts': apiSource('get-order', 'one order'),
+      });
+      const [bundle] = await new BundleBuilder().build({
+        siteId: 'site-1',
+        tasks: [['broken', 'broken'], ['get-order', 'orders/one']].map(([name, routeName]) => ({ ...apiTask(cloud, name), routeName })),
+        userPoolFilePaths: [],
+        sharedLambdas: [{ lambdaName: LAMBDA, tasks: ['broken', 'get-order'] }],
+      });
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const handler = handlerOf(bundle.bundle, cloud.rootDir);
+      const statuses: number[] = [];
+      for (const route of ['broken', 'broken', 'orders/one', 'get-order']) {
+        statuses.push((await handler({ routeKey: `POST /${route}`, requestContext: { http: { method: 'POST' } } })).statusCode);
+      }
+      expect(statuses).toEqual([500, 500, 200, 500]);
+      expect(JSON.parse((await handler({ routeKey: 'GET /orders/one' })).body)).toMatchObject({ payload: { answer: 'one order' } });
+      vi.mocked(console.log).mockRestore();
+    }, BUILD_TIMEOUT_MS);
+
+    it('refuses more than 50 MB of code, naming the tasks', async () => {
+      const cloud = scaffoldCloud({
+        'src/apis/get-order.ts': apiSource('get-order'),
+        'src/apis/list-orders.ts': `import { data } from '../lib/data';\n${apiSource('list-orders').replace('answer: "ok"', 'answer: data')}`,
+        'src/lib/data.ts': `export const data = "${'x'.repeat(SHARED_BUNDLE_MAX_BYTES)}";`,
+      });
+      const attempt = new BundleBuilder().build({
+        siteId: 'site-1',
+        tasks: [apiTask(cloud, 'get-order'), apiTask(cloud, 'list-orders')],
+        userPoolFilePaths: [],
+        sharedLambdas: [{ lambdaName: LAMBDA, tasks: ['get-order', 'list-orders'] }],
+      });
+      await expect(attempt).rejects.toThrow(
+        /^The shared Lambda of get-order, list-orders would hold \d+\.\d MB of code; a shared Lambda holds at most 50 MB\. Split the runtime in two, or give the largest task a dedicated runtime\.$/,
+      );
+    }, BUILD_TIMEOUT_MS);
+  });
+
+  describe('the gate of a project with feeds', () => {
+    const feedSource = (name: string): string => [
+      "import { WaldeAuth, WaldeFeed, WaldeInput } from '@walde.ai/sdk';",
+      `export class ${kebabToPascal(name)} extends WaldeFeed {`,
+      '  readonly params = WaldeInput.none();',
+      '  readonly message = { safeParse: (value: unknown) => ({ success: true as const, data: value as { text: string } }) };',
+      '  readonly auth = WaldeAuth.public();',
+      '}',
+    ].join('\n');
+    const usersPool = "import { WaldeUserPool } from '@walde.ai/sdk';\nexport class UsersUserPool extends WaldeUserPool {}\n";
+
+    it('builds one more bundle, after the tasks, that answers AppSync for every feed', async () => {
+      const cloud = scaffoldCloud({
+        'src/apis/get-cart.ts': apiSource('get-cart'),
+        'src/feeds/announcements.ts': feedSource('announcements'),
+        'src/feeds/stock.ts': feedSource('stock'),
+        'src/user-pools/users.ts': usersPool,
+      });
+      const feeds = [cloud.file('src/feeds/stock.ts'), cloud.file('src/feeds/announcements.ts')];
+      const input = { siteId: 'site-1', tasks: [apiTask(cloud, 'get-cart')], userPoolFilePaths: [cloud.file('src/user-pools/users.ts')] };
+      const built = await new BundleBuilder().build({ ...input, feedFilePaths: feeds });
+      expect(built.map((bundle) => bundle.name)).toEqual(['get-cart', 'walde-feed-gate']);
+      expect(built[1].lambdaName).toMatch(/^site-1-[0-9a-f]{8}$/);
+
+      // The order of the files does not change the gate, and the feeds do not change a task.
+      const again = await new BundleBuilder().build({ ...input, feedFilePaths: [...feeds].reverse() });
+      expect(again[1].hash).toBe(built[1].hash);
+      const without = await new BundleBuilder().build(input);
+      expect(without.map((bundle) => bundle.hash)).toEqual([built[0].hash]);
+
+      // A project with feeds and no task still gets its gate.
+      const alone = await new BundleBuilder().build({ ...input, tasks: [], feedFilePaths: feeds });
+      expect(alone.map((bundle) => bundle.hash)).toEqual([built[1].hash]);
+
+      const file = cloud.file('gate.cjs');
+      fs.writeFileSync(file, built[1].bundle);
+      const { handler } = createRequire(file)(file) as { handler(event: unknown): Promise<unknown> };
+      const token = Buffer.from(JSON.stringify({ v: 1, idToken: '', params: {} })).toString('base64url');
+      const subscribe = async (feed: string): Promise<unknown> => await handler({
+        authorizationToken: token,
+        requestContext: {
+          operation: 'EVENT_SUBSCRIBE',
+          channelNamespaceName: feed,
+          channel: feedChannelPath({ feed, generation: feedGenerationAt(Date.now()), params: {} }),
+        },
+      });
+      expect(await subscribe('stock')).toEqual({ isAuthorized: true, ttlOverride: 0 });
+      expect(await subscribe('announcements')).toEqual({ isAuthorized: true, ttlOverride: 0 });
+      expect(await subscribe('elsewhere')).toEqual({ isAuthorized: false, ttlOverride: 0 });
+    }, BUILD_TIMEOUT_MS);
   });
 });

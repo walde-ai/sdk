@@ -1,9 +1,14 @@
+import type { SkillDefinition } from '@/sdk/domain/entities/skill-definition';
+import type { ToolDefinition } from '@/sdk/domain/entities/tool-definition';
 import type { CloudApiAuthRule } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
+import type { FeedCheck } from '@/sdk/domain/entities/feed-definition';
+import type { FEED_GATE_TASK_KIND } from '@/sdk/domain/entities/feed-gate';
 import type { WaldePermissionEntry } from '@/sdk/domain/entities/grant/walde-grant-set';
 import type { SiteUserPoolAttribute, SiteUserPoolGroup } from '@/sdk/domain/entities/site-user-pool';
 import type { StoreSchemaManifest } from '@/sdk/domain/entities/store-schema-export';
 import type { WaldeScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
+import type { SharedRuntimeKind } from '@/sdk/domain/entities/shared-lambda';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-provider';
 import type { WaldeUserPoolMfa, WaldeUserPoolPasswordPolicy } from '@/sdk/domain/entities/user-pool';
@@ -31,6 +36,15 @@ export interface CloudStoreDescriptor {
   terminationProtection: boolean;
   schema: StoreSchemaManifest;
   exportComplete: boolean;
+}
+
+/**
+ * One store as the child process reports it. An SDK older than sort keys and
+ * indexes sends neither.
+ */
+export interface RawCloudStoreDescriptor extends Omit<CloudStoreDescriptor, 'sortKey' | 'indexes'> {
+  sortKey?: string;
+  indexes?: readonly CloudStoreIndexDescriptor[];
 }
 
 /**
@@ -70,6 +84,35 @@ export interface CloudFilesDescriptor {
   readonly accept: readonly string[];
   readonly maxSizeBytes: number;
   readonly terminationProtection: boolean;
+}
+
+/**
+ * One tool of the descriptor: its `ToolDefinition` as plain data, with the
+ * file and the class an agent's bundle imports in place of the class itself.
+ */
+export interface CloudToolDescriptor extends Omit<ToolDefinition, 'toolClass'> {
+  /** The tool file, as an absolute path. */
+  readonly filePath: string;
+  /** The name the file exports the class under. */
+  readonly className: string;
+}
+
+/**
+ * One skill of the descriptor: its `SkillDefinition` as plain data, with the
+ * file and the class in place of the class itself. The texts are whole: no
+ * later step reads the disk for them.
+ */
+export interface CloudSkillDescriptor extends Omit<SkillDefinition, 'skillClass'> {
+  /** The skill file, as an absolute path. */
+  readonly filePath: string;
+  /** The name the file exports the class under. */
+  readonly className: string;
+}
+
+/** A folder of the skills directory and every file inside, as absolute paths. */
+export interface CloudSkillFolder {
+  readonly path: string;
+  readonly filePaths: readonly string[];
 }
 
 /**
@@ -115,6 +158,20 @@ export interface CloudUserPoolDescriptor {
 export type CloudApiPermission = WaldePermissionEntry;
 
 /**
+ * One feed of the descriptor and the deploy manifest: its name, its
+ * normalized rule, whether it has parameters, and how it declares
+ * `authorize`. The grants `authorize` uses stay on the descriptor: the
+ * manifest carries them on the gate task, merged with every other feed's.
+ */
+export interface CloudFeedDescriptor {
+  readonly name: string;
+  readonly auth: CloudApiAuthRule;
+  readonly parameters: boolean;
+  readonly check: FeedCheck;
+  readonly permissions: readonly CloudApiPermission[];
+}
+
+/**
  * Where a task file was read from: the canonical tasks directory, or the
  * legacy APIs directory.
  */
@@ -136,7 +193,7 @@ export interface CloudTaskSourceFile {
 export type CloudTaskTriggerDescriptor =
   | {
       readonly kind: string;
-      /** The route an `http-api` trigger is served at: the task's name. */
+      /** What follows `/_walde/api/` in the URL of an `http-api` trigger: the path the API declares, or the task's name. */
       readonly routeName?: string;
     }
   | {
@@ -152,18 +209,57 @@ export type CloudTaskTriggerDescriptor =
     };
 
 /**
+ * The runtime of a task, complete: the push fills the options the author
+ * left out, so every reader sees the settings the task gets.
+ */
+export type CloudTaskRuntimeDescriptor = CloudDedicatedRuntimeDescriptor | CloudSharedRuntimeDescriptor;
+
+export interface CloudDedicatedRuntimeDescriptor {
+  readonly kind: 'dedicated';
+  readonly memoryMb: number;
+  readonly timeoutSeconds: number;
+}
+
+/** A runtime several tasks name, and whose Lambdas they share. */
+export interface CloudSharedRuntimeDescriptor {
+  readonly kind: SharedRuntimeKind;
+  readonly name: string;
+  readonly memoryMb: number;
+  readonly timeoutSeconds: number;
+}
+
+/**
  * One task of the descriptor: its name, its kind, the trigger descriptors it
  * declares, the merged permissions it declares (sorted by kind, then name),
- * its normalized `auth` rule, and the environment entries it declares
- * (sorted by name).
+ * its normalized `auth` rule, the environment entries it declares (sorted
+ * by name), and the runtime it runs in.
  */
 export interface CloudTaskDescriptor {
   readonly name: string;
   readonly kind: TaskKind;
   readonly triggers: readonly CloudTaskTriggerDescriptor[];
+  /** The path an API declares, absent when its name is its path. It stays on the descriptor: the manifest carries the effective path as `routeName`. */
+  readonly declaredPath?: string;
   readonly permissions: readonly CloudApiPermission[];
   readonly auth: CloudApiAuthRule;
   readonly environment?: readonly CloudApiEnvironmentDeclaration[];
+  readonly runtime: CloudTaskRuntimeDescriptor;
+}
+
+/**
+ * One task as the child process reports it. The project's own SDK reads the
+ * task, and an SDK older than task runtimes sends no `runtime`.
+ */
+export interface RawCloudTaskDescriptor extends Omit<CloudTaskDescriptor, 'runtime'> {
+  readonly runtime?: CloudTaskRuntimeDescriptor;
+}
+
+/**
+ * The task the push builds from the project's feeds, beside the tasks the
+ * project declares: the gate that admits their listeners.
+ */
+export interface CloudFeedGateDescriptor extends Omit<CloudTaskDescriptor, 'kind'> {
+  readonly kind: typeof FEED_GATE_TASK_KIND;
 }
 
 /**
@@ -182,8 +278,20 @@ export interface CloudDescriptor {
   readonly ledgers: readonly CloudLedgerDescriptor[];
   /** The file stores the project declares, sorted by name. */
   readonly files: readonly CloudFilesDescriptor[];
+  /** The tools the project declares, sorted by file name. They stay on the descriptor: the manifest does not carry them. */
+  readonly tools: readonly CloudToolDescriptor[];
+  /** The skills the project declares, sorted by name. They stay on the descriptor, as the tools do. */
+  readonly skills: readonly CloudSkillDescriptor[];
+  /** The feeds the project declares, sorted by name. */
+  readonly feeds: readonly CloudFeedDescriptor[];
   readonly userPools: readonly CloudUserPoolDescriptor[];
   readonly tasks: readonly CloudTaskDescriptor[];
+  /**
+   * The tasks whose SDK, the project's own, predates the log line that names
+   * the read of an undeclared entry. They keep the site's whole configuration,
+   * because nothing would tell the developer of a value that is missing.
+   */
+  readonly tasksWithoutUndeclaredReadLog?: readonly string[];
   readonly warnings: readonly string[];
   /**
    * The tasks presets contribute, each with its preset file; sorted by task
@@ -249,6 +357,14 @@ export interface CloudDescriptorRunInput {
   ledgerFilePaths?: readonly string[];
   /** The file store files to read, as absolute paths; absent or empty when the files directory is missing. */
   fileFilePaths?: readonly string[];
+  /** The tool files to read, as absolute paths; absent or empty when the tools directory is missing. */
+  toolFilePaths?: readonly string[];
+  /** The skill files to read, as absolute paths; absent or empty when the skills directory is missing. */
+  skillFilePaths?: readonly string[];
+  /** The folders of the skills directory; absent or empty when there are none. */
+  skillFolders?: readonly CloudSkillFolder[];
+  /** The feed files to read, as absolute paths; absent or empty when the feeds directory is missing. */
+  feedFilePaths?: readonly string[];
   /**
    * The preset files to read, as absolute paths: every `.ts` file directly
    * under the presets directory. Empty, or absent, when it is missing.
@@ -262,16 +378,35 @@ export interface CloudDescriptorRunInput {
   storesDirectoryPath: string;
 }
 
+/** A directory of the cloud package an older project SDK has no reader for. */
+export type UnreadCloudDirectory = 'tools' | 'skills' | 'feeds';
+
+/**
+ * What the child process reports. The project's installed SDK writes it, and
+ * that SDK can be older than the push: a member added to it, or to an entry
+ * of its lists, is optional here, and `ReadCloudDescriptor` completes it.
+ */
 export interface CloudDescriptorRunOutput {
-  stores: CloudStoreDescriptor[];
+  stores: RawCloudStoreDescriptor[];
   /** The charts read; a runner that predates charts may omit the list. */
   charts?: CloudChartDescriptor[];
   /** The ledgers read; a runner that predates ledgers may omit the list. */
   ledgers?: CloudLedgerDescriptor[];
   /** The file stores read; a runner that predates file stores may omit the list. */
   files?: CloudFilesDescriptor[];
+  /** The tools read; a runner that predates tools may omit the list. */
+  tools?: CloudToolDescriptor[];
+  /** The skills read; a runner that predates skills may omit the list. */
+  skills?: CloudSkillDescriptor[];
+  /**
+   * The directories the project has and its installed SDK cannot read, so the
+   * run left them out; absent or empty when it read every one.
+   */
+  unreadDirectories?: readonly UnreadCloudDirectory[];
+  /** The feeds read; a runner that predates feeds may omit the list. */
+  feeds?: CloudFeedDescriptor[];
   userPools: RawCloudUserPoolDescriptor[];
-  tasks: CloudTaskDescriptor[];
+  tasks: RawCloudTaskDescriptor[];
   /**
    * The file each task descriptor was read from, by task name, so a refusal
    * of the descriptor can name the task's file.

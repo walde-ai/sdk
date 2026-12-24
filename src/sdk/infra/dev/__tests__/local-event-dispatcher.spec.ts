@@ -113,8 +113,8 @@ describe('LocalEventDispatcher', () => {
     deadLetterRoot = path.join(root, '.walde/dead-letters');
     ran = path.join(root, 'ran');
     subscribers = [
-      { taskName: 'sync-crm', taskConstructor: SyncCrm, eventTriggers: [{ id: 'on-lead', name: 'lead.created' }, { id: 'on-order', name: 'order.paid' }] },
-      { taskName: 'crm-archive', taskConstructor: CrmArchive, eventTriggers: [{ id: 'lead', name: 'lead.created' }] },
+      { taskName: 'sync-crm', taskConstructor: SyncCrm, timeoutSeconds: 30, eventTriggers: [{ id: 'on-lead', name: 'lead.created' }, { id: 'on-order', name: 'order.paid' }] },
+      { taskName: 'crm-archive', taskConstructor: CrmArchive, timeoutSeconds: 30, eventTriggers: [{ id: 'lead', name: 'lead.created' }] },
     ];
   });
 
@@ -193,7 +193,7 @@ describe('LocalEventDispatcher', () => {
     subscribers = [];
     expect(await dispatcher().dispatch({ envelope: envelopeOf('order.paid') })).toEqual([]);
 
-    subscribers = [{ taskName: 'strict-sync', taskConstructor: StrictSync, eventTriggers: [{ id: 'strict', name: 'order.paid' }] }];
+    subscribers = [{ taskName: 'strict-sync', taskConstructor: StrictSync, timeoutSeconds: 30, eventTriggers: [{ id: 'strict', name: 'order.paid' }] }];
     const deliveries = await dispatcher().dispatch({ envelope: envelopeOf('order.paid') });
 
     expect(deliveries.map((delivery) => delivery.task)).toEqual(['strict-sync']);
@@ -201,8 +201,8 @@ describe('LocalEventDispatcher', () => {
 
   it('answers a refused payload as that subscriber\'s outcome, dead-letters it to its file, and never fails the publisher', async () => {
     subscribers = [
-      { taskName: 'strict-sync', taskConstructor: StrictSync, eventTriggers: [{ id: 'strict', name: 'order.paid' }] },
-      { taskName: 'sync-crm', taskConstructor: SyncCrm, eventTriggers: [{ id: 'on-order', name: 'order.paid' }] },
+      { taskName: 'strict-sync', taskConstructor: StrictSync, timeoutSeconds: 30, eventTriggers: [{ id: 'strict', name: 'order.paid' }] },
+      { taskName: 'sync-crm', taskConstructor: SyncCrm, timeoutSeconds: 30, eventTriggers: [{ id: 'on-order', name: 'order.paid' }] },
     ];
 
     const deliveries = await dispatcher().dispatch({ envelope: envelopeOf('order.paid', 'submit-lead', { leadId: 7 }) });
@@ -225,9 +225,9 @@ describe('LocalEventDispatcher', () => {
 
   it('answers a handler that throws, and a task that cannot be built, as a failure of that delivery, and delivers to the next task', async () => {
     subscribers = [
-      { taskName: 'throwing-sync', taskConstructor: ThrowingSync, eventTriggers: [{ id: 'boom', name: 'order.paid' }] },
-      { taskName: 'unbuildable-sync', taskConstructor: UnbuildableSync, eventTriggers: [{ id: 'late', name: 'order.paid' }] },
-      { taskName: 'sync-crm', taskConstructor: SyncCrm, eventTriggers: [{ id: 'on-order', name: 'order.paid' }] },
+      { taskName: 'throwing-sync', taskConstructor: ThrowingSync, timeoutSeconds: 30, eventTriggers: [{ id: 'boom', name: 'order.paid' }] },
+      { taskName: 'unbuildable-sync', taskConstructor: UnbuildableSync, timeoutSeconds: 30, eventTriggers: [{ id: 'late', name: 'order.paid' }] },
+      { taskName: 'sync-crm', taskConstructor: SyncCrm, timeoutSeconds: 30, eventTriggers: [{ id: 'on-order', name: 'order.paid' }] },
     ];
 
     const deliveries = await dispatcher().dispatch({ envelope: envelopeOf('order.paid') });
@@ -250,10 +250,29 @@ describe('LocalEventDispatcher', () => {
         record('picky', { ran: true });
       }
     }
-    subscribers = [{ taskName: 'picky', taskConstructor: Picky, eventTriggers: [{ id: 'picky', name: 'narrow.changed' }] }];
+    subscribers = [{ taskName: 'picky', taskConstructor: Picky, timeoutSeconds: 30, eventTriggers: [{ id: 'picky', name: 'narrow.changed' }] }];
 
     const deliveries = await dispatcher().dispatch({ envelope: envelopeOf('narrow.changed', 'cli', { leadId: 'l-1' }) });
 
     expect(deliveries[0].outcome).toMatchObject({ kind: 'rejected', message: 'Invalid input: min (Required)' });
+  });
+
+  it('ends a delivery at the timeout of the subscriber\'s runtime, as a failure of that delivery alone', async () => {
+    class StuckSync extends WaldeTask<{ leadId: string }, void, EventTriggerSource<{ leadId: string }>> {
+      readonly inputSchema = leadSchema;
+      readonly triggers = [WaldeTrigger.event('stuck', OrderPaid)];
+      async handler(): Promise<void> {
+        await new Promise(() => undefined);
+      }
+    }
+    subscribers = [
+      { taskName: 'stuck-sync', taskConstructor: StuckSync, timeoutSeconds: 1, eventTriggers: [{ id: 'stuck', name: 'order.paid' }] },
+      { taskName: 'sync-crm', taskConstructor: SyncCrm, timeoutSeconds: 30, eventTriggers: [{ id: 'on-order', name: 'order.paid' }] },
+    ];
+
+    const deliveries = await dispatcher().dispatch({ envelope: envelopeOf('order.paid') });
+
+    expect(deliveries.map((delivery) => delivery.outcome.kind)).toEqual(['failed', 'succeeded']);
+    expect(lines[1]).toBe('[event] order.paid -> stuck-sync/stuck failed: Task timed out after 1 second; the handler may still be running');
   });
 });

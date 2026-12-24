@@ -8,9 +8,18 @@ import path from 'path';
  * project's modules from it.
  */
 export function findCloudPackageDirectory(fromDirectoryPath: string): string | null {
+  return findNearestDirectoryWith(fromDirectoryPath, 'package.json');
+}
+
+/** The workspace a path belongs to: the nearest directory, the path itself included, that holds a `walde.json`, or `null`. */
+export function findWorkspaceRootDirectory(fromDirectoryPath: string): string | null {
+  return findNearestDirectoryWith(fromDirectoryPath, 'walde.json');
+}
+
+function findNearestDirectoryWith(fromDirectoryPath: string, fileName: string): string | null {
   let current = path.resolve(fromDirectoryPath);
   while (true) {
-    if (existsSync(path.join(current, 'package.json'))) {
+    if (existsSync(path.join(current, fileName))) {
       return current;
     }
     const parent = path.dirname(current);

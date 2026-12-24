@@ -1,25 +1,14 @@
 import { type Option, type Result, err, none, ok, some } from '@/std';
-import { WaldeConfigurationError, type WaldeError } from '@/sdk/domain/errors';
+import type { WaldeError } from '@/sdk/domain/errors';
 import type { ResolveSessionTokens } from '@/sdk/domain/interactors/auth/resolve-session-tokens';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
-import {
-  type IUserPoolManifestReader,
-  NOT_A_MANIFEST_REASON,
-} from '@/sdk/domain/ports/out/user-pool-manifest-reader';
+import { type IUserPoolManifestReader, publishesNoManifest } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
+import { ANY_TOKEN_AGE_MS } from '@/sdk/domain/ports/out/user-pool-session';
+import { firstPoolSession } from './first-pool-session';
 
 interface PublicManifestApiEntry {
   readonly mode?: unknown;
   readonly pools?: unknown;
-}
-
-/**
- * Whether the site answered and publishes no pools this SDK can read: no
- * manifest, one it refuses, or a page in its place. No session can be used on
- * such a site, so its APIs are called without a token. Every other failure
- * leaves open whether the call needs one.
- */
-function publishesNoPools(error: WaldeError): boolean {
-  return error instanceof WaldeConfigurationError || error.details?.['reason'] === NOT_A_MANIFEST_REASON;
 }
 
 /**
@@ -36,8 +25,7 @@ function publishesNoPools(error: WaldeError): boolean {
  * sent without its token answers 401, and a signed-in person looks signed out.
  *
  * `mayHoldSession`, when given, is asked first: answering `false` (an
- * in-memory store nothing has signed in to) skips the manifest read, so an
- * anonymous call costs no extra request.
+ * in-memory store nothing has signed in to) skips the walk over the pools.
  */
 export class SessionCloudApiTokenSource implements ICloudApiTokenSource {
   constructor(
@@ -52,7 +40,8 @@ export class SessionCloudApiTokenSource implements ICloudApiTokenSource {
     }
     const manifestResult = await this.manifestReader.read();
     if (manifestResult.isErr()) {
-      return publishesNoPools(manifestResult.error) ? ok(none()) : err(manifestResult.error);
+      // No session can be used on a site without a manifest, so its APIs are called without a token.
+      return publishesNoManifest(manifestResult.error) ? ok(none()) : err(manifestResult.error);
     }
     const manifest = manifestResult.value;
     if (manifest.pools.length === 0) {
@@ -71,26 +60,11 @@ export class SessionCloudApiTokenSource implements ICloudApiTokenSource {
       return ok(none());
     }
 
-    let unreadSession: WaldeError | null = null;
-    for (const poolName of entry.pools) {
-      if (typeof poolName !== 'string' || poolName.length === 0) {
-        continue;
-      }
-      const tokensResult = await this.resolveSessionTokens.execute({
-        poolSelector: poolName,
-      });
-      if (tokensResult.isErr()) {
-        // Another accepted pool may still have a session, so the walk goes on.
-        if (unreadSession === null && !publishesNoPools(tokensResult.error)) {
-          unreadSession = tokensResult.error;
-        }
-        continue;
-      }
-      if (tokensResult.value.isSome()) {
-        return ok(some(tokensResult.value.value.idToken));
-      }
+    const pools = entry.pools.filter((pool): pool is string => typeof pool === 'string' && pool.length > 0);
+    const tokens = await firstPoolSession({ resolveSessionTokens: this.resolveSessionTokens, pools, maxAgeMs: ANY_TOKEN_AGE_MS });
+    if (tokens.isErr()) {
+      return err(tokens.error);
     }
-
-    return unreadSession === null ? ok(none()) : err(unreadSession);
+    return ok(tokens.value.isSome() ? some(tokens.value.value.idToken) : none());
   }
 }

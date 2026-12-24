@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ok } from '@/std';
 import { WaldeConfigurationError, WaldeNetworkError } from '@/sdk/domain/errors';
 import type { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
 import { NOT_A_MANIFEST_REASON } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
+import { FrontendHttpClient } from '../../frontend-http-client';
 import type { HttpRequestHandler } from '../../http-request-handler';
 import { UserPoolManifestDtoMapper } from '../../../mappers/dto/user-pool-manifest-dto-mapper';
 import {
@@ -58,6 +59,25 @@ function makeOriginSource(origin: string): SiteOriginSource {
 }
 
 describe('UserPoolManifestDtoMapper & FrontendUserPoolManifestReader', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('asks the site whether the copy of the browser is current, so a reload after a push reads the new paths (#2045)', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify(VALID_MANIFEST_DOC), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const reader = new FrontendUserPoolManifestReader(
+      makeOriginSource('https://site.example.com'),
+      new FrontendHttpClient('https://site.example.com'),
+      new UserPoolManifestDtoMapper(),
+    );
+
+    expect((await reader.read()).isOk()).toBe(true);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]).toEqual(['https://site.example.com/_walde/manifests/user-pools.json', expect.objectContaining({ method: 'GET', cache: 'no-cache' })]);
+  });
+
   it('maps apiVersion 2026-12-12, resolves relative endpoints, keeps absolute endpoints, and preserves apis', () => {
     const mapper = new UserPoolManifestDtoMapper();
     const manifest = mapper.toDomain({

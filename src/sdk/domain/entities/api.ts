@@ -52,6 +52,13 @@ export abstract class WaldeApi<TInput = undefined, TOutput = void> extends Walde
   readonly auth: WaldeAuthRule = DEFAULT_API_AUTH_RULE;
 
   /**
+   * What follows `/_walde/api/` in the URL of this API, such as
+   * `webhooks/stripe`. It replaces the API's name there. It does not make the
+   * API public: that is what `auth` says. Without it, the API's name is used.
+   */
+  readonly path?: string;
+
+  /**
    * Returns the verified caller of the current Cloud API request, typed from
    * this handler's `readonly auth` declaration:
    * - Default (on a project with pools) or any required rule: `WaldeUser` (or

@@ -197,6 +197,40 @@ export class __CLASS__ extends WaldeTask<{ olderThanDays: number }, void, Schedu
     expect(get.status).toBe(404);
   });
 
+  it('ends a run at the timeout of the task\'s runtime and answers the failure', async () => {
+    writeTask('import-prices', 'ImportPrices', `
+import { WaldeRuntime } from '${SDK_ENTRY}';
+export class __CLASS__ extends WaldeTask<undefined, void, ScheduleTriggerSource> {
+  readonly runtime = WaldeRuntime.dedicated({ timeout: '1s' });
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [WaldeTrigger.schedule('nightly', WaldeSchedule.daily().at('02:00').inTimeZone('Europe/Rome'))];
+  async handler(): Promise<void> {
+    await new Promise(() => undefined);
+  }
+}`);
+    await start().start();
+
+    const { status, document } = await post('import-prices', 'nightly');
+
+    expect(status).toBe(200);
+    expect(document.outcome).toMatchObject({ kind: 'failed', message: 'Task timed out after 1 second; the handler may still be running' });
+    expect(lines).toContain('Local trigger run: import-prices/nightly (schedule): failed: Task timed out after 1 second; the handler may still be running');
+  });
+
+  it('refuses to start when a task declares a runtime the push refuses, with the push\'s message', async () => {
+    writeTask('import-prices', 'ImportPrices', `
+import { WaldeRuntime } from '${SDK_ENTRY}';
+export class __CLASS__ extends WaldeTask<undefined, void, ScheduleTriggerSource> {
+  readonly runtime = WaldeRuntime.dedicated({ timeout: '1h' });
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [WaldeTrigger.schedule('nightly', WaldeSchedule.daily().at('02:00').inTimeZone('Europe/Rome'))];
+  async handler(): Promise<void> {}
+}`);
+    const failing = start();
+
+    await expect(failing.start()).rejects.toThrow(/The task file ".*import-prices\.ts" declares a runtime with timeout "1h"; a dedicated runtime runs for 1 second to 15 minutes\./);
+  });
+
   it('refuses to start when two triggers of one task share an id, with the push\'s message', async () => {
     writeTask('twice', 'Twice', `
 export class __CLASS__ extends WaldeTask<undefined, void, ScheduleTriggerSource> {

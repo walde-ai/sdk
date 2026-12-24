@@ -29,6 +29,9 @@ import type {
 import type { WaldeFilesClass } from '@/sdk/domain/entities/files';
 import type { WaldeFilesCapability } from '@/sdk/domain/entities/files-grant';
 import type { WaldeFilesOperations } from '@/sdk/domain/ports/in/files-operations';
+import type { WaldeFeedClass, WaldeFeedParamsOf } from '@/sdk/domain/entities/feed';
+import type { WaldeFeedCapability } from '@/sdk/domain/entities/feed-grant';
+import type { WaldeFeedOperations } from '@/sdk/domain/ports/in/feed-operations';
 
 declare const WALDE_CLOUD_GRANTS: unique symbol;
 
@@ -282,6 +285,18 @@ export type WaldeGrantedFiles<TCapabilities extends WaldeFilesCapability> = [TCa
     : WaldeMissingPermission<WaldeFilesOperationCapability[K], 'file store'>;
 } : never;
 
+/** The parameters `feed()` takes after the class: none for a feed that declares none. */
+export type WaldeFeedParamsArgument<TFeedClass extends WaldeFeedClass> =
+  [WaldeFeedParamsOf<InstanceType<TFeedClass>>] extends [undefined]
+    ? []
+    : [params: WaldeFeedParamsOf<InstanceType<TFeedClass>>];
+
+/** The operations the grants of one feed cover: `publish`, or the missing permission. */
+export type WaldeGrantedFeed<TFeedClass extends WaldeFeedClass, TCapabilities extends WaldeFeedCapability> =
+  [TCapabilities] extends [never]
+    ? { readonly publish: WaldeMissingPermission<'publish', 'feed'> }
+    : WaldeFeedOperations<InstanceType<TFeedClass>>;
+
 /**
  * The handler client type returned by `this.cloud()`. One client is
  * assignable to another exactly when it covers every grant triple of the
@@ -326,6 +341,17 @@ export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = [TGrant] extends [
       : unknown,
     filesClass: TFilesClass,
   ): WaldeGrantedFiles<WaldeGrantCapabilities<TGrant, 'files', TFilesClass>>;
+  /**
+   * One stream of a feed: the feed's class, and its parameters when it
+   * declares any. `publish` sends a message to the browsers listening now.
+   */
+  feed<TFeedClass extends WaldeFeedClass>(
+    this: [WaldeMatchingGrant<TGrant, 'feed', TFeedClass>] extends [never]
+      ? 'missing permission: add a grant of this feed to readonly permissions'
+      : unknown,
+    feedClass: TFeedClass,
+    ...params: WaldeFeedParamsArgument<TFeedClass>
+  ): WaldeGrantedFeed<TFeedClass, WaldeGrantCapabilities<TGrant, 'feed', TFeedClass>>;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     this: [WaldeMatchingGrant<TGrant, 'user-pool', TPoolClass>] extends [never]
       ? 'missing permission: add a grant of this user pool to readonly permissions'

@@ -9,11 +9,19 @@ export type { WaldeFuture } from './sdk/infra/futures/walde-future';
 // code but the classes themselves are safe for any compilation context.
 export { WaldeTask } from './sdk/domain/entities/task';
 export { WaldeApi } from './sdk/domain/entities/api';
+// Tools: the class an agent's function extends, browser-safe as a task is.
+export { WaldeTool } from './sdk/domain/entities/tool';
+export { WaldeSkill } from './sdk/domain/entities/skill';
+export type { WaldeSkillFile } from './sdk/domain/entities/skill';
+export type { WaldeRunPerson, WaldeToolContext, WaldeToolRun } from './sdk/domain/entities/tool-context';
 // The grant typing surface a UI compilation may name when it mirrors a
 // handler's `this.cloud()` client type (types only; `cloud()` itself refuses
 // at run time in a browser bundle).
 export { WaldeStore } from './sdk/domain/entities/store';
-export type { WaldeStoreClass } from './sdk/domain/entities/store';
+export type { WaldeStoreClass, StoreDocument } from './sdk/domain/entities/store';
+// A UI compilation reads the schema versions of a store or a chart too: the
+// registry of the feeds names each feed class, whose file imports what it grants.
+export { WaldeStoreVersion } from './sdk/domain/entities/store-version';
 export { WaldeUserPool, userPoolUsername } from './sdk/domain/entities/user-pool';
 export type {
   WaldeUserPoolClass,
@@ -239,9 +247,49 @@ export type { WaldeGrantedFiles } from './sdk/domain/entities/grant/walde-cloud-
 export { WaldeFilesAccessError } from './sdk/domain/errors/walde-files-access-error';
 export { WaldeFilesError, WALDE_FILES_ERROR_REASONS } from './sdk/domain/errors/walde-files-error';
 export type { WaldeFilesErrorReason } from './sdk/domain/errors/walde-files-error';
+// Feeds — the authoring surface (spec issues/2026-12-22-walde-reactivity
+// spec-01): a feed is a class extending `WaldeFeed` under
+// dev/cloud/src/feeds, and a handler publishes to it through
+// `this.cloud().feed(Feed, params)`.
+export { WaldeFeed, FEED_MAX_MESSAGE_BYTES } from './sdk/domain/entities/feed';
+export type {
+  WaldeFeedClass,
+  WaldeFeedAnyParams,
+  WaldeFeedSubscriber,
+  WaldeFeedReceipt,
+  WaldeFeedParamsOf,
+  WaldeFeedMessageOf,
+  WaldeFeedMessageInputOf,
+} from './sdk/domain/entities/feed';
+export type { WaldeFeedGrant, WaldeFeedCapability } from './sdk/domain/entities/feed-grant';
+export type { WaldeGrantedFeed } from './sdk/domain/entities/grant/walde-cloud-types';
+export type { WaldeFeedOperations, WaldeFeedPublishFuture } from './sdk/domain/ports/in/feed-operations';
+// Feeds, part 2 (spec issues/2026-12-22-walde-reactivity spec-02): a page
+// listens through `walde.feed('<name>', params).subscribe(listener)`.
+export type { WaldeFeedsRegistry, WaldeFeedName, WaldeFeedParams, WaldeFeedMessage, WaldeNamedFeedParamsArgument } from './sdk/domain/entities/feeds-registry';
+export type { WaldeFeedSubscription, WaldeFeedState, WaldeFeedSync, WaldeFeedMessageInfo } from './sdk/domain/entities/feed-subscription';
+export type { FrontendFeed } from './sdk/infra/futures/frontend-feed';
+export { canonicalFeedParams } from './sdk/domain/entities/feed-address';
+export { WaldeFeedError, WALDE_FEED_ERROR_REASONS } from './sdk/domain/errors/walde-feed-error';
+export type { WaldeFeedErrorReason } from './sdk/domain/errors/walde-feed-error';
+export { WaldeFeedAccessError } from './sdk/domain/errors/walde-feed-access-error';
+export { WaldeFeedMessageError } from './sdk/domain/errors/walde-feed-message-error';
+export { WaldeFeedPublishError } from './sdk/domain/errors/walde-feed-publish-error';
 export type { WaldeApiInput, WaldeApiRegistry } from './sdk/domain/entities/api';
 export { WaldeInput } from './sdk/domain/entities/task-input';
+export { WaldeRawRequest } from './sdk/domain/entities/raw-request';
 export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './sdk/domain/entities/task-input';
+// Where a task runs: `readonly runtime = WaldeRuntime.dedicated({ memory: 1024, timeout: '5m' })`.
+export { WaldeRuntime, RUNTIME_BRAND } from './sdk/domain/entities/task-runtime-declaration';
+export type {
+  WaldeDedicatedRuntime,
+  WaldeDedicatedRuntimeOptions,
+  WaldeGroupedRuntime,
+  WaldePooledRuntime,
+  WaldeSharedRuntimeOptions,
+  WaldeDuration,
+  WaldeTaskRuntime,
+} from './sdk/domain/entities/task-runtime-declaration';
 export { WaldeTrigger, SCHEDULE_BRAND, TRIGGER_BRAND, TRIGGER_PAYLOAD } from './sdk/domain/entities/task-trigger';
 export type {
   TriggerKind,
@@ -343,6 +391,7 @@ export { WaldeAuthenticationError } from './sdk/domain/errors/walde-authenticati
 export { WaldeAuthFlowError } from './sdk/domain/errors/walde-auth-flow-error';
 export type { WaldeAuthFlowErrorReason } from './sdk/domain/errors/walde-auth-flow-error';
 export { WaldeForbiddenError } from './sdk/domain/errors/walde-forbidden-error';
+export { WaldeToolError } from './sdk/domain/errors/walde-tool-error';
 export { WaldeUserPoolAccessError } from './sdk/domain/errors/walde-user-pool-access-error';
 export type { WaldeUserPoolAccessErrorDetails } from './sdk/domain/errors/walde-user-pool-access-error';
 export { WaldeUserPoolUserError } from './sdk/domain/errors/walde-user-pool-user-error';
@@ -393,6 +442,7 @@ export type {
   UsageAgentLine,
   UsageProjectItem,
   UsageProjectLine,
+  UsageWorkflowLine,
   UsageBreakdown,
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';

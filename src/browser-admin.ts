@@ -84,6 +84,7 @@ export type {
   UsageAgentLine,
   UsageProjectItem,
   UsageProjectLine,
+  UsageWorkflowLine,
   UsageBreakdown,
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';
@@ -105,6 +106,11 @@ export type { SiteFileDownload } from './sdk/domain/interactors/site-files/downl
 export type { SiteFilesRepository } from './sdk/domain/ports/out/site-files-repository';
 export type { ISiteFileTransfer } from './sdk/domain/ports/out/site-file-transfer';
 export { HttpSiteFilesRepository } from './sdk/infra/adapters/repositories/http-site-files-repo';
+// The list of a site's feeds (spec issues/2026-12-22-walde-reactivity spec-03).
+export { SiteFeedsFuture, SiteFeedsListFuture } from './sdk/infra/futures/site-feeds-future';
+export type { SiteFeed } from './sdk/domain/entities/site-feed';
+export type { ISiteFeedsRepository } from './sdk/domain/ports/out/site-feeds-repository';
+export { HttpSiteFeedsRepository } from './sdk/infra/adapters/repositories/http-site-feeds-repo';
 export { SiteStoresListFuture } from './sdk/infra/futures/site-stores-list-future';
 export { SiteStoreFuture } from './sdk/infra/futures/site-store-future';
 export { SiteStoreScanFuture } from './sdk/infra/futures/site-store-scan-future';

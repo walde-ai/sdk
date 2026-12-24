@@ -9,7 +9,7 @@ import { IDeployBucketUploader, UploadDeployArtifactsInput, UploadDeployArtifact
 import { S3ClientFactory } from '@/sdk/domain/ports/out/s3-client-factory';
 import { debugLog } from '@/std';
 import { WaldeSystemError } from '@/sdk/domain/errors';
-import type { DeployManifest, DeployManifestStore, DeployManifestTask } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
+import type { DeployManifest, DeployManifestRuntime, DeployManifestStore, DeployManifestTask } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
 
 /**
@@ -54,15 +54,16 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
   async upload(input: UploadDeployArtifactsInput): Promise<UploadDeployArtifactsResult> {
     // The manifest is assembled before anything reaches the bucket, so a
     // push that cannot be described uploads nothing. The manifest of
-    // apiVersion 2026-12-21 carries the file stores with their settings, the ledgers, the charts of accounts and each store's settings (its sort key and
+    // apiVersion 2026-12-23 carries the feeds, the file stores with their settings, the ledgers, the charts of accounts and each store's settings (its sort key and
     // indexes included, the empty string standing for no sort key) and exported
     // schema (dropping the descriptor-only `exportComplete` flag), the user
     // pools with their identity providers and OAuth callback path, and, per task, its kind, its triggers of every kind, its merged `permissions`,
-    // its `auth` rule and its environment entries. The descriptor holds one
+    // its `auth` rule, its environment entries and their delivery, and the
+    // runtimes the tasks run in. The descriptor holds one
     // entry per pushed file, so a bundle without one is a broken push rather
     // than a task without declarations.
     const manifest: DeployManifest = {
-      apiVersion: '2026-12-21',
+      apiVersion: '2026-12-23',
       stores: input.stores.map((store): DeployManifestStore => ({
         name: store.name,
         partitionKey: store.partitionKey,
@@ -92,6 +93,9 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
           maxSizeBytes: store.maxSizeBytes,
           terminationProtection: store.terminationProtection,
         })),
+      feeds: [...(input.feeds ?? [])]
+        .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0))
+        .map((feed) => ({ name: feed.name, auth: feed.auth, parameters: feed.parameters, check: feed.check })),
       userPools: input.userPools.map((pool) => ({
         name: pool.name,
         default: pool.default,
@@ -116,12 +120,7 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
         oauthCallbackPath: pool.oauthCallbackPath,
       })),
       tasks: input.bundles.map((bundle): DeployManifestTask => {
-        const descriptor = input.tasks.find((task) => task.name === bundle.name);
-        if (!descriptor) {
-          throw new WaldeSystemError(`No descriptor entry matches the pushed bundle "${bundle.name}"`, undefined, {
-            bundleName: bundle.name,
-          });
-        }
+        const descriptor = this.descriptorOf(bundle, input.tasks);
         return {
           name: bundle.name,
           kind: descriptor.kind,
@@ -132,15 +131,39 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
           environment: [...(descriptor.environment ?? [])].sort((left, right) =>
             left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
           ),
+          environmentDelivery: input.tasksWithSiteEnvironment.has(bundle.name) ? 'site' : 'declared',
           triggers: descriptor.triggers.map((trigger) => ({ ...trigger })),
         };
       }),
+      runtimes: [
+        ...input.bundles
+          .filter((bundle) => !bundle.sharedLambda)
+          .map((bundle): DeployManifestRuntime => {
+            const { memoryMb, timeoutSeconds } = this.descriptorOf(bundle, input.tasks).runtime;
+            return { kind: 'dedicated', tasks: [bundle.name], memoryMb, timeoutSeconds };
+          }),
+        ...(input.sharedLambdas ?? []).map((lambda): DeployManifestRuntime => ({
+          kind: lambda.kind,
+          name: lambda.name,
+          accessSetHash: lambda.accessSetHash,
+          tasks: lambda.tasks,
+          memoryMb: lambda.memoryMb,
+          timeoutSeconds: lambda.timeoutSeconds,
+        })),
+      ]
+        .sort((left, right) => (left.tasks[0] < right.tasks[0] ? -1 : left.tasks[0] > right.tasks[0] ? 1 : 0)),
     };
 
     const client = this.createS3Client(input.credentials);
 
     const compress = input.credentials.bundleEncodings.includes('gzip');
-    await forEachBounded(input.bundles, UPLOAD_CONCURRENCY, async (bundle: CloudTaskBundle): Promise<void> => {
+    // The tasks of a shared Lambda have one bundle, uploaded once under the
+    // Lambda's name; its prefix can never meet a task's `lambdas/<task>/`.
+    const objects = new Map(input.bundles.map((bundle): [string, CloudTaskBundle] => [
+      bundle.sharedLambda ? `shared-lambdas/${bundle.lambdaName}/bundle.js` : `lambdas/${bundle.name}/bundle.js`,
+      bundle,
+    ]));
+    await forEachBounded([...objects], UPLOAD_CONCURRENCY, async ([key, bundle]): Promise<void> => {
       // `bundle.bundle` is a single self-contained JavaScript file produced by
       // esbuild (see BundleBuilder), the source artifact for a user task
       // Lambda. It is NOT a ZIP: the SDK only produces the source artifact, the
@@ -154,7 +177,6 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       // platform's deploy inflates gzip, which its upload credentials say,
       // the bytes travel gzip and the deploy inflates them by their magic
       // bytes; the manifest's hash stays over the raw bundle either way.
-      const key = `lambdas/${bundle.name}/bundle.js`;
       const body = compress
         ? await gzipAsync(bundle.bundle, { level: BUNDLE_GZIP_LEVEL })
         : bundle.bundle;
@@ -183,7 +205,7 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
 
     debugLog('Deploy manifest uploaded', {
       bucketName: input.credentials.bucketName,
-      bundleCount: input.bundles.length,
+      bundleCount: objects.size,
       functionCount: manifest.tasks.length,
       taskCount: manifest.tasks.length,
       storeCount: manifest.stores.length,
@@ -191,6 +213,7 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       chartNames: manifest.charts.map(chart => chart.name),
       ledgerNames: manifest.ledgers.map(ledger => ledger.name),
       fileStoreNames: manifest.files.map(store => store.name),
+      feedNames: manifest.feeds.map(feed => feed.name),
       functionNames: manifest.tasks.map(task => task.name),
       manifestEtag: manifestUpload.ETag ?? '',
     });
@@ -202,6 +225,16 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
     }
 
     return { manifestEtag: manifestUpload.ETag };
+  }
+
+  private descriptorOf(bundle: CloudTaskBundle, tasks: UploadDeployArtifactsInput['tasks']): UploadDeployArtifactsInput['tasks'][number] {
+    const descriptor = tasks.find((task) => task.name === bundle.name);
+    if (!descriptor) {
+      throw new WaldeSystemError(`No descriptor entry matches the pushed bundle "${bundle.name}"`, undefined, {
+        bundleName: bundle.name,
+      });
+    }
+    return descriptor;
   }
 
   private createS3Client(credentials: DeployBucketCredentials): S3Client {

@@ -22,10 +22,12 @@ import type {
   IUserPoolIdentityProvider,
 } from '@/sdk/domain/ports/out/user-pool-identity-provider';
 import type { IUserPoolManifestReader } from '@/sdk/domain/ports/out/user-pool-manifest-reader';
-import type {
-  AuthenticatedPoolSession,
-  IUserPoolSession,
-  ResolvedSessionTokens,
+import {
+  ANY_TOKEN_AGE_MS,
+  type AuthenticatedPoolSession,
+  type IUserPoolSession,
+  type ResolveTokensOptions,
+  type ResolvedSessionTokens,
 } from '@/sdk/domain/ports/out/user-pool-session';
 
 export const AUTH_REFRESH_WINDOW_MS = 5 * 60 * 1000;
@@ -118,13 +120,15 @@ export class UserPoolSession implements IUserPoolSession {
 
   /**
    * Resolves the current session tokens (`{ idToken, accessToken }`), refreshing
-   * inside the lock when expiry is within 5 minutes. Returns `ok(none())` when
+   * inside the lock when expiry is within 5 minutes or the ID token was issued
+   * longer than `maxAgeMs` ago. Returns `ok(none())` when
    * no session is stored or when the refresh token was rejected (after clearing
    * the stored session and notifying listeners). Network failures keep the
-   * stored session and propagate the `WaldeNetworkError`.
+   * stored session and propagate the `WaldeNetworkError`, except to a caller
+   * that set an age: it gets the stored token while that is valid.
    */
-  async resolveTokens(): Promise<Result<Option<SessionTokenPair>, WaldeError>> {
-    const resolved = await this.resolveStoredSession({ rejectAsError: false });
+  async resolveTokens(options: ResolveTokensOptions): Promise<Result<Option<SessionTokenPair>, WaldeError>> {
+    const resolved = await this.resolveStoredSession({ rejectAsError: false, maxAgeMs: options.maxAgeMs });
     if (resolved.isErr()) {
       return err(resolved.error);
     }
@@ -144,7 +148,7 @@ export class UserPoolSession implements IUserPoolSession {
    * Resolves the current signed-in `WaldeUser` (used by `session().resolve()`).
    */
   async resolveUser<P extends string>(): Promise<Result<Option<WaldeUser<P>>, WaldeError>> {
-    const resolved = await this.resolveStoredSession({ rejectAsError: false });
+    const resolved = await this.resolveStoredSession({ rejectAsError: false, maxAgeMs: ANY_TOKEN_AGE_MS });
     if (resolved.isErr()) {
       return err(resolved.error);
     }
@@ -170,7 +174,7 @@ export class UserPoolSession implements IUserPoolSession {
    * a stored session's refresh token was rejected.
    */
   async requireAuthenticatedSession(): Promise<Result<AuthenticatedPoolSession, WaldeError>> {
-    const resolved = await this.resolveStoredSession({ rejectAsError: true });
+    const resolved = await this.resolveStoredSession({ rejectAsError: true, maxAgeMs: ANY_TOKEN_AGE_MS });
     if (resolved.isErr()) {
       return err(resolved.error);
     }
@@ -252,6 +256,7 @@ export class UserPoolSession implements IUserPoolSession {
 
   private async resolveStoredSession(options: {
     readonly rejectAsError: boolean;
+    readonly maxAgeMs: number;
   }): Promise<
     Result<Option<{ readonly pool: UserPoolConfig; readonly session: StoredAuthSessionV1 }>, WaldeError>
   > {
@@ -265,7 +270,7 @@ export class UserPoolSession implements IUserPoolSession {
       return ok(none());
     }
 
-    if (!this.needsRefresh(stored)) {
+    if (!this.needsRefresh(stored) && !this.isOlderThan(stored, options.maxAgeMs)) {
       return ok(some({ pool, session: stored }));
     }
 
@@ -275,7 +280,9 @@ export class UserPoolSession implements IUserPoolSession {
       if (current === null) {
         return ok(none());
       }
-      if (!this.needsRefresh(current)) {
+      // A token that changed while this waited for the lock was refreshed by another caller.
+      const refreshedMeanwhile = current.idToken !== stored.idToken;
+      if (!this.needsRefresh(current) && (refreshedMeanwhile || !this.isOlderThan(current, options.maxAgeMs))) {
         return ok(some({ pool, session: current }));
       }
 
@@ -304,6 +311,9 @@ export class UserPoolSession implements IUserPoolSession {
             return err(error);
           }
           return ok(none());
+        }
+        if (latest !== null && options.maxAgeMs !== ANY_TOKEN_AGE_MS && latest.expiresAt > this.params.clock.nowMs()) {
+          return ok(some({ pool, session: latest }));
         }
         return err(error);
       }
@@ -410,6 +420,30 @@ export class UserPoolSession implements IUserPoolSession {
 
   private needsRefresh(session: StoredAuthSessionV1): boolean {
     return session.expiresAt - this.params.clock.nowMs() <= AUTH_REFRESH_WINDOW_MS;
+  }
+
+  /**
+   * Whether the ID token was issued longer than `maxAgeMs` ago. The moment it
+   * was issued is `expiresAt` less the token's own lifetime, both of this
+   * device's clock, so a clock that is wrong does not matter. A token that
+   * does not tell its lifetime counts as old.
+   */
+  private isOlderThan(session: StoredAuthSessionV1, maxAgeMs: number): boolean {
+    if (maxAgeMs === ANY_TOKEN_AGE_MS) {
+      return false;
+    }
+    let claims: Readonly<Record<string, unknown>>;
+    try {
+      claims = this.params.userMapper.decodeClaims(session.idToken);
+    } catch {
+      return true;
+    }
+    const { iat, exp } = claims;
+    if (typeof iat !== 'number' || typeof exp !== 'number') {
+      return true;
+    }
+    const issuedAt = session.expiresAt - (exp - iat) * 1000;
+    return this.params.clock.nowMs() - issuedAt > maxAgeMs;
   }
 
   private peekPoolConfig(): UserPoolConfig | null {
@@ -581,7 +615,7 @@ export class UserPoolSession implements IUserPoolSession {
     if (this.listeners.size === 0) {
       return;
     }
-    const result = await this.resolveStoredSession({ rejectAsError: false });
+    const result = await this.resolveStoredSession({ rejectAsError: false, maxAgeMs: ANY_TOKEN_AGE_MS });
     if (this.listeners.size === 0) {
       return;
     }

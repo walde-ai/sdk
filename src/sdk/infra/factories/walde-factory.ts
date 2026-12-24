@@ -23,6 +23,7 @@ import { StartSessionMfaSetup } from '@/sdk/domain/interactors/auth/start-sessio
 import type { IAuthRefreshLock } from '@/sdk/domain/ports/out/auth-refresh-lock';
 import type { IAuthSessionStore } from '@/sdk/domain/ports/out/auth-session-store';
 import type { WaldeAuthStorage } from '@/sdk/domain/ports/out/auth-storage';
+import type { ICloudApiPathSource } from '@/sdk/domain/ports/out/cloud-api-path-source';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import type { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
 import { FetchOAuthTokenExchanger } from '../adapters/auth/fetch-oauth-token-exchanger';
@@ -34,6 +35,7 @@ import {
   type StorageEventTargetLike,
 } from '../adapters/auth/local-storage-auth-session-store';
 import { MemoryAuthSessionStore } from '../adapters/auth/memory-auth-session-store';
+import { ManifestCloudApiPathSource } from '../adapters/manifest-cloud-api-path-source';
 import { SessionCloudApiTokenSource } from '../adapters/auth/session-cloud-api-token-source';
 import {
   SessionStorageOAuthTransactionStore,
@@ -49,6 +51,7 @@ import {
 } from '../adapters/auth/web-locks-auth-refresh-lock';
 import { FrontendHttpClient } from '../adapters/frontend-http-client';
 import { FrontendSiteOriginSource } from '../adapters/frontend-site-origin-source';
+import { FeedSessionFactory } from './feed-session-factory';
 import type { AuthDependencies } from '../futures/auth-dependencies';
 import { WaldeFuture } from '../futures/walde-future';
 import { FrontendContentDtoMapper } from '../mappers/dto/frontend-content-dto-mapper';
@@ -145,7 +148,12 @@ function buildAuthDependencies(
   siteOrigin: SiteOriginSource,
   cloudHttpClient: FrontendHttpClient,
   authStorage: WaldeAuthStorage | undefined,
-): { readonly authDependencies: AuthDependencies; readonly cloudApiTokenSource: ICloudApiTokenSource } {
+): {
+  readonly authDependencies: AuthDependencies;
+  readonly cloudApiTokenSource: ICloudApiTokenSource;
+  readonly cloudApiPathSource: ICloudApiPathSource;
+  readonly mayHoldSession: () => boolean;
+} {
   const { sessionStore, mayHoldSession } = resolveSessionStore(authStorage);
   const refreshLock = resolveRefreshLock();
   const clock = new SystemClock();
@@ -204,7 +212,7 @@ function buildAuthDependencies(
     mayHoldSession,
   );
 
-  return { authDependencies, cloudApiTokenSource };
+  return { authDependencies, cloudApiTokenSource, cloudApiPathSource: new ManifestCloudApiPathSource(manifestReader), mayHoldSession };
 }
 
 /**
@@ -222,11 +230,18 @@ export class WaldeFactory {
     const manifestMapper = new ManifestDtoMapper();
     const contentMapper = new FrontendContentDtoMapper();
     const siteOrigin = new FrontendSiteOriginSource(siteBaseUrl);
-    const { authDependencies, cloudApiTokenSource } = buildAuthDependencies(
+    const { authDependencies, cloudApiTokenSource, cloudApiPathSource, mayHoldSession } = buildAuthDependencies(
       siteOrigin,
       cloudHttpClient,
       config?.authStorage,
     );
+
+    const feedSessions = new FeedSessionFactory({
+      siteBaseUrl,
+      resolveSessionTokens: authDependencies.resolveSessionTokens,
+      sessionRegistry: authDependencies.sessionRegistry,
+      mayHoldSession,
+    });
 
     return new WaldeFuture(
       httpClient,
@@ -236,11 +251,13 @@ export class WaldeFactory {
       siteOrigin,
       authDependencies,
       cloudApiTokenSource,
+      cloudApiPathSource,
       {
         siteOrigin: siteBaseUrl,
         transport: new FetchFilesUploadTransport((input, init) => fetch(input, init)),
         now: (): Date => new Date(),
       },
+      () => feedSessions.shared(),
     );
   }
 

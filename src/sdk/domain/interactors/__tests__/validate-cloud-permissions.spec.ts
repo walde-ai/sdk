@@ -165,4 +165,23 @@ describe('validateCloudPermissions', () => {
     expect(() => grant([])).toThrow('grants the file store "invoices" with no capability');
     expect(() => grant(['delete'])).toThrow('grants unknown capability "delete" on the file store "invoices"; available capabilities are read, write.');
   });
+
+  it('accepts a grant of a defined feed, and refuses an undefined one, no capability, or an unknown capability', () => {
+    const grant = (capabilities: unknown[], name = 'order-status'): unknown =>
+      validateCloudPermissions(
+        STORES,
+        [{ name: 'alpha-api', file: '/project/src/apis/alpha-api.ts', permissions: [{ kind: 'feed', name, capabilities: capabilities as never }] }],
+        USER_POOLS,
+        [],
+        [],
+        [],
+        [{ name: 'order-status' }],
+      );
+    expect(() => grant(['publish'])).not.toThrow();
+    expect(() => grant(['publish'], 'stock')).toThrow(
+      'The Cloud API file "/project/src/apis/alpha-api.ts" grants the feed "stock", which the feeds directory does not define. Create dev/cloud/src/feeds/stock.ts or remove the grant.',
+    );
+    expect(() => grant([])).toThrow('grants the feed "order-status" with no capability');
+    expect(() => grant(['read'])).toThrow('grants unknown capability "read" on the feed "order-status"; available capabilities are publish.');
+  });
 });

@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
+
 
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { WaldeGrant } from '../grant/walde-grant';
 import { WaldeGrantSet } from '../grant/walde-grant-set';
 import { WaldeStore } from '../store';
 import { WaldeFiles } from '../files';
+import { WaldeFeed } from '../feed';
+import { WaldeAuth } from '../auth-rule';
+import { WaldeInput } from '../task-input';
 
 class LeadsStore extends WaldeStore {}
 class NotesStore extends WaldeStore {}
@@ -144,5 +149,17 @@ describe('WaldeGrantSet.fromPermissions', () => {
   it('refuses a file store grant with no capability', () => {
     class ContractScans extends WaldeFiles {}
     expect(() => WaldeGrantSet.fromPermissions([ContractScans.grant()], 'ScanUpload')).toThrow(WaldeConfigurationError);
+  });
+
+  it('reads a feed grant, and refuses one with no capability', () => {
+    class OrderStatus extends WaldeFeed {
+      readonly params = WaldeInput.none();
+      readonly message = z.object({ status: z.string() });
+      readonly auth = WaldeAuth.public();
+    }
+    const set = WaldeGrantSet.fromPermissions([OrderStatus.grant().publish()], 'ShipOrder');
+    expect(set.covers(OrderStatus, 'publish')).toBe(true);
+    expect(set.entries()).toEqual([{ kind: 'feed', name: 'order-status', capabilities: ['publish'] }]);
+    expect(() => WaldeGrantSet.fromPermissions([OrderStatus.grant()], 'ShipOrder')).toThrow(WaldeConfigurationError);
   });
 });

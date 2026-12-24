@@ -26,9 +26,16 @@ export function renderIssuePath(issue: WaldeInputIssue): string {
  * count of the omitted ones.
  */
 export function formatIssueList(issues: ReadonlyArray<WaldeInputIssue>): string {
-  const rendered = issues
-    .slice(0, MAX_RENDERED_ISSUES)
-    .map((issue) => `${renderIssuePath(issue)} (${issue.message})`);
+  return joinIssues(issues, (issue) => `${renderIssuePath(issue)} (${issue.message})`);
+}
+
+/** The same list written `<field path>: <issue message>`, the form a model reads. */
+export function formatIssueSentence(issues: ReadonlyArray<WaldeInputIssue>): string {
+  return joinIssues(issues, (issue) => `${renderIssuePath(issue)}: ${issue.message}`);
+}
+
+function joinIssues(issues: ReadonlyArray<WaldeInputIssue>, render: (issue: WaldeInputIssue) => string): string {
+  const rendered = issues.slice(0, MAX_RENDERED_ISSUES).map(render);
   const omittedCount = issues.length - Math.min(issues.length, MAX_RENDERED_ISSUES);
   const omissionSuffix = omittedCount > 0 ? `; +${omittedCount} more issues` : '';
   return `${rendered.join('; ')}${omissionSuffix}`;

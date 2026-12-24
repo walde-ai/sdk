@@ -7,6 +7,7 @@ import { ManifestDtoMapper } from '@/sdk/infra/mappers/dto/manifest-dto-mapper';
 import { FrontendContentDtoMapper } from '@/sdk/infra/mappers/dto/frontend-content-dto-mapper';
 import { AssetKeySource, assetKeyOf } from '@/sdk/domain/entities/asset-preview';
 import type { DefaultUserPoolName, UserPoolName } from '@/sdk/domain/entities/user-pool-auth-types';
+import type { ICloudApiPathSource } from '@/sdk/domain/ports/out/cloud-api-path-source';
 import type { ICloudApiTokenSource } from '@/sdk/domain/ports/out/cloud-api-token-source';
 import { SiteOriginSource } from '@/sdk/domain/ports/out/site-origin-source';
 import { AssetManifestFuture } from './asset-manifest-future';
@@ -21,6 +22,11 @@ import { FrontendFilesFuture } from './frontend-files-future';
 import type { WaldeFilesAddressOf } from './frontend-files-future';
 import { FrontendFilesUploader } from './frontend-files-upload-future';
 import type { FrontendFilesUploadDependencies } from './frontend-files-upload-future';
+import { feedParamsProblem, type FeedParams } from '@/sdk/domain/entities/feed-address';
+import type { WaldeFeedMessage, WaldeFeedName, WaldeNamedFeedParamsArgument } from '@/sdk/domain/entities/feeds-registry';
+import { WaldeValidationError } from '@/sdk/domain/errors';
+import type { FeedSession } from '@/sdk/domain/interactors/feeds/feed-session';
+import { FrontendFeed } from './frontend-feed';
 
 /** What `walde.files(...)` needs: the configured site origin, read with no I/O, and the upload's transport and clock. */
 export interface FrontendFilesDependencies extends FrontendFilesUploadDependencies {
@@ -39,7 +45,10 @@ export class WaldeFuture extends Future<WaldeFuture, never> {
     private readonly siteOrigin: SiteOriginSource,
     private readonly authDependencies: AuthDependencies,
     private readonly cloudApiTokenSource: ICloudApiTokenSource,
-    private readonly filesDependencies: FrontendFilesDependencies
+    private readonly cloudApiPathSource: ICloudApiPathSource,
+    private readonly filesDependencies: FrontendFilesDependencies,
+    /** The page's one feed session, made at the first subscription. */
+    private readonly feedSession: () => FeedSession,
   ) {
     super({ parent: undefined as never });
   }
@@ -109,12 +118,32 @@ export class WaldeFuture extends Future<WaldeFuture, never> {
   }
 
   /**
+   * One stream of a feed of the site: `feed('<name>')`, with the parameters
+   * the feed declares as the second argument when it has any. It makes no
+   * request; `.subscribe(listener)` starts to listen. The names come from
+   * the generated `WaldeFeedsRegistry`. It throws `WaldeValidationError` for
+   * parameters no stream can be named with.
+   */
+  feed<TName extends WaldeFeedName>(name: TName, ...params: WaldeNamedFeedParamsArgument<TName>): FrontendFeed<WaldeFeedMessage<TName>> {
+    const given = (params as readonly [FeedParams?])[0] ?? {};
+    const problem = feedParamsProblem(given);
+    if (problem !== null) {
+      throw new WaldeValidationError(`The feed "${name}" cannot be named with these parameters: ${problem}.`, { feed: name });
+    }
+    return new FrontendFeed<WaldeFeedMessage<TName>>(this.feedSession, {
+      feed: name,
+      params: { ...given },
+      listeners: { onSync: null, onState: null, onError: null },
+    });
+  }
+
+  /**
    * Access user-defined cloud API endpoints.
    * Returns a CloudFuture whose api() method exposes all APIs registered
    * via WaldeApiRegistry.
    */
   cloud(): CloudFuture {
-    return new CloudFuture(this.cloudHttpClient, this.cloudApiTokenSource);
+    return new CloudFuture(this.cloudHttpClient, this.cloudApiTokenSource, this.cloudApiPathSource);
   }
 
   /**

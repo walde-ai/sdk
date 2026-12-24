@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { FileSystemScaffoldingRepo } from '@/sdk/infra/adapters/filesystem/file-system-scaffolding-repo';
 import { writeUserPoolRegistries } from '../workspace/render-user-pool-registries';
+import { writeFeedsRegistries } from '../workspace/render-feeds-registries';
 import { ScaffoldFiles } from '../workspace/scaffold-files';
 import { ScaffoldProjectWorkspace } from '../workspace/scaffold-project-workspace';
 import { ScaffoldTask } from '../workspace/scaffold-task';
@@ -65,11 +66,16 @@ describe('the UI API registry imports', () => {
     expect(UI_REGISTRY_CLOUD_IMPORT_PREFIX).toBe('../../../cloud/src');
   });
 
-  it('resolve against the workspace for tasks, user pools, preset APIs and file stores', async () => {
+  it('resolve against the workspace for tasks, user pools, preset APIs, file stores and feeds', async () => {
     expect((await new ScaffoldProjectWorkspace(repo).execute({ targetPath: workspaceDir })).isOk()).toBe(true);
     expect((await new ScaffoldTask(repo).execute({ name: 'ContactForm', kind: 'api', targetPath: workspaceDir })).isOk()).toBe(true);
     expect((await new ScaffoldUserPool(repo).execute({ name: 'Users', targetPath: workspaceDir, default: true })).isOk()).toBe(true);
     expect((await new ScaffoldFiles(repo).execute({ name: 'Avatars', targetPath: workspaceDir, access: 'public', accept: ['image/png'] })).isOk()).toBe(true);
+
+    const feedFile = path.join(workspaceDir, 'dev/cloud/src/feeds/announcements.ts');
+    fs.mkdirSync(path.dirname(feedFile), { recursive: true });
+    fs.writeFileSync(feedFile, 'export class Announcements {}\n', 'utf8');
+    await writeFeedsRegistries({ scaffoldingRepo: repo, targetPath: workspaceDir, feeds: [{ name: 'announcements', className: 'Announcements' }] });
 
     // A preset's pool and APIs, as `walde dev` and the push render them
     // from the descriptor; the preset file itself is what they import.
@@ -94,6 +100,7 @@ describe('the UI API registry imports', () => {
       '../../../cloud/src/user-pools/users',
       '../../../cloud/src/presets/auth',
       '../../../cloud/src/files/avatars',
+      '../../../cloud/src/feeds/announcements',
     ]));
     expect(unresolvedImports(registry)).toEqual([]);
   });

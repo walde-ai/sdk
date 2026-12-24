@@ -76,9 +76,9 @@ export interface UsageSummary {
 }
 
 /** The platform categories a project's statement can carry, as the meter categories name them. */
-export type UsagePlatformCategory = 'storage' | 'egress' | 'apiCompute' | 'storeStorage' | 'storeRequests' | 'ledgerEntries' | 'project';
+export type UsagePlatformCategory = 'storage' | 'egress' | 'apiCompute' | 'containerCompute' | 'storeStorage' | 'storeRequests' | 'ledgerEntries' | 'feeds' | 'project';
 
-/** A unit map: unit name → native integer quantity (`bytes`, `months`, `requests`, `megabyteMilliseconds`, `readUnits`, `writeUnits`, `entries`). */
+/** A unit map: unit name → native integer quantity (`bytes`, `months`, `requests`, `megabyteMilliseconds`, `vcpuMinutes`, `memoryGigabyteMinutes`, `diskGigabyteMinutes`, `readUnits`, `writeUnits`, `entries`, `operations`, `connectionMinutes`). */
 export type UsageQuantities = Readonly<Record<string, number>>;
 
 /** One agent's priced credits in the requested range — inference and compute summed. */
@@ -111,6 +111,17 @@ export interface UsageProjectLine {
   readonly overageMicroCredits: number;
 }
 
+/** What one workflow of one project cost in the requested range, all its stages together. */
+export interface UsageWorkflowLine {
+  /** Empty when no project claims the workflow's site. */
+  readonly projectId: string;
+  /** Empty when the project cannot be resolved. */
+  readonly projectName: string;
+  readonly workflow: string;
+  /** Model and compute cost at full price, before the plan's allowances. */
+  readonly microCredits: number;
+}
+
 /** The statement of a day range — what the breakdown read answers. */
 export interface UsageBreakdown {
   /** The clamped range, echoed by the server. */
@@ -118,6 +129,8 @@ export interface UsageBreakdown {
   readonly toDt: string;
   readonly agents: readonly UsageAgentLine[];
   readonly projects: readonly UsageProjectLine[];
+  /** The most expensive first. The same usage is part of `agents` and `projects`, so `totalMicroCredits` leaves it out. */
+  readonly workflows: readonly UsageWorkflowLine[];
   /** What the range cost: the agents' credits beyond the plan's allowances plus the project overages; never the summary's wallet figures. */
   readonly totalMicroCredits: number;
 }

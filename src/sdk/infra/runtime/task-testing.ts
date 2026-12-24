@@ -1,12 +1,15 @@
 import type { WaldeCloudEvent } from '@/sdk/domain/entities/walde-cloud-event';
 import type { ITaskLogger, TaskContext, TaskKind } from '@/sdk/domain/entities/task-context';
-import type { BaseTriggerSource, EventTriggerSource, ScheduleTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
+import { CLOUD_API_URL_PREFIX } from '@/sdk/domain/entities/cloud-api-path';
+import { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
+import type { BaseTriggerSource, EventTriggerSource, HttpApiTriggerSource, ScheduleTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
 import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
 import type { IInvocationAdapter, InvocationCompletionParams, InvocationDecodeResult } from '@/sdk/domain/ports/in/invocation-adapter';
 import { OPEN_TASK_CALLER_GATE, type ITaskCallerGate } from '@/sdk/domain/ports/out/task-caller-gate';
 import type { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import type { WaldeTask } from '@/sdk/domain/entities/task';
+import { nodeDeclaredEnvironmentProvider } from './node-declared-environment-provider';
 import { nodeTaskContextProvider } from './node-task-context-provider';
 import { TaskRuntime } from './task-runtime';
 import type { RuntimeTaskInstance, TaskRuntimeDependencies } from './task-runtime';
@@ -252,6 +255,7 @@ function runtimeOf<TOutput, TSource extends BaseTriggerSource<string, unknown>>(
     // once the input schema accepted the input, with the parsed value on the
     // source: `this.context` inside the Task reads exactly what a Lambda would.
     contextProvider: nodeTaskContextProvider,
+    declaredEnvironmentProvider: nodeDeclaredEnvironmentProvider,
     callerGate: params.callerGate ?? OPEN_TASK_CALLER_GATE,
     loggerFactory: () => params.context.logger,
     cloudFactory: () => params.context.cloud,
@@ -323,6 +327,63 @@ export function simulateSchedule<TInput = undefined>(
       executionId: `test-schedule-${params.triggerId}`,
       occurredAt: scheduledTime,
     }),
+  };
+}
+
+/** What `simulateRawRequest` needs: the method and the body, and optionally the query, the headers, the task's name and its path. */
+export interface SimulateRawRequestParams {
+  readonly method: 'GET' | 'POST';
+  /** The body as sent: a string is encoded as UTF-8. */
+  readonly body: string | Uint8Array;
+  /** The query string without `?`; empty when omitted. */
+  readonly query?: string;
+  /** The headers in any letter case; none when omitted. */
+  readonly headers?: Readonly<Record<string, string>>;
+  /** The name the API is deployed under; `task` when omitted. */
+  readonly taskName?: string;
+  /** The `path` the API declares, such as `webhooks/stripe`; the task's name when omitted. */
+  readonly path?: string;
+}
+
+/**
+ * The parameters `invokeTask` needs for one request to an API that declares
+ * `WaldeInput.rawRequest()`:
+ *
+ * ```ts
+ * const outcome = await invokeTask(new StripeWebhook(), simulateRawRequest({
+ *   method: 'POST',
+ *   body,
+ *   headers: { 'Stripe-Signature': signForTest(body) },
+ * }));
+ * ```
+ */
+export function simulateRawRequest(
+  params: SimulateRawRequestParams,
+): Pick<InvokeTaskParams<HttpApiTriggerSource>, 'context' | 'input'> {
+  const taskName = params.taskName ?? 'task';
+  const input = new WaldeRawRequest({
+    method: params.method,
+    path: `${CLOUD_API_URL_PREFIX}${params.path ?? taskName}`,
+    query: params.query ?? '',
+    headers: params.headers ?? {},
+    body: typeof params.body === 'string' ? new TextEncoder().encode(params.body) : params.body,
+  });
+  const userAgent = input.header('user-agent');
+  return {
+    context: createTaskContext<HttpApiTriggerSource>({
+      taskName,
+      taskKind: 'api',
+      source: {
+        kind: 'http-api',
+        method: input.method,
+        path: input.path,
+        requestId: 'test-request',
+        sourceIp: '127.0.0.1',
+        userAgent: userAgent.isSome() ? userAgent.value : '',
+      },
+      executionId: 'test-request',
+    }),
+    input,
   };
 }
 

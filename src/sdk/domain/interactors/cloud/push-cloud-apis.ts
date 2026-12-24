@@ -1,3 +1,4 @@
+import type { CloudLambdaNames } from '@/sdk/domain/entities/shared-lambda';
 import type { CloudApiDeployResult } from '@/sdk/domain/entities/cloud-api-deploy-result';
 import { WaldeError } from '@/sdk/domain/errors';
 import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
@@ -5,6 +6,7 @@ import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/de
 import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
+import type { FindUndeclaredEnvironmentReads } from '@/sdk/domain/interactors/cloud/find-undeclared-environment-reads';
 import type { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import type { Result } from '@/std';
 import type { AwaitCloudDeployOutcome } from './await-cloud-deploy-outcome';
@@ -23,6 +25,8 @@ export interface PushCloudApisInput {
    * project's modules are evaluated from.
    */
   storesDirectoryPath: string;
+  /** The project's root: the directory the reported files are named from. */
+  projectRootPath: string;
 }
 
 /**
@@ -41,6 +45,8 @@ export class PushCloudApis {
     deployTrigger: ICloudApiDeployTrigger,
     deployOutcome: AwaitCloudDeployOutcome,
     descriptorReader: ReadCloudDescriptor,
+    undeclaredReadsFinder: FindUndeclaredEnvironmentReads,
+    lambdaNamesOf: (siteId: string) => CloudLambdaNames,
     siteEnvironmentRepo?: SiteEnvironmentRepository,
   ) {
     this.push = new PushCloudTasks(
@@ -50,6 +56,8 @@ export class PushCloudApis {
       deployTrigger,
       deployOutcome,
       descriptorReader,
+      undeclaredReadsFinder,
+      lambdaNamesOf,
       siteEnvironmentRepo,
     );
   }
@@ -61,6 +69,7 @@ export class PushCloudApis {
       storeFilePaths: input.storeFilePaths,
       userPoolFilePaths: input.userPoolFilePaths,
       storesDirectoryPath: input.storesDirectoryPath,
+      projectRootPath: input.projectRootPath,
     });
   }
 }

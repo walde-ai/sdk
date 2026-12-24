@@ -14,8 +14,10 @@ interface UsageSummaryApiData extends Omit<UsageSummary, 'planName'> {
 }
 
 /** The wire breakdown: the SDK entity plus the dated contract's version stamp. */
-interface UsageBreakdownApiData extends UsageBreakdown {
+interface UsageBreakdownApiData extends Omit<UsageBreakdown, 'workflows'> {
   readonly apiVersion: string;
+  /** Added by the `2026-12-23` contract; absent from the earlier ones. */
+  readonly workflows?: UsageBreakdown['workflows'];
 }
 
 /**
@@ -54,9 +56,12 @@ export class HttpUsageRepository implements UsageRepository {
     return { ...summary, planName: typeof planName === 'string' ? planName : '' };
   }
 
-  /** Passes the wire payload through, dropping only the version stamp. */
+  /**
+   * Passes the wire payload through, dropping only the version stamp. An answer
+   * from before `2026-12-23` has no `workflows` and reads with none.
+   */
   private mapBreakdownData(data: UsageBreakdownApiData): UsageBreakdown {
-    const { apiVersion: _apiVersion, ...breakdown } = data;
-    return breakdown;
+    const { apiVersion: _apiVersion, workflows, ...breakdown } = data;
+    return { ...breakdown, workflows: Array.isArray(workflows) ? workflows : [] };
   }
 }

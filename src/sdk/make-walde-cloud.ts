@@ -1,3 +1,5 @@
+import { randomUUID } from 'crypto';
+
 import { SNSClient } from '@aws-sdk/client-sns';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { bindApiCallerReader } from '@/sdk/domain/entities/api-caller-slot';
@@ -38,6 +40,9 @@ import { WaldeHandlerCloud } from '@/sdk/infra/futures/walde-handler-cloud';
 import type { ITaskLogger } from '@/sdk/domain/entities/task-context';
 import type { IFilesEngineFactory } from '@/sdk/domain/ports/out/files-engine';
 import type { IFilesTargetSigner } from '@/sdk/domain/ports/out/files-target-signer';
+import type { IFeedPublisherFactory } from '@/sdk/domain/ports/out/feed-publisher';
+import { AppSyncFeedPublisherFactory } from '@/sdk/infra/adapters/feeds/appsync-feed-publisher-factory';
+import { SigV4FeedRequestSigner, loadSigV4Modules } from '@/sdk/infra/adapters/feeds/feed-request-signer';
 import { S3FilesEngineFactory, loadS3FilesClientModule } from '@/sdk/infra/adapters/files/s3-files-engine-factory';
 import { S3FilesTargetSigner, loadS3PresignModule, loadS3PresignedPostModule } from '@/sdk/infra/adapters/files/s3-files-target-signer';
 import { StsFilesSignerSessionProvider, loadStsFilesClientModule } from '@/sdk/infra/adapters/files/sts-files-signer-session-provider';
@@ -189,9 +194,35 @@ export function resetDefaultWaldeFilesTargetSigner(): void {
   defaultFilesTargetSigner = createDeployedFilesTargetSigner();
 }
 
+function createDeployedFeedPublisherFactory(): IFeedPublisherFactory {
+  return new AppSyncFeedPublisherFactory({
+    readEnvironment: readProcessEnvironment,
+    signer: new SigV4FeedRequestSigner({ readEnvironment: readProcessEnvironment, loadModules: loadSigV4Modules }),
+    fetch: (input, init) => globalThis.fetch(input, init),
+    now: systemClock,
+    random: () => Math.random(),
+    sleep: (ms) => new Promise<void>((resolve) => { setTimeout(resolve, ms); }),
+  });
+}
+
+let defaultFeedPublisherFactory: IFeedPublisherFactory = createDeployedFeedPublisherFactory();
+
+/**
+ * Composition seam for what carries a feed's messages: the site's Event API
+ * in a deployed Lambda, the broker of the process under `walde dev`, which
+ * installs it before any handler module loads. Package-internal.
+ */
+export function setDefaultWaldeFeedPublisherFactory(factory: IFeedPublisherFactory): void {
+  defaultFeedPublisherFactory = factory;
+}
+
+export function resetDefaultWaldeFeedPublisherFactory(): void {
+  defaultFeedPublisherFactory = createDeployedFeedPublisherFactory();
+}
+
 /**
  * The logger of the invocation in progress, which the file store signer
- * logs its session through. A handler cloud used outside any invocation
+ * logs its session through and a feed its failed publications. A handler cloud used outside any invocation
  * (a script, a unit test) logs through a logger bound to its handler.
  */
 function invocationLogger(grants: WaldeGrantSet): ITaskLogger {
@@ -217,6 +248,9 @@ bindWaldeHandlerCloudFactory({
       userPoolAdminEngineFactory: (): IUserPoolAdminEngineFactory => defaultUserPoolAdminEngineFactory,
       filesEngineFactory: (): IFilesEngineFactory => defaultFilesEngineFactory,
       filesTargetSigner: (): IFilesTargetSigner => defaultFilesTargetSigner,
+      feedPublisherFactory: (): IFeedPublisherFactory => defaultFeedPublisherFactory,
+      now: systemClock,
+      newId: randomUUID,
       logger: (): ITaskLogger => invocationLogger(grants),
     }),
 });

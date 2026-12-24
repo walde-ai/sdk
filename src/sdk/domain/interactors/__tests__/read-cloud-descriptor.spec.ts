@@ -231,6 +231,21 @@ describe('ReadCloudDescriptor', () => {
     await expect(new ReadCloudDescriptor(several).execute(INPUT)).rejects.toThrow(/"http-api", "http-api"/);
   });
 
+  it('refuses two APIs whose paths cannot live together, naming both files, and accepts the rest (#2045)', async () => {
+    const at = (name: string, declaredPath: string): CloudTaskDescriptor =>
+      apiTask(name, { declaredPath, triggers: [{ kind: 'http-api', routeName: declaredPath }] });
+    const read = (...tasks: CloudTaskDescriptor[]): Promise<unknown> => new ReadCloudDescriptor(new CapturingRunner(outputWith(tasks))).execute(INPUT);
+    const [contact, zeta] = [TASK_FILES['contact-form'], TASK_FILES['zeta-api']];
+
+    await expect(read(at('zeta-api', 'hooks/a'), at('contact-form', 'hooks/a')))
+      .rejects.toThrow(`The task files "${contact}" and "${zeta}" both declare the path "hooks/a"; give each API its own path.`);
+    for (const other of [apiTask('contact-form'), at('contact-form', 'forms/contact')]) {
+      await expect(read(at('zeta-api', 'contact-form'), other))
+        .rejects.toThrow(`The task file "${zeta}" declares the path "contact-form", which is the name of the API in "${contact}"; choose another path.`);
+    }
+    await expect(read(at('zeta-api', 'daily-digest'), at('contact-form', 'contact-form'), plainTask('daily-digest', [{ kind: 'event', id: 'on-lead', name: 'lead.created' }]))).resolves.toBeDefined();
+  });
+
   it('refuses an API task whose single trigger is not the HTTP one', async () => {
     const runner = new CapturingRunner(outputWith([{ ...apiTask('contact-form'), triggers: [{ kind: 'schedule' }] }]));
 
@@ -587,5 +602,116 @@ describe('ReadCloudDescriptor file stores', () => {
       [INVOICES],
     )));
     await expect(reader.execute(INPUT)).rejects.toThrow(/grants the file store "scans", which the files directory does not define\. Create dev\/cloud\/src\/files\/scans\.ts/);
+  });
+});
+
+describe('ReadCloudDescriptor tools', () => {
+  function toolNamed(fileName: string, permissions: CloudTaskDescriptor['permissions']): NonNullable<CloudDescriptorRunOutput['tools']>[number] {
+    return {
+      filePath: `/shop/dev/cloud/src/tools/${fileName}.ts`,
+      fileName,
+      toolName: fileName.replace('-', '_'),
+      className: 'Tool',
+      description: 'A tool.',
+      inputJsonSchema: { type: 'object' },
+      outputJsonSchema: {},
+      permissions,
+    };
+  }
+
+  it('keeps the definitions sorted by file name, and answers none when the runner predates them', async () => {
+    const [second, first] = [toolNamed('get-order', []), toolNamed('add-note', [])];
+    const descriptor = await new ReadCloudDescriptor(new CapturingRunner({ ...outputWith([]), tools: [second, first] })).execute(INPUT);
+    expect(descriptor.tools).toEqual([first, second]);
+    expect((await new ReadCloudDescriptor(new CapturingRunner(outputWith([]))).execute(INPUT)).tools).toEqual([]);
+  });
+
+  it('refuses a tool that grants a store the project does not define', async () => {
+    const tool = toolNamed('get-order', [{ kind: 'store', name: 'orders', capabilities: ['read'] }]);
+    const reader = new ReadCloudDescriptor(new CapturingRunner({ ...outputWith([]), stores: [], tools: [tool] }));
+    await expect(reader.execute(INPUT)).rejects.toThrow(/"dev\/cloud\/src\/tools\/get-order\.ts" grants the store "orders", which the stores directory does not define/);
+  });
+});
+
+describe('ReadCloudDescriptor skills', () => {
+  const SKILLS = '/shop/dev/cloud/src/skills';
+
+  function skillNamed(name: string): NonNullable<CloudDescriptorRunOutput['skills']>[number] {
+    return { filePath: `${SKILLS}/${name}.ts`, className: 'Skill', name, description: 'A skill.', text: 'Text.', files: [], toolNames: [] };
+  }
+
+  it('keeps the skills sorted by name and warns about a file no skill reads', async () => {
+    const runner = new CapturingRunner({ ...outputWith([]), skills: [skillNamed('refunds'), skillNamed('invoices')] });
+    const descriptor = await new ReadCloudDescriptor(runner).execute({
+      ...INPUT,
+      skillFilePaths: [`${SKILLS}/refunds.ts`, `${SKILLS}/invoices.ts`],
+      skillFolders: [{ path: `${SKILLS}/refunds`, filePaths: [`${SKILLS}/refunds/SKILL.md`, `${SKILLS}/refunds/notes.txt`] }],
+    });
+    expect(descriptor.skills.map((skill) => skill.name)).toEqual(['invoices', 'refunds']);
+    expect(descriptor.warnings).toEqual([
+      'dev/cloud/src/skills/refunds/notes.txt is not part of the skill. Only SKILL.md is read; declare longer texts in "files".',
+    ]);
+  });
+
+  it('refuses a folder without a class', async () => {
+    const reader = new ReadCloudDescriptor(new CapturingRunner(outputWith([])));
+    await expect(reader.execute({ ...INPUT, skillFolders: [{ path: `${SKILLS}/refunds`, filePaths: [] }] })).rejects.toThrow(
+      'dev/cloud/src/skills/refunds/SKILL.md: there is no dev/cloud/src/skills/refunds.ts beside this folder.',
+    );
+  });
+});
+
+describe('ReadCloudDescriptor directories the SDK of the project cannot read', () => {
+  it('warns about each, and holds the folders of the skills directory to no rule', async () => {
+    const runner = new CapturingRunner({ ...outputWith([], []), unreadDirectories: ['tools', 'skills'] });
+    const descriptor = await new ReadCloudDescriptor(runner).execute({
+      ...INPUT,
+      skillFolders: [{ path: '/shop/dev/cloud/src/skills/matching', filePaths: ['/shop/dev/cloud/src/skills/matching/score.ts'] }],
+    });
+    expect(descriptor.tools).toEqual([]);
+    expect(descriptor.skills).toEqual([]);
+    expect(descriptor.warnings).toEqual([
+      'dev/cloud/src/tools was not read: the @walde.ai/sdk installed in dev/cloud does not support tools. If this folder declares tools, update the package and push again.',
+      'dev/cloud/src/skills was not read: the @walde.ai/sdk installed in dev/cloud does not support skills. If this folder declares skills, update the package and push again.',
+    ]);
+  });
+});
+
+describe('ReadCloudDescriptor feeds', () => {
+  const ANNOUNCEMENTS = { name: 'announcements', auth: PUBLIC_CLOUD_API_AUTH_RULE, parameters: false, check: 'none' as const, permissions: [] };
+  const ORDER_STATUS = {
+    name: 'order-status',
+    auth: { mode: 'required' as const, branches: [{ pool: 'users', rule: 'signed-in' as const, values: [] }] },
+    parameters: true,
+    check: 'method' as const,
+    permissions: [{ kind: 'store', name: 'leads', capabilities: ['read'] }],
+  };
+  const read = async (tasks: CloudTaskDescriptor[], feeds: CloudDescriptorRunOutput['feeds']) =>
+    await new ReadCloudDescriptor(new CapturingRunner({ ...outputWith(tasks), feeds })).execute(INPUT);
+
+  it('returns the feeds sorted by name, with their grants, and lets a task grant one', async () => {
+    const task = apiTask('alpha-api', { permissions: [{ kind: 'feed', name: 'order-status', capabilities: ['publish'] }] });
+    expect((await read([task], [ORDER_STATUS, ANNOUNCEMENTS])).feeds).toEqual([ANNOUNCEMENTS, ORDER_STATUS]);
+  });
+
+  it('answers no feeds when the runner predates them', async () => {
+    expect((await read([], undefined)).feeds).toEqual([]);
+  });
+
+  it('refuses two feed files that name one feed', async () => {
+    await expect(read([], [ANNOUNCEMENTS, ANNOUNCEMENTS])).rejects.toThrow(/Two feed files declare the feed "announcements"/);
+  });
+
+  it('refuses a grant of a feed or by a feed that the project does not define', async () => {
+    await expect(read([apiTask('alpha-api', { permissions: [{ kind: 'feed', name: 'stock', capabilities: ['publish'] }] })], [ANNOUNCEMENTS]))
+      .rejects.toThrow(/grants the feed "stock", which the feeds directory does not define/);
+    await expect(read([], [{ ...ORDER_STATUS, permissions: [{ kind: 'store', name: 'orders', capabilities: ['read'] }] }]))
+      .rejects.toThrow(/"dev\/cloud\/src\/feeds\/order-status\.ts" grants the store "orders"/);
+  });
+
+  it('refuses a task file that takes the name of the gate, with and without feeds', async () => {
+    const message = 'dev/cloud/src/tasks/walde-feed-gate.ts: the task name "walde-feed-gate" is reserved to the platform.';
+    await expect(read([apiTask('walde-feed-gate')], [])).rejects.toThrow(message);
+    await expect(read([apiTask('walde-feed-gate')], [ANNOUNCEMENTS])).rejects.toThrow(message);
   });
 });

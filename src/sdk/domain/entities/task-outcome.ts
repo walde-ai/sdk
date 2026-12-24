@@ -32,7 +32,7 @@ export type TaskExecutionOutcome<TOutput> =
     }
   | {
       kind: 'misconfigured';
-      reason: 'missing-input-schema' | 'invalid-environment' | 'invalid-auth' | 'unauthorized-trigger' | 'unmatched-invocation';
+      reason: 'missing-input-schema' | 'invalid-environment' | 'invalid-auth' | 'unauthorized-trigger' | 'unmatched-invocation' | 'unknown-route';
       message: string;
       error: Error;
     }

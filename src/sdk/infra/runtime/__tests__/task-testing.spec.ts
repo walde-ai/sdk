@@ -1,9 +1,14 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
 import { describe, expect, it } from 'vitest';
 
 import { EVENT_QUEUE_ARN, eventEnvelope, eventRecord, scheduleRecord, tickEnvelope } from './queued-fixtures';
-import { createQueuedInvocationAdapters, handleTask, invokeTask, simulateEvent, simulateSchedule } from '../task-testing';
+import { createQueuedInvocationAdapters, handleTask, invokeTask, simulateEvent, simulateRawRequest, simulateSchedule } from '../task-testing';
 import { RecordingDeadLetterForwarder, createTaskContext } from '../task-testing';
 import type { EventTriggerSource, ScheduleTriggerSource } from '@/sdk/domain/entities/task-invocation';
+import { WaldeApi } from '@/sdk/domain/entities/api';
+import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
+import { WaldeForbiddenError } from '@/sdk/domain/errors';
 import { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import { WaldeInput } from '@/sdk/domain/entities/task-input';
 import { WaldeTask } from '@/sdk/domain/entities/task';
@@ -182,5 +187,67 @@ describe('simulateEvent', () => {
 
     const refused = await invokeTask(new SyncCrm(), { ...simulateEvent({ name: 'lead.created', data: { leadId: 'l-1' } }), input: { leadId: 7 } });
     expect(refused).toMatchObject({ kind: 'rejected', reason: 'invalid-input' });
+  });
+});
+
+/** `simulateRawRequest` (#2078), with the documented check of a Stripe signature. */
+describe('simulateRawRequest', () => {
+  const SECRET = 'signing-secret-of-the-test';
+  const TOLERANCE_SECONDS = 300;
+
+  function verifyStripeSignature(request: WaldeRawRequest, secret: string, nowSeconds: number): void {
+    const header = request.header('stripe-signature');
+    const entries = (header.isSome() ? header.value : '').split(',').map((entry) => entry.trim().split('='));
+    const timestamp = entries.filter(([key]) => key === 't').map(([, value = '']) => value)[0] ?? '';
+    const signatures = entries
+      .filter(([key, value = '']) => key === 'v1' && /^[0-9a-f]{64}$/.test(value))
+      .map(([, value = '']) => Buffer.from(value, 'hex'));
+    const expected = createHmac('sha256', secret).update(`${timestamp}.`).update(request.body).digest();
+    const authentic = signatures.some((signature) => timingSafeEqual(signature, expected));
+    const recent = Math.abs(nowSeconds - Number(timestamp)) <= TOLERANCE_SECONDS;
+    if (!authentic || !recent) {
+      throw new WaldeForbiddenError('the signature is not valid.');
+    }
+  }
+
+  class StripeWebhook extends WaldeApi<WaldeRawRequest, string> {
+    readonly inputSchema = WaldeInput.rawRequest();
+
+    async handler(request: WaldeRawRequest): Promise<string> {
+      verifyStripeSignature(request, SECRET, Date.now() / 1000);
+      return (JSON.parse(request.text()) as { id: string }).id;
+    }
+  }
+
+  const body = '{ "id": "evt_1",  "name": "Zoë" }\n';
+  const sign = (secret: string, ageSeconds = 0): string => {
+    const timestamp = Math.floor(Date.now() / 1000) - ageSeconds;
+    return `t=${timestamp},v1=${createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')}`;
+  };
+  const deliver = (headers: Record<string, string>) => invokeTask(new StripeWebhook(), simulateRawRequest({ method: 'POST', body, headers }));
+
+  it('delivers a valid event', async () => {
+    expect(await deliver({ 'Stripe-Signature': sign(SECRET) })).toMatchObject({ kind: 'succeeded', output: 'evt_1' });
+  });
+
+  it('delivers a forged, an old and an unsigned event, which the handler refuses', async () => {
+    for (const headers of [{ 'Stripe-Signature': sign('another-secret') }, { 'Stripe-Signature': sign(SECRET, 301) }, {}]) {
+      expect(await deliver(headers)).toMatchObject({ kind: 'forbidden' });
+    }
+  });
+
+  it('fills what the test leaves out, and takes bytes', () => {
+    const { input, context } = simulateRawRequest({ method: 'GET', body: new Uint8Array([255]), query: 'a=1', taskName: 'hook' });
+    const request = input as WaldeRawRequest;
+    expect([request.method, request.path, request.query, [...request.body], request.headers]).toEqual(['GET', '/_walde/api/hook', 'a=1', [255], {}]);
+    expect(context.execution).toMatchObject({ taskName: 'hook', taskKind: 'api' });
+    expect(context.event.source).toMatchObject({ kind: 'http-api', method: 'GET', path: '/_walde/api/hook' });
+  });
+
+  it('arrives at the path the API declares, under its own name (#2045)', () => {
+    const { input, context } = simulateRawRequest({ method: 'POST', body, taskName: 'stripe-webhook', path: 'webhooks/stripe' });
+    expect((input as WaldeRawRequest).path).toBe('/_walde/api/webhooks/stripe');
+    expect(context.execution).toMatchObject({ taskName: 'stripe-webhook' });
+    expect(context.event.source).toMatchObject({ path: '/_walde/api/webhooks/stripe' });
   });
 });

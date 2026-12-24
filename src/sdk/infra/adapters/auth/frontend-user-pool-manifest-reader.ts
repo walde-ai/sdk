@@ -109,7 +109,8 @@ export class FrontendUserPoolManifestReader implements IUserPoolManifestReader {
 
     let rawDocument: unknown;
     try {
-      rawDocument = await this.httpClient.get<unknown>(PUBLIC_USER_POOLS_MANIFEST_PATH);
+      // A copy the browser kept from before a push may name former pools and paths.
+      rawDocument = await this.httpClient.get<unknown>(PUBLIC_USER_POOLS_MANIFEST_PATH, undefined, { cache: 'no-cache' });
     } catch (error) {
       if (isMissingManifestError(error)) {
         return err(new WaldeConfigurationError(NO_USER_POOLS_MESSAGE));

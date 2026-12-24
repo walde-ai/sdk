@@ -1,3 +1,4 @@
+import { declaresRawRequest } from '@/sdk/domain/entities/raw-request';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import type { BaseTriggerSource } from '@/sdk/domain/entities/task-invocation';
 import type { ITaskContextProvider } from '@/sdk/domain/ports/out/task-context-provider';
@@ -10,6 +11,7 @@ import { SqsDeadLetterForwarder } from '@/sdk/infra/adapters/sqs-dead-letter-for
 import { DefaultInvocationAdapterRegistryFactory } from '@/sdk/infra/runtime/default-invocation-adapter-registry';
 import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
 import type { TaskLogSite } from '@/sdk/infra/runtime/json-task-logger';
+import { nodeDeclaredEnvironmentProvider } from '@/sdk/infra/runtime/node-declared-environment-provider';
 import { nodeTaskContextProvider } from '@/sdk/infra/runtime/node-task-context-provider';
 import { TaskRuntime } from '@/sdk/infra/runtime/task-runtime';
 import { isSqsEvent, unwrapSqsEvent } from '@/sdk/infra/runtime/queued-invocation';
@@ -95,9 +97,10 @@ export function createTaskHandler<TSource extends BaseTriggerSource<string, unkn
         // that names another source supplies its own adapters.
         ?? (new DefaultInvocationAdapterRegistryFactory().create({
           deadLetterForwarder: options.deadLetterForwarder ?? new SqsDeadLetterForwarder(),
-          httpApi: { exposeErrorDetails: options.exposeErrorDetails === true },
+          httpApi: { exposeErrorDetails: options.exposeErrorDetails === true, rawRequest: declaresRawRequest(task) },
         }) as unknown as InvocationAdapterRegistry<TSource>),
       contextProvider: options.contextProvider ?? nodeTaskContextProvider,
+      declaredEnvironmentProvider: nodeDeclaredEnvironmentProvider,
       callerGate: options.callerGate ?? new ApiCallerGate(options.userPools),
       loggerFactory: options.loggerFactory ?? loggerWithSite(taskLogSiteFromEnvironment()),
       cloudFactory: options.cloudFactory ?? (() => MakeWaldeCloud()),

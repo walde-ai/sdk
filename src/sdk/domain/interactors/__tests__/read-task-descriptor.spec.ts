@@ -4,12 +4,16 @@ import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { WaldeApi } from '@/sdk/domain/entities/api';
+import { WaldeAuth } from '@/sdk/domain/entities/auth-rule';
+import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
+import { WaldeUserPool } from '@/sdk/domain/entities/user-pool';
 import { WaldeEnv } from '@/sdk/domain/entities/environment';
 import { WaldeStore } from '@/sdk/domain/entities/store';
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeInput, type WaldeInputSchema } from '@/sdk/domain/entities/task-input';
 import { SCHEDULE_BRAND, TRIGGER_BRAND, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
+import { WaldeRuntime } from '@/sdk/domain/entities/task-runtime-declaration';
 import { WaldeSchedule } from '@/sdk/domain/entities/schedule';
 import { EVENT_BRAND } from '@/sdk/domain/entities/walde-event';
 import type { WaldeTrigger as WaldeTriggerDescriptor } from '@/sdk/domain/entities/task-trigger';
@@ -88,6 +92,38 @@ describe('readTaskDescriptor', () => {
     expect(readTaskDescriptor(new PlainTask(), { filePath: fileOf(TASKS_DIR, 'ping'), sourceKind: 'tasks', authPools: null }).triggers).toEqual([]);
   });
 
+  it('carries the path an API declares as its route, beside its name, and none for an API at its name (#2045)', () => {
+    class StripeWebhook extends ContactForm {
+      readonly path = 'webhooks/stripe';
+    }
+    const read = readTaskDescriptor(new StripeWebhook(), { filePath: fileOf(TASKS_DIR, 'stripe-webhook'), sourceKind: 'tasks', authPools: null });
+    expect(read).toMatchObject({ name: 'stripe-webhook', declaredPath: 'webhooks/stripe', triggers: [{ kind: 'http-api', routeName: 'webhooks/stripe' }] });
+
+    const ping = readTaskDescriptor(new StripeWebhook(), { filePath: fileOf(TASKS_DIR, 'ping'), sourceKind: 'tasks', authPools: null });
+    expect(ping).toMatchObject({ name: 'ping', declaredPath: 'webhooks/stripe' });
+
+    const preset = readTaskDescriptor(new StripeWebhook(), { filePath: '/project/dev/cloud/src/presets/billing.ts', name: 'billing-hook', sourceKind: 'tasks', authPools: null });
+    expect(preset).toMatchObject({ name: 'billing-hook', declaredPath: 'webhooks/stripe' });
+
+    expect(readTaskDescriptor(new ContactForm(), { filePath: fileOf(TASKS_DIR, 'contact-form'), sourceKind: 'tasks', authPools: null })).not.toHaveProperty('declaredPath');
+  });
+
+  it.each([
+    [42, 'declares the path 42; a path is 1 to 5 parts joined by "/", at most 120 characters, and each part is lowercase letters, digits or dashes that never start or end with a dash, such as "webhooks/stripe".'],
+    ['Webhooks/{id}', 'declares the path "Webhooks/{id}"; a path is 1 to 5 parts joined by "/", at most 120 characters, and each part is lowercase letters, digits or dashes that never start or end with a dash, such as "webhooks/stripe".'],
+    ['/_walde/api/stripe', 'declares the path "/_walde/api/stripe"; write only what follows /_walde/api/, such as "webhooks/stripe".'],
+    ['ping/stripe', 'declares the path "ping/stripe"; API Gateway answers /ping and /sping itself as its health check, so a path cannot start with them.'],
+  ])('refuses the declared path %j, naming the file (#2045)', (declared, message) => {
+    const file = fileOf(TASKS_DIR, 'contact-form');
+    const read = (): unknown => readTaskDescriptor(Object.assign(new ContactForm(), { path: declared }), { filePath: file, sourceKind: 'tasks', authPools: null });
+    expect(read).toThrow(new WaldeConfigurationError(`The task file "${file}" ${message}`));
+  });
+
+  it('leaves a path member of a plain task alone: it is the developer\'s own', () => {
+    const read = readTaskDescriptor(Object.assign(new PlainTask(), { path: '/tmp/Export.csv' }), { filePath: fileOf(TASKS_DIR, 'export'), sourceKind: 'tasks', authPools: null });
+    expect(read).not.toHaveProperty('declaredPath');
+  });
+
   it('reads an API task of the tasks directory: its name from the file, its kind, its HTTP trigger and route, its permissions, its auth rule and its environment', () => {
     const descriptor = readTaskDescriptor(new ContactForm(), { filePath: fileOf(TASKS_DIR, 'contact-form'), sourceKind: 'tasks', authPools: null });
 
@@ -101,6 +137,7 @@ describe('readTaskDescriptor', () => {
         { name: 'CRM_API_TOKEN', kind: 'secret', required: true },
         { name: 'CRM_BASE_URL', kind: 'variable', required: true },
       ],
+      runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 },
     });
     expect(Object.isFrozen(descriptor)).toBe(true);
     expect(Object.isFrozen(descriptor.triggers[0])).toBe(true);
@@ -130,6 +167,7 @@ describe('readTaskDescriptor', () => {
       permissions: [{ kind: 'store', name: 'leads', capabilities: ['read'] }],
       auth: PUBLIC_CLOUD_API_AUTH_RULE,
       environment: [],
+      runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 },
     });
   });
 
@@ -425,5 +463,133 @@ describe('readTaskDescriptor: the schedule rules of part 2', () => {
 
     expect(refusalAt(taskWithTriggers([{ [TRIGGER_BRAND]: true, kind: 'schedule', id: 'launch', schedule: twice }]), NOW).message)
       .toBe('The task file "/project/dev/cloud/src/tasks/sync-crm.ts" declares the trigger "launch", which runs once at the wall time "2026-10-25T02:30:00" that occurs twice in "Europe/Rome"; choose another time.');
+  });
+});
+
+/** Only a public Cloud API may take the raw request (#2078). */
+describe('readTaskDescriptor of a task that declares WaldeInput.rawRequest()', () => {
+  class UsersUserPool extends WaldeUserPool {}
+  const pools = [{ name: 'users', poolClass: UsersUserPool, groups: [], default: true }];
+  const file = fileOf(TASKS_DIR, 'hook');
+  const SIGNED_IN = `The task file "${file}" declares WaldeInput.rawRequest(), but its auth rule is for signed-in users. A raw request is for callers outside Walde: declare readonly auth = WaldeAuth.public().`;
+
+  class Hook extends WaldeApi<WaldeRawRequest, void> {
+    readonly inputSchema = WaldeInput.rawRequest();
+
+    async handler(): Promise<void> {}
+  }
+  const hookWith = (auth: unknown): Hook => Object.assign(new Hook(), { auth });
+  const read = (instance: unknown, authPools: typeof pools | [] = pools): unknown =>
+    readTaskDescriptor(instance, { filePath: file, sourceKind: 'tasks', authPools });
+
+  it('reads a public one, declared or in a project without pools', () => {
+    expect(read(hookWith(WaldeAuth.public()))).toMatchObject({ kind: 'api', auth: { mode: 'public' } });
+    expect(read(new Hook(), [])).toMatchObject({ kind: 'api', auth: { mode: 'public' } });
+  });
+
+  it('refuses every rule for signed-in users, and the default one once a pool exists', () => {
+    for (const instance of [new Hook(), hookWith(WaldeAuth.optional()), hookWith(WaldeAuth.pool(UsersUserPool))]) {
+      expect(() => read(instance)).toThrow(new WaldeConfigurationError(SIGNED_IN));
+    }
+  });
+
+  it('refuses a plain task', () => {
+    class Plain extends WaldeTask<WaldeRawRequest, void> {
+      readonly inputSchema = WaldeInput.rawRequest();
+      readonly triggers = [];
+
+      async handler(): Promise<void> {}
+    }
+    expect(() => read(new Plain())).toThrow(
+      `The task file "${file}" declares WaldeInput.rawRequest(), but it is not a Cloud API. Only a WaldeApi receives a raw request.`,
+    );
+  });
+});
+
+describe('readTaskDescriptor: the runtime', () => {
+  const FILE = fileOf(TASKS_DIR, 'import-prices');
+  const readTask = (runtime: unknown): unknown =>
+    readTaskDescriptor(Object.assign(new PlainTask(), { runtime }), { filePath: FILE, sourceKind: 'tasks', authPools: null }).runtime;
+  const readApi = (runtime: unknown): unknown =>
+    readTaskDescriptor(Object.assign(new ContactForm(), { runtime }), { filePath: FILE, sourceKind: 'tasks', authPools: null }).runtime;
+  const DEFAULTS = { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 };
+
+  it('answers a complete runtime whatever the task leaves out', () => {
+    expect(readTask(undefined)).toEqual(DEFAULTS);
+    expect(readTask(WaldeRuntime.dedicated())).toEqual(DEFAULTS);
+    expect(readTask(WaldeRuntime.dedicated({ memory: 2048 }))).toEqual({ ...DEFAULTS, memoryMb: 2048 });
+    expect(readTask(WaldeRuntime.dedicated({ timeout: '10m' }))).toEqual({ ...DEFAULTS, timeoutSeconds: 600 });
+    expect(readTask(WaldeRuntime.dedicated({ memory: 3008, timeout: '15m' }))).toEqual({ kind: 'dedicated', memoryMb: 3008, timeoutSeconds: 900 });
+  });
+
+  it('gives two tasks that share a value the same settings, one runtime each', () => {
+    const shared = WaldeRuntime.dedicated({ memory: 1024, timeout: '20s' });
+    expect(readTask(shared)).toEqual(readApi(shared));
+    expect(readTask(shared)).not.toBe(readApi(shared));
+  });
+
+  it.each([
+    [{ kind: 'dedicated', options: { memory: 1024 } }],
+    ['dedicated'],
+    [null],
+    [{ ...WaldeRuntime.dedicated(), kind: 'shared' }],
+  ])('refuses a value no factory created: %j', (runtime) => {
+    expect(() => readTask(runtime)).toThrow(new WaldeConfigurationError(
+      `The task file "${FILE}" declares a "runtime" that no WaldeRuntime factory created; declare it as \`readonly runtime = WaldeRuntime.dedicated({ memory: 1024, timeout: '5m' })\`.`,
+    ));
+  });
+
+  it.each([[100, '100'], [3009, '3009'], [512.5, '512.5'], ['1024', '"1024"'], [null, 'null']])('refuses the memory %j', (memory, shown) => {
+    expect(() => readTask(WaldeRuntime.dedicated({ memory: memory as number }))).toThrow(new WaldeConfigurationError(
+      `The task file "${FILE}" declares a runtime with memory ${shown}; memory is a whole number of megabytes from 256 to 3008.`,
+    ));
+  });
+
+  it.each([['1m 30s', '"1m 30s"'], ['1d', '"1d"'], [90, '90']])('refuses the malformed timeout %j', (timeout, shown) => {
+    expect(() => readTask(WaldeRuntime.dedicated({ timeout: timeout as never }))).toThrow(new WaldeConfigurationError(
+      `The task file "${FILE}" declares a runtime with timeout ${shown}; a timeout is a whole number followed by s, m or h, such as '45s' or '10m'.`,
+    ));
+  });
+
+  it.each(['0s', '901s', '16m', '1h'] as const)('refuses the timeout %s, outside 1 second to 15 minutes', (timeout) => {
+    const message = `The task file "${FILE}" declares a runtime with timeout "${timeout}"; a dedicated runtime runs for 1 second to 15 minutes.`;
+    expect(() => readTask(WaldeRuntime.dedicated({ timeout }))).toThrow(new WaldeConfigurationError(message));
+    expect(() => readApi(WaldeRuntime.dedicated({ timeout }))).toThrow(new WaldeConfigurationError(message));
+  });
+
+  it('refuses more than 30 seconds on a task reached over HTTP, and names what to do instead', () => {
+    expect(readApi(WaldeRuntime.dedicated({ timeout: '30s' }))).toEqual(DEFAULTS);
+    expect(() => readApi(WaldeRuntime.dedicated({ timeout: '45s' }))).toThrow(new WaldeConfigurationError(
+      `The task file "${FILE}" declares a runtime with timeout "45s", but a task reached over HTTP answers within 30 seconds; shorten the timeout, or move the long work to a task started by an event.`,
+    ));
+    expect(readTask(WaldeRuntime.dedicated({ timeout: '45s' }))).toEqual({ ...DEFAULTS, timeoutSeconds: 45 });
+  });
+
+  it.each(['grouped', 'pooled'] as const)('answers the name of a %s runtime with complete settings', (kind) => {
+    expect(readApi(WaldeRuntime[kind]('orders'))).toEqual({ kind, name: 'orders', memoryMb: 512, timeoutSeconds: 30 });
+    expect(readTask(WaldeRuntime[kind]('or-2', { memory: 1024, timeout: '5s' }))).toEqual({ kind, name: 'or-2', memoryMb: 1024, timeoutSeconds: 5 });
+  });
+
+  it.each([['Orders', '"Orders"'], ['-orders', '"-orders"'], ['orders-', '"orders-"'], ['', '""'], ['a'.repeat(61), `"${'a'.repeat(61)}"`], [7, '7']])(
+    'refuses the runtime name %j', (name, shown) => {
+      expect(() => readApi(WaldeRuntime.grouped(name as string))).toThrow(new WaldeConfigurationError(
+        `The task file "${FILE}" declares a runtime named ${shown}; a runtime name is 1 to 60 lowercase letters, digits or dashes that never start or end with a dash.`,
+      ));
+    });
+
+  it.each([
+    ['schedule', WaldeTrigger.schedule('nightly', WaldeSchedule.every(1).hours())],
+    ['event', WaldeTrigger.event('on-lead', eventDefinition('lead.created') as never)],
+  ])('refuses a shared runtime on a task a %s trigger starts', (triggerKind, trigger) => {
+    const instance = Object.assign(new PlainTask(), { triggers: [trigger], runtime: WaldeRuntime.pooled('orders') });
+    expect(() => readTaskDescriptor(instance, { filePath: FILE, sourceKind: 'tasks', authPools: null })).toThrow(new WaldeConfigurationError(
+      `The task file "${FILE}" declares the pooled runtime "orders" and a ${triggerKind} trigger; a task started by a schedule or an event cannot share a Lambda. Use WaldeRuntime.dedicated(), or move the shared work to a task of its own.`,
+    ));
+  });
+
+  it('applies the memory and timeout rules of a dedicated runtime to a shared one, naming its kind', () => {
+    expect(() => readApi(WaldeRuntime.grouped('orders', { memory: 100 }))).toThrow('declares a runtime with memory 100; memory is a whole number of megabytes from 256 to 3008.');
+    expect(() => readApi(WaldeRuntime.grouped('orders', { timeout: '1h' }))).toThrow('declares a runtime with timeout "1h"; a grouped runtime runs for 1 second to 15 minutes.');
+    expect(() => readApi(WaldeRuntime.pooled('orders', { timeout: '45s' }))).toThrow('declares a runtime with timeout "45s", but a task reached over HTTP answers within 30 seconds;');
   });
 });

@@ -1,3 +1,4 @@
+import { realpathSync } from 'fs';
 import os from 'os';
 import path from 'path';
 
@@ -6,21 +7,33 @@ import { Future, Result } from '@/std';
 import type { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
 import type { UnconfiguredRequiredEntry } from '@/sdk/domain/entities/site-environment';
 import type { CloudTaskSourceFile } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import type { UndeclaredEnvironmentRead } from '@/sdk/domain/entities/undeclared-environment-read';
 import { WaldeError } from '@/sdk/domain/errors';
+import { FindUndeclaredEnvironmentReads } from '@/sdk/domain/interactors/cloud/find-undeclared-environment-reads';
 import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import { PushCloudTasks, PushCloudTasksInput } from '@/sdk/domain/interactors/cloud/push-cloud-tasks';
+import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
 import { BundleBuilder, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/adapters/bundle-builder';
 import {
   listChartFiles,
   listLedgerFiles,
+  listFeedFiles,
   listFileStoreFiles,
+  feedsDirectoryBeside,
   filesDirectoryBeside,
+  listToolFiles,
+  toolsDirectoryBeside,
+  listSkillFiles,
+  listSkillFolders,
+  skillsDirectoryBeside,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
   presetsDirectoryBeside,
 } from '@/sdk/infra/adapters/cloud-source-files';
 import { CLOUD_DESCRIPTOR_TIMEOUT_MS, EsbuildCloudDescriptorRunner } from '@/sdk/infra/adapters/esbuild-cloud-descriptor-runner';
+import { findWorkspaceRootDirectory } from '@/sdk/infra/adapters/cloud-package-directory';
+import { FileSystemScaffoldingRepo } from '@/sdk/infra/adapters/filesystem/file-system-scaffolding-repo';
 import { DeployBucketS3Uploader } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
 import { WriterApiCloudApiDeployTriggerRepo } from '@/sdk/infra/adapters/repositories/writer-api-cloud-api-deploy-trigger-repo';
 import { WriterApiCloudApiDeployStatusRepo } from '@/sdk/infra/adapters/repositories/writer-api-cloud-api-deploy-status-repo';
@@ -33,6 +46,12 @@ import { debugLog } from '@/std';
 export interface SiteCloudTasksPushOptions {
   /** Hears, before the deploy is triggered, the required entries this push declares that the site does not declare yet. */
   onNewRequiredEntries?: (entries: readonly UnconfiguredRequiredEntry[]) => void;
+  /**
+   * Hears, once and before the deploy is triggered, the reads of
+   * configuration by a task that does not declare it; not called when there
+   * are none. The files are named from the project's root.
+   */
+  onUndeclaredReads?: (reads: readonly UndeclaredEnvironmentRead[]) => void;
 }
 
 export interface SiteCloudTasksPushFutureParams extends SiteCloudTasksPushOptions {
@@ -66,6 +85,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
   private readonly userPoolsDirectoryPath: string;
   private readonly presetsDirectoryPath: string;
   private readonly onNewRequiredEntries?: (entries: readonly UnconfiguredRequiredEntry[]) => void;
+  private readonly onUndeclaredReads?: (reads: readonly UndeclaredEnvironmentRead[]) => void;
 
   constructor(params: SiteCloudTasksPushFutureParams) {
     super({ parent: params.parent });
@@ -76,6 +96,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     this.userPoolsDirectoryPath = params.userPoolsDirectoryPath;
     this.presetsDirectoryPath = params.presetsDirectoryPath ?? presetsDirectoryBeside(params.userPoolsDirectoryPath);
     this.onNewRequiredEntries = params.onNewRequiredEntries;
+    this.onUndeclaredReads = params.onUndeclaredReads;
   }
 
   async resolve(): Promise<Result<CloudDeployResult, WaldeError>> {
@@ -88,6 +109,14 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     const ledgerFilePaths = await listLedgerFiles(path.join(path.dirname(this.storesDirectoryPath), 'ledgers'));
     // File stores live beside the stores too: dev/cloud/src/files.
     const fileFilePaths = await listFileStoreFiles(filesDirectoryBeside(this.storesDirectoryPath));
+    // Tools live beside the stores too: dev/cloud/src/tools.
+    const toolFilePaths = await listToolFiles(toolsDirectoryBeside(this.storesDirectoryPath));
+    // Skills live beside the stores too: dev/cloud/src/skills, each with its folder.
+    const skillsDirectoryPath = skillsDirectoryBeside(this.storesDirectoryPath);
+    const skillFilePaths = await listSkillFiles(skillsDirectoryPath);
+    const skillFolders = await listSkillFolders(skillsDirectoryPath);
+    // Feeds live beside the stores too: dev/cloud/src/feeds.
+    const feedFilePaths = await listFeedFiles(feedsDirectoryBeside(this.storesDirectoryPath));
     const presetFilePaths = await this.resolvePresetFilePaths();
     const backend = this.parent.getConfig().backendCommunication;
     const s3ClientFactory = this.parent.getConfig().config.s3ClientFactory;
@@ -102,6 +131,8 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
         nodeExecutablePath: process.execPath,
         temporaryRootDirectory: os.tmpdir(),
       })),
+      new FindUndeclaredEnvironmentReads(new FileSystemScaffoldingRepo()),
+      cloudLambdaNamesOf,
       this.parent.siteEnvironmentRepo,
     );
     const input: PushCloudTasksInput = {
@@ -112,9 +143,16 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
       chartFilePaths,
       ledgerFilePaths,
       fileFilePaths,
+      ...(toolFilePaths.length > 0 ? { toolFilePaths } : {}),
+      ...(skillFilePaths.length > 0 ? { skillFilePaths } : {}),
+      ...(skillFolders.length > 0 ? { skillFolders } : {}),
+      feedFilePaths,
       ...(presetFilePaths.length > 0 ? { presetFilePaths } : {}),
       storesDirectoryPath: this.storesDirectoryPath,
+      // Without a walde.json above the sources, the files are named from the working directory.
+      projectRootPath: realpathSync(findWorkspaceRootDirectory(path.dirname(this.storesDirectoryPath)) ?? process.cwd()),
       ...(this.onNewRequiredEntries !== undefined ? { onNewRequiredEntries: this.onNewRequiredEntries } : {}),
+      ...(this.onUndeclaredReads !== undefined ? { onUndeclaredReads: this.onUndeclaredReads } : {}),
     };
     return await interactor.execute(input);
   }
