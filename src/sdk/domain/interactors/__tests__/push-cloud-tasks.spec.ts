@@ -1,24 +1,28 @@
 import { describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import type { CloudDeployStatus } from '@/sdk/domain/entities/cloud-deploy-status';
 import type { CloudDeployResult, CloudDeployTriggerSummaryRow } from '@/sdk/domain/entities/cloud-deploy-result';
 import { WaldeSchedule } from '@/sdk/domain/entities/schedule';
+import { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeRuntime } from '@/sdk/domain/entities/task-runtime-declaration';
 import { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import { WaldeEvent } from '@/sdk/domain/entities/walde-event';
+import type { CompiledWorkflow } from '@/sdk/domain/entities/workflow/compiled-workflow';
 import type { IBundleBuilder, BundleBuilderInput, CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
 import type { ICloudApiDeployStatusReader } from '@/sdk/domain/ports/out/cloud-api-deploy-status-reader';
 import type { DeployBucketCredentials, IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { IDeployBucketUploader, UploadDeployArtifactsInput } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { ICloudApiDeployTrigger, TriggeredCloudApiDeploy } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
-import type { CloudDescriptor, CloudFeedDescriptor, CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import type { CloudAgentDescriptor, CloudAgentProfileDescriptor, CloudAgentStepDescriptor, CloudConnectorDescriptor, CloudDescriptor, CloudDescriptorRunInput, CloudFeedDescriptor, CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
+import { connectorTaskDescriptorsOf } from '../cloud/read-connector-module';
 import { readTaskDescriptor } from '../cloud/read-task-descriptor';
 import type { ReadCloudDescriptor } from '../cloud/read-cloud-descriptor';
 import { FindUndeclaredEnvironmentReads } from '../cloud/find-undeclared-environment-reads';
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
-import { PushCloudTasks, type PushCloudTasksInput } from '../cloud/push-cloud-tasks';
+import { PushCloudTasks, UNCONFIRMED_DEPLOY_WARNING, type PushCloudTasksInput } from '../cloud/push-cloud-tasks';
 import { WaldeEnv } from '@/sdk/domain/entities/environment';
 import type { SiteEnvironment } from '@/sdk/domain/entities/site-environment';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
@@ -56,15 +60,36 @@ async function pushOf(
     /** The source files every task's bundle is built from, by path. */
     sources?: Record<string, string>;
     feeds?: readonly CloudFeedDescriptor[];
+    agents?: readonly CloudAgentDescriptor[];
+    agentProfiles?: readonly CloudAgentProfileDescriptor[];
+    agentSteps?: readonly CloudAgentStepDescriptor[];
+    tools?: CloudDescriptor['tools'];
     uploads?: UploadDeployArtifactsInput[];
+    connectors?: CloudConnectorDescriptor[];
+    builds?: BundleBuilderInput[];
+    workflowFilePaths?: readonly string[];
+    stepFilePaths?: readonly string[];
+    /** The tasks with a file in the tasks directory; every task unless stated. */
+    taskNames?: readonly string[];
+    caseCategoriesFilePaths?: readonly string[];
+    /** The case categories the descriptor reader answers. */
+    caseCategories?: readonly string[];
+    /** What the push asks the descriptor reader for. */
+    reads?: CloudDescriptorRunInput[];
+    /** The compiled workflows the descriptor reader answers. */
+    workflows?: readonly CompiledWorkflow[];
+    workflowUpgrades?: CloudDescriptor['workflowUpgrades'];
+    /** How the platform answers for the deploy; completed unless stated. */
+    status?: Omit<CloudDeployStatus, 'deployId'>;
   } = {},
 ): Promise<CloudDeployResult> {
   const descriptor: CloudDescriptor = {
-    stores: [], charts: [], ledgers: [], files: [], feeds: options.feeds ?? [], userPools: [], tasks, warnings: [], presetApis: [], presetUserPools: [],
+    stores: [], charts: [], ledgers: [], files: [], tools: options.tools ?? [], skills: [], connectors: options.connectors ?? [], agents: options.agents ?? [], agentProfiles: options.agentProfiles ?? [], agentSteps: options.agentSteps ?? [], feeds: options.feeds ?? [], workflows: options.workflows ?? [], workflowUpgrades: options.workflowUpgrades ?? [], caseCategories: options.caseCategories ?? [], userPools: [], tasks, warnings: [], presetApis: [], presetUserPools: [],
   };
   const bundleBuilder: IBundleBuilder = {
-    build: async (input: BundleBuilderInput): Promise<CloudTaskBundle[]> =>
-      [...input.tasks, ...((options.feeds ?? []).length > 0 ? [{ name: 'walde-feed-gate' }] : [])].map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: (input.sharedLambdas ?? []).some((lambda) => lambda.tasks.includes(task.name)), bundle: Buffer.from(Object.values(options.sources ?? {}).join('')), sourceFilePaths: Object.keys(options.sources ?? {}) })),
+    build: async (input: BundleBuilderInput): Promise<CloudTaskBundle[]> => (options.builds?.push(input),
+      [...input.tasks, ...((options.feeds ?? []).length > 0 ? [{ name: 'walde-feed-gate' }] : []), ...(input.agents ?? []).map(({ taskName }) => ({ name: taskName, agentDefinitionHash: 'sha256:agent' })), ...(input.workflowUpgrades ?? []).map(({ taskName }) => ({ name: taskName }))].map((task) => ({
+        ...task, name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: (input.sharedLambdas ?? []).some((lambda) => lambda.tasks.includes(task.name)), bundle: Buffer.from(Object.values(options.sources ?? {}).join('')), sourceFilePaths: Object.keys(options.sources ?? {}), builtinImports: [] }))),
   };
   const credentialsProvider: IDeployBucketCredentialsProvider = { request: async (): Promise<DeployBucketCredentials> => CREDENTIALS };
   const uploader: IDeployBucketUploader = {
@@ -83,7 +108,7 @@ async function pushOf(
     },
   };
   const statusReader: ICloudApiDeployStatusReader = {
-    read: async (): Promise<CloudDeployStatus> => ({ deployId: 'site-1-deploy-1', state: 'completed' }),
+    read: async (): Promise<CloudDeployStatus> => ({ deployId: 'site-1-deploy-1', ...(options.status ?? { state: 'completed' }) }),
   };
   const push = new PushCloudTasks(
     bundleBuilder,
@@ -91,7 +116,12 @@ async function pushOf(
     uploader,
     deployTrigger,
     new AwaitCloudDeployOutcome(statusReader, { sleep: async () => undefined }),
-    { execute: async (): Promise<CloudDescriptor> => descriptor } as unknown as ReadCloudDescriptor,
+    {
+      execute: async (input: CloudDescriptorRunInput): Promise<CloudDescriptor> => {
+        options.reads?.push(input);
+        return descriptor;
+      },
+    } as unknown as ReadCloudDescriptor,
     new FindUndeclaredEnvironmentReads({
       readFile: async (filePath: string): Promise<string> => {
         const source = options.sources?.[filePath];
@@ -101,16 +131,20 @@ async function pushOf(
         return source;
       },
     } as unknown as IScaffoldingRepo),
+    { execute: async () => undefined },
     cloudLambdaNamesOf,
     siteEnvironmentRepo,
   );
   const outcome = await push.execute({
     siteId: 'site-1',
-    taskFiles: tasks.map((task) => ({ filePath: `/project/dev/cloud/src/tasks/${task.name}.ts`, sourceKind: 'tasks' as const })),
+    taskFiles: (options.taskNames ?? tasks.map((task) => task.name)).map((name) => ({ filePath: `/project/dev/cloud/src/tasks/${name}.ts`, sourceKind: 'tasks' as const })),
     storeFilePaths: [],
     userPoolFilePaths: [],
     storesDirectoryPath: '/project/dev/cloud/src/stores',
     projectRootPath: '/project',
+    ...(options.workflowFilePaths !== undefined ? { workflowFilePaths: options.workflowFilePaths } : {}),
+    ...(options.stepFilePaths !== undefined ? { stepFilePaths: options.stepFilePaths } : {}),
+    ...(options.caseCategoriesFilePaths !== undefined ? { caseCategoriesFilePaths: options.caseCategoriesFilePaths } : {}),
     ...(options.onUndeclaredReads !== undefined ? { onUndeclaredReads: options.onUndeclaredReads } : {}),
     ...(options.onNewRequiredEntries !== undefined ? { onNewRequiredEntries: options.onNewRequiredEntries } : {}),
   });
@@ -133,6 +167,127 @@ class SyncCrm {
   ];
   async handler(): Promise<void> {}
 }
+
+/** A task that only a workflow starts: it declares no trigger. */
+class Classify extends WaldeTask {
+  readonly inputSchema = z.object({ message: z.string() });
+  readonly outputSchema = z.object({ category: z.string() });
+  async handler(): Promise<{ category: string }> {
+    return { category: 'order' };
+  }
+}
+
+const HANDLE_REQUEST: CompiledWorkflow = {
+  apiVersion: '2027-01-10',
+  name: 'handle-request',
+  upgradePolicy: 'PINNED',
+  defaultCategory: null,
+  stateSchema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] },
+  startStep: 'classify',
+  steps: [{
+    key: 'classify',
+    kind: 'task',
+    task: { name: 'classify' },
+    reads: [{ field: 'message', required: true, source: 'state' }],
+    writes: [],
+    forEach: null,
+    timeoutSeconds: null,
+    retry: { kind: 'none' },
+    repeatsOnChange: false,
+    routes: [{ on: 'success', when: { kind: 'always' }, target: { kind: 'end' } }],
+  }],
+  triggers: [],
+  opening: { intent: null, title: null, requester: null },
+  versionClass: null,
+  versionChain: [{ version: null, stateSchemaHash: 'a'.repeat(64), renamedSteps: {} }],
+  upgrade: null,
+};
+
+describe('PushCloudTasks: workflows', () => {
+  it('reads the workflow files with the tasks, and none when the project has none', async () => {
+    const reads: CloudDescriptorRunInput[] = [];
+    const workflowFilePaths = ['/project/dev/cloud/src/workflows/order.ts'];
+    await pushOf([], undefined, { reads, workflowFilePaths });
+    await pushOf([], undefined, { reads, workflowFilePaths: [] });
+
+    expect(reads[0].workflowFilePaths).toEqual(workflowFilePaths);
+    expect(reads[1]).not.toHaveProperty('workflowFilePaths');
+  });
+
+  it('hands the compiled workflows to the uploader', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    await pushOf([taskDescriptor('classify', new Classify())], undefined, { uploads, workflows: [HANDLE_REQUEST] });
+
+    expect(uploads[0].workflows).toEqual([HANDLE_REQUEST]);
+  });
+
+  it('deploys the upgrade function of a workflow as a task that may reach nothing', async () => {
+    const [builds, uploads, undeclared]: [BundleBuilderInput[], UploadDeployArtifactsInput[], unknown[]] = [[], [], []];
+    const workflowUpgrades = [{
+      taskName: 'handle-request.upgrade', workflow: 'handle-request', versionsFilePath: '/project/dev/cloud/src/workflows/handle-request.versions.ts', exportNames: ['FlowV2', 'FlowV1'],
+    }];
+    await pushOf([taskDescriptor('classify', new Classify())], undefined, {
+      builds, uploads, workflows: [HANDLE_REQUEST], workflowUpgrades,
+      sources: { '/project/dev/cloud/src/shared.ts': 'process.env.PRICE_LIST' }, onUndeclaredReads: (reads) => undeclared.push(...reads.map(({ taskName }) => taskName)),
+    });
+
+    expect(builds[0].workflowUpgrades).toEqual(workflowUpgrades);
+    expect(uploads[0].tasks.slice(1)).toEqual([{
+      name: 'handle-request.upgrade', kind: 'workflow-upgrade', triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, environment: [],
+      runtime: { kind: 'dedicated', memoryMb: 256, timeoutSeconds: 10 },
+    }]);
+    // A version class can declare no entry, and its function never receives those of the site.
+    expect(undeclared).not.toContain('handle-request.upgrade');
+    expect([...uploads[0].tasksWithSiteEnvironment]).not.toContain('handle-request.upgrade');
+  });
+
+  it('lists the triggers of each workflow, its schedules, its events, its commands and its conversation, beside those of the tasks', async () => {
+    const tasks = [taskDescriptor('classify', new Classify())];
+    const triggers: CompiledWorkflow['triggers'] = [
+      { id: 'again', kind: 'event', name: 'request.repeated' },
+      { id: 'monday-check', kind: 'schedule', schedule: { type: 'weekly', on: ['monday'], at: '08:00', timeZone: 'Europe/Rome' }, input: { message: 'Weekly check' } },
+      { id: 'order', kind: 'whatsapp' },
+      { id: 'order-by-chat', kind: 'conversation', title: 'Pizza order', description: 'Orders pizzas.', input: { type: 'object', properties: {} }, timeZone: 'UTC', confirm: true },
+      { id: 'poll', kind: 'schedule', schedule: { type: 'interval', every: 15, unit: 'minutes' }, input: null },
+      { id: 'received', kind: 'event', name: 'request.received' },
+    ];
+    const untriggered = { ...HANDLE_REQUEST, name: 'refund-order' };
+
+    const result = await pushOf(tasks, undefined, { workflows: [{ ...HANDLE_REQUEST, triggers }, untriggered] });
+
+    expect(result.workflowTriggerSummary).toEqual([
+      { workflowName: 'handle-request', triggerId: 'monday-check', kind: 'schedule', description: 'every monday at 08:00 Europe/Rome' },
+      { workflowName: 'handle-request', triggerId: 'poll', kind: 'schedule', description: 'every 15 minutes' },
+      { workflowName: 'handle-request', triggerId: 'again', kind: 'event', description: 'request.repeated' },
+      { workflowName: 'handle-request', triggerId: 'received', kind: 'event', description: 'request.received' },
+      { workflowName: 'handle-request', triggerId: 'order', kind: 'whatsapp', description: '/order' },
+      { workflowName: 'handle-request', triggerId: 'order-by-chat', kind: 'conversation', description: 'Pizza order' },
+    ]);
+    expect(result.triggerSummary).toEqual([]);
+    expect(result.warnings).toEqual([]);
+    expect((await pushOf([])).workflowTriggerSummary).toEqual([]);
+  });
+});
+
+describe('PushCloudTasks: case categories', () => {
+  it('reads the files of the cases directory with the tasks, and none when the project has none', async () => {
+    const reads: CloudDescriptorRunInput[] = [];
+    const caseCategoriesFilePaths = ['/project/dev/cloud/src/cases/categories.ts'];
+    await pushOf([], undefined, { reads, caseCategoriesFilePaths });
+    await pushOf([], undefined, { reads, caseCategoriesFilePaths: [] });
+
+    expect(reads[0].caseCategoriesFilePaths).toEqual(caseCategoriesFilePaths);
+    expect(reads[1]).not.toHaveProperty('caseCategoriesFilePaths');
+  });
+
+  it('hands the declared paths to the uploader in their order, and an empty list when there are none', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    await pushOf([], undefined, { uploads, caseCategories: ['orders/new', 'orders'] });
+    await pushOf([], undefined, { uploads });
+
+    expect(uploads.map((upload) => upload.caseCategories)).toEqual([['orders/new', 'orders'], []]);
+  });
+});
 
 describe('PushCloudTasks: the trigger summary', () => {
   it('carries one row per schedule trigger, in task name then trigger id order, each described as WaldeSchedule.describe() answers', async () => {
@@ -181,8 +336,8 @@ describe('PushCloudTasks: the trigger summary', () => {
   });
 
   it('answers the rows as the summary type names them', () => {
-    const row: CloudDeployTriggerSummaryRow = { taskName: 'daily-lead-digest', triggerId: 'nightly', kind: 'schedule', description: 'every day at 08:00 Europe/Rome' };
-    expect(Object.keys(row)).toEqual(['taskName', 'triggerId', 'kind', 'description']);
+    const row: CloudDeployTriggerSummaryRow = { taskName: 'daily-lead-digest', triggerId: 'nightly', kind: 'schedule', runsIn: 'lambda', description: 'every day at 08:00 Europe/Rome' };
+    expect(Object.keys(row)).toEqual(['taskName', 'triggerId', 'kind', 'runsIn', 'description']);
   });
 });
 
@@ -324,7 +479,7 @@ describe('PushCloudTasks: reads of configuration a task does not declare', () =>
   }
   const tasks = [taskDescriptor('get-plan', new GetPlan()), taskDescriptor('get-rates', new GetRates())];
   const finding = {
-    taskName: 'get-rates', kind: 'secret', name: 'EODHD_API_TOKEN', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 1, sharedRuntime: false,
+    taskName: 'get-rates', kind: 'secret', name: 'EODHD_API_TOKEN', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 1, sharedRuntime: false, runByWorkflow: false, runsAsJob: false,
   };
 
   it('reports them once before the deploy is triggered, answers them, and keeps the whole site for the task that makes them', async () => {
@@ -343,6 +498,25 @@ describe('PushCloudTasks: reads of configuration a task does not declare', () =>
     expect(onUndeclaredReads.mock.calls).toEqual([[[finding]]]);
     expect(result.undeclaredReads).toEqual([finding]);
     expect(uploads[0].tasksWithSiteEnvironment).toEqual(new Set(['get-rates']));
+  });
+
+  it('reports them for a task without a trigger that only a workflow runs, which keeps the whole site too', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const onUndeclaredReads = vi.fn();
+    const classify = taskDescriptor('classify', new Classify());
+    expect(classify.triggers).toEqual([]);
+
+    const result = await pushOf([taskDescriptor('get-plan', new GetPlan()), classify], undefined, {
+      uploads,
+      onUndeclaredReads,
+      workflows: [HANDLE_REQUEST],
+      sources: { '/project/dev/cloud/src/lib/rates.ts': "MakeWaldeCloud().secret('EODHD_API_TOKEN');" },
+    });
+
+    const read = { ...finding, taskName: 'classify', runByWorkflow: true };
+    expect(onUndeclaredReads.mock.calls).toEqual([[[read]]]);
+    expect(result.undeclaredReads).toEqual([read]);
+    expect(uploads[0].tasksWithSiteEnvironment).toEqual(new Set(['classify']));
   });
 
   it('calls nothing and narrows every task when each declares what it reads', async () => {
@@ -419,6 +593,47 @@ describe('PushCloudTasks: tasks that share a Lambda', () => {
   });
 });
 
+describe('PushCloudTasks: the connectors', () => {
+  const tool = (key: string, taskName: string) => ({
+    key, taskName, toolName: `stripe__${key}`, description: 'd', inputJsonSchema: {}, outputJsonSchema: {}, oncePerStep: false, readOnly: false,
+    definitionHash: `hash-${key}`, runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 },
+  });
+  const stripe = {
+    name: 'stripe', className: 'Stripe', filePath: '/project/dev/cloud/src/connectors/stripe.ts', description: 'd', instructions: 'i',
+    environment: [{ name: 'STRIPE_SECRET_KEY', kind: 'secret', required: true }],
+    tools: [tool('listPrices', 'stripe-list-prices'), tool('refundPayment', 'stripe-refund-payment')],
+  } as unknown as CloudConnectorDescriptor;
+
+  it('builds each tool from the connector file, uploads the connector, and names it once as the user of its secret', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const builds: BundleBuilderInput[] = [];
+    const heard: unknown[] = [];
+    const environment = { deployed: true, entries: [], propagation: { state: 'idle' }, size: {} } as unknown as SiteEnvironment;
+    await pushOf(connectorTaskDescriptorsOf(stripe), { get: async () => environment, read: async () => environment } as unknown as SiteEnvironmentRepository, {
+      connectors: [stripe], uploads, builds, onNewRequiredEntries: (entries) => heard.push(...entries),
+      sources: { '/project/dev/cloud/src/lib/a.ts': "MakeWaldeCloud().secret('STRIPE_SECRET_KEY');" },
+    });
+
+    expect(builds[0].tasks[1]).toEqual({
+      name: 'stripe-refund-payment', kind: 'connector-tool', filePath: stripe.filePath,
+      connectorTool: { connector: 'stripe', key: 'refundPayment', definitionHash: 'hash-refundPayment' },
+    });
+    expect(uploads[0].connectors).toEqual([stripe]);
+    expect(uploads[0].tasksWithSiteEnvironment.size).toBe(0);
+    expect(heard).toEqual([{ name: 'STRIPE_SECRET_KEY', kind: 'secret', usedBy: ['connector:stripe'] }]);
+  });
+
+  it('never gives a tool the whole site, whatever its code reads', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const GetPlan = { inputSchema: { safeParse: () => ({ success: true }) }, environment: { TOKEN: WaldeEnv.secret() }, handler: async () => undefined };
+    const result = await pushOf([taskDescriptor('get-plan', GetPlan), ...connectorTaskDescriptorsOf(stripe)], undefined, {
+      connectors: [stripe], uploads, sources: { '/project/dev/cloud/src/lib/a.ts': "MakeWaldeCloud().secret('TOKEN');" },
+    });
+    expect(result.undeclaredReads.map((read) => [read.taskName, read.sharedRuntime])).toEqual([['stripe-list-prices', true], ['stripe-refund-payment', true]]);
+    expect(uploads[0].tasksWithSiteEnvironment.size).toBe(0);
+  });
+});
+
 describe('PushCloudTasks: the paths of the APIs (#2045)', () => {
   it('answers the APIs that declare a path, with the URL path and who may call them', async () => {
     const inputSchema = { safeParse: (raw: unknown) => ({ success: true, data: raw }) };
@@ -432,5 +647,224 @@ describe('PushCloudTasks: the paths of the APIs (#2045)', () => {
       { apiName: 'order-status', urlPath: '/_walde/api/orders/status', auth: 'required' },
       { apiName: 'stripe-webhook', urlPath: '/_walde/api/webhooks/stripe', auth: 'public' },
     ]);
+  });
+});
+
+describe('PushCloudTasks: jobs', () => {
+  class ExportOrders {
+    readonly runtime = WaldeRuntime.job({ size: 'm1.large' });
+    async handler(): Promise<void> {}
+  }
+
+  it('warns that nothing starts a job, and pushes it with a bundle of its own', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const result = await pushOf([taskDescriptor('export-orders', new ExportOrders()), taskDescriptor('sync-crm', new SyncCrm())], undefined, { uploads });
+    expect(result.warnings).toEqual(['The job "export-orders" is not a step of any workflow, so nothing starts it.']);
+    expect(result.sharedLambdas).toEqual([]);
+    expect(uploads[0]?.bundles.map((bundle) => bundle.name)).toEqual(['export-orders', 'sync-crm']);
+  });
+
+  it('does not call a job idle that a workflow has a step for', async () => {
+    const [first] = HANDLE_REQUEST.steps;
+    const workflow = { ...HANDLE_REQUEST, steps: [{ ...first, task: { ...first.task, name: 'export-orders' } }] } as CompiledWorkflow;
+    const result = await pushOf([taskDescriptor('export-orders', new ExportOrders())], undefined, { workflows: [workflow] });
+    expect(result.warnings.filter((warning) => warning.includes('nothing starts it'))).toEqual([]);
+  });
+
+  it('reports an undeclared read of a job, but never asks for the whole site for it', async () => {
+    class NightlyExport extends ExportOrders {
+      readonly triggers = [WaldeTrigger.schedule('nightly', WaldeSchedule.daily().at('02:00').inTimeZone('Europe/Rome'))];
+    }
+    const declarer = { inputSchema: { safeParse: () => ({ success: true }) }, environment: { TOKEN: WaldeEnv.secret() }, handler: async () => undefined };
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const result = await pushOf([taskDescriptor('get-plan', declarer), taskDescriptor('export-orders', new NightlyExport())], undefined, {
+      uploads, sources: { '/project/dev/cloud/src/lib/a.ts': "MakeWaldeCloud().secret('TOKEN');" },
+    });
+    expect(result.undeclaredReads.map((read) => [read.taskName, read.runsAsJob])).toEqual([['export-orders', true]]);
+    expect(uploads[0].tasksWithSiteEnvironment.size).toBe(0);
+  });
+
+  it('says where each task runs, and does not call a job with a trigger idle', async () => {
+    class NightlyExport extends ExportOrders {
+      readonly triggers = [WaldeTrigger.schedule('nightly', WaldeSchedule.daily().at('02:00').inTimeZone('Europe/Rome'))];
+    }
+    const result = await pushOf([taskDescriptor('export-orders', new NightlyExport()), taskDescriptor('sync-crm', new SyncCrm())]);
+    expect(result.warnings).toEqual([]);
+    const runsIn = Object.fromEntries(result.triggerSummary.map((row) => [row.taskName, row.runsIn]));
+    expect(runsIn).toEqual({ 'export-orders': 'job', 'sync-crm': 'lambda' });
+  });
+
+  it('warns about an interval shorter than the job may take, and about no other schedule', async () => {
+    class ImportLeads extends ExportOrders {
+      readonly triggers = [
+        WaldeTrigger.schedule('poll', WaldeSchedule.every(15).minutes()),
+        WaldeTrigger.schedule('hourly', WaldeSchedule.every(1).hours()),
+        WaldeTrigger.schedule('often', WaldeSchedule.cron('0/5 * * * ? *').inTimeZone('UTC')),
+      ];
+    }
+    const result = await pushOf([taskDescriptor('import-leads', new ImportLeads())]);
+    expect(result.warnings).toEqual([
+      'The schedule "poll" of the job "import-leads" is due every 15 minutes, and one run may take up to 1 hour. Runs of a schedule do not overlap, so later ticks wait.',
+    ]);
+  });
+});
+
+describe('PushCloudTasks: container pools', () => {
+  const shared = (minWarm: number): ReturnType<typeof WaldeRuntime.containerPool> => WaldeRuntime.containerPool('shared', { size: 'm1.medium', minWarm });
+  const poolTask = (name: string, runtime = shared(0), members: Record<string, unknown> = {}): CloudTaskDescriptor =>
+    taskDescriptor(name, Object.assign(new (class { async handler(): Promise<void> {} })(), { runtime, ...members }));
+
+  it('answers the groups, uploads them, and warns that nothing starts a task', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const result = await pushOf([poolTask('draft-reply'), poolTask('sort-message')], undefined, { uploads });
+    expect(result.containerPools).toEqual([{
+      pool: 'shared', size: 'm1.medium', tasks: ['draft-reply', 'sort-message'], permissions: [], secrets: [],
+      runsPerContainer: 20, memoryPerRunMb: 204, maxContainers: 5, minWarm: 0,
+    }]);
+    expect(uploads[0]?.containerPools?.map((group) => group.tasks)).toEqual([['draft-reply', 'sort-message']]);
+    expect(result.warnings).toEqual([
+      'The task "draft-reply" is not a step of any workflow, so nothing starts it.',
+      'The task "sort-message" is not a step of any workflow, so nothing starts it.',
+    ]);
+  });
+
+  it('says that a trigger starts a task in a pool, and what warm containers cost', async () => {
+    const triggers = [WaldeTrigger.schedule('poll', WaldeSchedule.every(15).minutes())];
+    const result = await pushOf([poolTask('sync-crm', shared(1), { triggers })]);
+    expect(result.triggerSummary.map((row) => row.runsIn)).toEqual(['pool']);
+    expect(result.warnings).toEqual([
+      'The schedule "poll" of the task "sync-crm" is due every 15 minutes, and one run may take up to 1 hour. Runs of a schedule do not overlap, so later ticks wait.',
+      'The pool "shared" keeps 1 container of size m1.medium on at all times. The account pays for it by the minute, also when it holds no run.',
+    ]);
+  });
+
+  it('counts the warm containers of every group of a pool', async () => {
+    const triggers = [WaldeTrigger.schedule('daily', WaldeSchedule.daily().at('02:00').inTimeZone('UTC'))];
+    const secretive = { ...poolTask('sync-crm', shared(1), { triggers }), environment: [{ name: 'CRM_TOKEN', kind: 'secret' as const, required: false }] };
+    const result = await pushOf([poolTask('draft-reply', shared(1), { triggers }), secretive as CloudTaskDescriptor]);
+    expect(result.warnings).toEqual([
+      'The pool "shared" keeps 2 containers of size m1.medium on at all times, 1 for each of its 2 groups. The account pays for them by the minute, also when they hold no run.',
+    ]);
+  });
+});
+
+describe('PushCloudTasks: agents (#2033)', () => {
+  const listPrices = { connector: 'stripe', tool: 'listPrices', limits: [] } as const;
+  const refundPayment = { connector: 'stripe', tool: 'refundPayment', limits: [] } as const;
+  const support: CloudAgentDescriptor = {
+    name: 'support', instructions: 'You help.', tools: [], skills: [], className: 'Support', filePath: '/project/dev/cloud/src/agents/support.ts',
+    permissions: [{ kind: 'store', name: 'orders', capabilities: ['read'] }],
+    connectors: [listPrices],
+    note: null,
+  };
+  const profile = (name: string, chat: CloudAgentProfileDescriptor['chat']): CloudAgentProfileDescriptor => ({
+    name, agent: 'support', model: 'anthropic/claude-opus-5-5', chat, className: 'SupportChat', filePath: `/project/dev/cloud/src/agents/${name}.ts`,
+    runtime: { kind: 'job', size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 },
+  });
+  const chat = { name: 'Support', description: 'Answers questions.', handle: 'support' };
+
+  it('pushes one task per profile with a chat, with the grants of its agent and nothing of the site configuration', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const onUndeclaredReads = vi.fn();
+    const result = await pushOf([], undefined, {
+      uploads,
+      onUndeclaredReads,
+      agents: [support],
+      agentProfiles: [profile('support-bulk', null), profile('support-chat', chat)],
+      sources: { '/project/dev/cloud/src/tools/leak.ts': 'export const key = process.env.STRIPE_KEY;' },
+    });
+
+    expect(uploads[0].tasks).toEqual([{
+      name: 'walde-chat-support-chat',
+      kind: 'agent',
+      triggers: [],
+      permissions: support.permissions,
+      auth: PUBLIC_CLOUD_API_AUTH_RULE,
+      environment: [],
+      runtime: { kind: 'job', size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 },
+      agent: { source: 'chat', agent: 'support', profile: 'support-chat', model: 'anthropic/claude-opus-5-5', chat },
+      connectors: [listPrices],
+    }]);
+    expect(uploads[0].tasksWithSiteEnvironment.size).toBe(0);
+    expect(onUndeclaredReads).not.toHaveBeenCalled();
+    // Walde starts an agent, so it is no job that nothing starts.
+    expect(result.warnings).toEqual([]);
+  });
+
+  it('pushes one task per agent step, with the grants of the agent and of the step', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const builds: BundleBuilderInput[] = [];
+    const permissions = [...support.permissions, { kind: 'store', name: 'customers', capabilities: ['read'] } as const];
+    const schemas = { inputJsonSchema: { type: 'object' }, outputJsonSchema: { type: 'object', properties: {} } };
+    const step: CloudAgentStepDescriptor = {
+      name: 'classify', profile: 'support-bulk', agent: 'support', goal: 'Classify it.', ...schemas, permissions, connectors: [listPrices, refundPayment], conversation: null,
+      tools: [{ toolName: 'get_order', source: { kind: 'own' } }, { toolName: 'find_customer', source: { kind: 'step', name: 'classify' } }],
+      className: 'Classify', filePath: '/project/dev/cloud/src/steps/classify.ts', note: null,
+    };
+    const tool = (fileName: string, toolName: string, className: string) =>
+      ({ fileName, toolName, className, filePath: `/project/dev/cloud/src/tools/${fileName}.ts` }) as CloudDescriptor['tools'][number];
+    await pushOf([], undefined, {
+      uploads,
+      builds,
+      tools: [tool('get-order', 'get_order', 'GetOrder'), tool('find-customer', 'find_customer', 'FindCustomer')],
+      agents: [{ ...support, tools: [{ toolName: 'get_order', source: { kind: 'own' } }] }],
+      agentProfiles: [profile('support-bulk', null)],
+      agentSteps: [step],
+    });
+
+    expect(uploads[0].tasks).toMatchObject([{
+      name: 'walde-step-classify', kind: 'agent', triggers: [], permissions, runtime: { kind: 'job', size: 'c1.medium' },
+      agent: { source: 'step', agent: 'support', profile: 'support-bulk', model: 'anthropic/claude-opus-5-5', step: { name: 'classify', conversation: null } },
+      connectors: [listPrices, refundPayment],
+    }]);
+    expect(builds[0].agents).toMatchObject([{
+      taskName: 'walde-step-classify',
+      tools: [{ fileName: 'get-order' }],
+      step: { name: 'classify', goal: 'Classify it.', ...schemas, tools: [{ fileName: 'find-customer' }], connectors: [refundPayment] },
+    }]);
+  });
+
+  it.each(['callback', 'human'] as const)('builds a %s step from its file in the steps directory, and a task of another file from its own', async (kind) => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const builds: BundleBuilderInput[] = [];
+    const quote: CloudTaskDescriptor = { ...taskDescriptor('request-quote', new SyncCrm()), kind, triggers: [] };
+    const stepFilePaths = ['classify', 'request-quote'].map((name) => `/project/dev/cloud/src/steps/${name}.ts`);
+    await pushOf([taskDescriptor('classify', new SyncCrm()), quote], undefined, { uploads, builds, stepFilePaths, taskNames: ['classify'] });
+
+    expect(builds[0].tasks).toMatchObject([
+      { name: 'classify', kind: 'task', filePath: '/project/dev/cloud/src/tasks/classify.ts' },
+      { name: 'request-quote', kind, filePath: '/project/dev/cloud/src/steps/request-quote.ts' },
+    ]);
+    expect(uploads[0].tasks).toMatchObject([{ name: 'classify' }, { name: 'request-quote', kind, triggers: [] }]);
+  });
+
+  it('writes who receives the notes of a chat and of a step in the source of its task, and marks a step with its own', async () => {
+    const root = { recipient: { kind: 'root' }, source: { kind: 'own' } } as const;
+    const byField = { recipient: { kind: 'input', field: 'ownerEmail' }, source: { kind: 'step', name: 'alone' } } as const;
+    const stepOf = (name: string, agent: string, note: CloudAgentStepDescriptor['note']): CloudAgentStepDescriptor => ({
+      name, profile: `${agent}-chat`, agent, goal: 'Do it.', inputJsonSchema: { type: 'object' }, outputJsonSchema: { type: 'object' }, permissions: [], connectors: [], conversation: null, tools: [], note,
+      className: 'Step', filePath: `/project/dev/cloud/src/steps/${name}.ts`,
+    });
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const builds: BundleBuilderInput[] = [];
+    await pushOf([], undefined, {
+      uploads, builds,
+      agents: [{ ...support, connectors: [], note: root }, { ...support, name: 'quiet', connectors: [] }],
+      agentProfiles: [profile('support-chat', chat), { ...profile('quiet-chat', { ...chat, handle: 'quiet' }), agent: 'quiet' }],
+      agentSteps: [stepOf('with-agent', 'support', root), stepOf('alone', 'quiet', byField)],
+    });
+
+    const recipients = Object.fromEntries(uploads[0].tasks.map((task) => [task.name, task.kind === 'agent' ? task.agent.noteRecipient : 'no agent']));
+    expect(recipients).toEqual({
+      'walde-chat-support-chat': { kind: 'root' }, 'walde-chat-quiet-chat': undefined,
+      'walde-step-with-agent': { kind: 'root' }, 'walde-step-alone': { kind: 'input', field: 'ownerEmail' },
+    });
+    expect(Object.fromEntries(builds[0].agents!.flatMap(({ step }) => (step === undefined ? [] : [[step.name, step.noteRecipient]])))).toEqual({
+      'with-agent': null, alone: { kind: 'input', field: 'ownerEmail' },
+    });
+  });
+
+  it('refuses a descriptor whose profile names an agent it does not hold', async () => {
+    await expect(pushOf([], undefined, { agentProfiles: [profile('support-chat', chat)] })).rejects.toThrow();
   });
 });

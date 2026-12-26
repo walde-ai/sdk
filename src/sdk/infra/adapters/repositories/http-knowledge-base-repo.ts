@@ -109,12 +109,13 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
     return data.removed;
   }
 
-  async requestAttachmentUpload(projectId: string, params: { chatId: string; fileName: string; contentType: string }): Promise<KnowledgeBaseAttachmentUpload> {
+  async requestAttachmentUpload(projectId: string, params: { chatId: string; fileName: string; contentType: string; sizeBytes?: number }): Promise<KnowledgeBaseAttachmentUpload> {
     const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/attachments/upload`;
     return await this.apiClient.post<KnowledgeBaseAttachmentUpload>(path, {
       chatId: params.chatId,
       fileName: params.fileName,
       contentType: params.contentType,
+      ...(params.sizeBytes === undefined ? {} : { sizeBytes: params.sizeBytes }),
     });
   }
 

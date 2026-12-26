@@ -490,12 +490,12 @@ describe('invokeTask over an isolated test trigger', () => {
     expect(refused).toMatchObject({ kind: 'rejected', reason: 'invalid-input', message: 'Invalid input: orderId (expected a string orderId)' });
   });
 
-  it('leaves the production default registry serving the HTTP trigger, then the schedule and event triggers', async () => {
+  it('leaves the production default registry serving the HTTP trigger, then the schedule and event triggers of a Lambda and of a job, then a connector call and a step', async () => {
     const { DefaultInvocationAdapterRegistryFactory } = await import('../../runtime/default-invocation-adapter-registry');
 
     const registry = new DefaultInvocationAdapterRegistryFactory().create();
 
-    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api', 'schedule', 'event']);
+    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api', 'schedule', 'event', 'schedule', 'event', 'connector-call', 'workflow-step']);
     expect(registry.find({ kind: 'test-webhook', event: 'x', delivery: 'd' })).toBeUndefined();
   });
 });

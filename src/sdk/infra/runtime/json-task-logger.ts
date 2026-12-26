@@ -1,11 +1,20 @@
-import type { ITaskLogger, TaskExecution } from '@/sdk/domain/entities/task-context';
+import type { AGENT_TASK_KIND } from '@/sdk/domain/entities/agent-task-name';
+import type { ITaskLogger, TaskExecution, TaskKind } from '@/sdk/domain/entities/task-context';
+import type { WORKFLOW_UPGRADE_TASK_KIND } from '@/sdk/domain/entities/workflow/workflow-upgrade-task';
 
 export type TaskLoggerSeverity = 'DEBUG' | 'INFO' | 'WARN' | 'ERROR';
 
+/** The execution a line belongs to: that of a task, the run of an agent, or a call of a workflow's upgrade function. */
+export interface LoggedExecution extends Omit<TaskExecution, 'taskKind'> {
+  readonly taskKind: TaskKind | typeof AGENT_TASK_KIND | typeof WORKFLOW_UPGRADE_TASK_KIND;
+}
+
 /** What identifies the lines one invocation logs: its execution and the kind of trigger that caused it. */
 export interface TaskLoggerBinding {
-  readonly execution: TaskExecution;
+  readonly execution: LoggedExecution;
   readonly triggerKind: string;
+  /** For a line of an agent's tool: who called it. */
+  readonly agentTool?: { readonly agent: string; readonly tool: string };
 }
 
 /** Where a logger writes one line; the default is the standard output, which Lambda captures. */
@@ -45,14 +54,16 @@ export const TASK_LOG_SOURCE = 'walde-task-lambda';
  * carries is what the caller passes.
  */
 export class JsonTaskLogger implements ITaskLogger {
-  private readonly execution: TaskExecution;
+  private readonly execution: LoggedExecution;
   private readonly triggerKind: string;
+  private readonly agentTool: TaskLoggerBinding['agentTool'];
   private readonly write: TaskLogWriter;
   private readonly site: TaskLogSite;
 
   constructor(params: TaskLoggerBinding, write?: TaskLogWriter, site: TaskLogSite = {}) {
     this.execution = params.execution;
     this.triggerKind = params.triggerKind;
+    this.agentTool = params.agentTool;
     this.site = site;
     this.write = write ?? ((line: string): void => {
       // eslint-disable-next-line no-console
@@ -85,6 +96,10 @@ export class JsonTaskLogger implements ITaskLogger {
     entry.taskName = this.execution.taskName;
     entry.taskKind = this.execution.taskKind;
     entry.triggerKind = this.triggerKind;
+    if (this.agentTool !== undefined) {
+      entry.agent = this.agentTool.agent;
+      entry.tool = this.agentTool.tool;
+    }
     if (this.site.siteId !== undefined) {
       entry.siteId = this.site.siteId;
     }

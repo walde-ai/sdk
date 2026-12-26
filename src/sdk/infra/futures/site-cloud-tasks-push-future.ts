@@ -13,6 +13,8 @@ import { FindUndeclaredEnvironmentReads } from '@/sdk/domain/interactors/cloud/f
 import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import { PushCloudTasks, PushCloudTasksInput } from '@/sdk/domain/interactors/cloud/push-cloud-tasks';
 import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
+import { CheckAgentBundles } from '@/sdk/domain/interactors/cloud/check-agent-bundles';
+import { AGENT_BUNDLE_LOAD_TIMEOUT_MS, ChildProcessAgentBundleLoader } from '@/sdk/infra/adapters/child-process-agent-bundle-loader';
 import { BundleBuilder, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/adapters/bundle-builder';
 import {
   listChartFiles,
@@ -26,6 +28,17 @@ import {
   listSkillFiles,
   listSkillFolders,
   skillsDirectoryBeside,
+  casesDirectoryBeside,
+  listCaseCategoriesFiles,
+  listConnectorFiles,
+  connectorsDirectoryBeside,
+  listAgentFiles,
+  listStepFiles,
+  agentsDirectoryBeside,
+  stepsDirectoryBeside,
+  listWorkflowFiles,
+  listWorkflowVersionsFiles,
+  workflowsDirectoryBeside,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
@@ -115,8 +128,19 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     const skillsDirectoryPath = skillsDirectoryBeside(this.storesDirectoryPath);
     const skillFilePaths = await listSkillFiles(skillsDirectoryPath);
     const skillFolders = await listSkillFolders(skillsDirectoryPath);
+    // Connectors live beside the stores too: dev/cloud/src/connectors, each with its folder.
+    const connectorFilePaths = await listConnectorFiles(connectorsDirectoryBeside(this.storesDirectoryPath));
+    // Agents and their profiles live beside the stores too: dev/cloud/src/agents.
+    const agentFilePaths = await listAgentFiles(agentsDirectoryBeside(this.storesDirectoryPath));
+    // Steps live beside the stores too: dev/cloud/src/steps.
+    const stepFilePaths = await listStepFiles(stepsDirectoryBeside(this.storesDirectoryPath));
     // Feeds live beside the stores too: dev/cloud/src/feeds.
     const feedFilePaths = await listFeedFiles(feedsDirectoryBeside(this.storesDirectoryPath));
+    // Workflows live beside the stores too: dev/cloud/src/workflows.
+    const workflowFilePaths = await listWorkflowFiles(workflowsDirectoryBeside(this.storesDirectoryPath));
+    const workflowVersionsFilePaths = await listWorkflowVersionsFiles(workflowsDirectoryBeside(this.storesDirectoryPath));
+    // Case categories live beside the stores too: dev/cloud/src/cases/categories.ts.
+    const caseCategoriesFilePaths = await listCaseCategoriesFiles(casesDirectoryBeside(this.storesDirectoryPath));
     const presetFilePaths = await this.resolvePresetFilePaths();
     const backend = this.parent.getConfig().backendCommunication;
     const s3ClientFactory = this.parent.getConfig().config.s3ClientFactory;
@@ -132,6 +156,11 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
         temporaryRootDirectory: os.tmpdir(),
       })),
       new FindUndeclaredEnvironmentReads(new FileSystemScaffoldingRepo()),
+      new CheckAgentBundles(new ChildProcessAgentBundleLoader({
+        timeoutMs: AGENT_BUNDLE_LOAD_TIMEOUT_MS,
+        nodeExecutablePath: process.execPath,
+        temporaryRootDirectory: os.tmpdir(),
+      })),
       cloudLambdaNamesOf,
       this.parent.siteEnvironmentRepo,
     );
@@ -146,7 +175,13 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
       ...(toolFilePaths.length > 0 ? { toolFilePaths } : {}),
       ...(skillFilePaths.length > 0 ? { skillFilePaths } : {}),
       ...(skillFolders.length > 0 ? { skillFolders } : {}),
+      ...(connectorFilePaths.length > 0 ? { connectorFilePaths } : {}),
+      ...(agentFilePaths.length > 0 ? { agentFilePaths } : {}),
+      ...(stepFilePaths.length > 0 ? { stepFilePaths } : {}),
       feedFilePaths,
+      ...(workflowFilePaths.length > 0 ? { workflowFilePaths } : {}),
+      ...(workflowVersionsFilePaths.length > 0 ? { workflowVersionsFilePaths } : {}),
+      ...(caseCategoriesFilePaths.length > 0 ? { caseCategoriesFilePaths } : {}),
       ...(presetFilePaths.length > 0 ? { presetFilePaths } : {}),
       storesDirectoryPath: this.storesDirectoryPath,
       // Without a walde.json above the sources, the files are named from the working directory.

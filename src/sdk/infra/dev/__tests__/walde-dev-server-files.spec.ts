@@ -1,12 +1,12 @@
 import * as fs from 'fs';
 import * as http from 'http';
-import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WaldeDevServer } from '../walde-dev-server';
+import { freePort } from './free-port';
 
 const SDK_ENTRY = path.resolve(__dirname, '../../../../node.ts');
 
@@ -269,18 +269,3 @@ export class AvatarDesk extends WaldeApi<{ path: string; contentType: string }, 
     server = null;
   });
 });
-
-async function freePort(): Promise<number> {
-  return await new Promise<number>((resolve, reject) => {
-    const probe = net.createServer();
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      if (address === null || typeof address === 'string') {
-        probe.close();
-        reject(new Error('Failed to allocate port'));
-        return;
-      }
-      probe.close(() => resolve(address.port));
-    });
-  });
-}

@@ -6,11 +6,13 @@ import {
 } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import { DEFAULT_OAUTH_CALLBACK_PATH } from '@/sdk/domain/entities/identity-provider';
 import { resolveDefaultUserPool } from '@/sdk/domain/entities/user-pool-definition-reader';
+import { DEDICATED_RUNTIME_DEFAULTS } from '@/sdk/domain/entities/dedicated-runtime-rule';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
 import type { WaldeIdentityProviderSpec } from '@/sdk/domain/entities/identity-provider';
 import type {
   CloudApiPermission,
   CloudChartDescriptor,
+  CloudConnectorDescriptor,
   CloudDescriptor,
   CloudFeedDescriptor,
   CloudFilesDescriptor,
@@ -21,31 +23,56 @@ import type {
   CloudToolDescriptor,
   CloudSkillDescriptor,
   CloudUserPoolDescriptor,
+  CloudWorkflowUpgrade,
   ICloudDescriptorRunner,
+  RawCloudTaskDescriptor,
   UnreadCloudDirectory,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { assertCloudApiPaths } from '@/sdk/domain/entities/cloud-api-custom-path';
 import { cloudSourcePathOf } from '@/sdk/domain/entities/cloud-source-path';
+import { assertConnectors } from './assert-connectors';
+import { checkBoundValueSources } from './check-bound-value-sources';
+import { plainTaskWithoutTrigger } from '@/sdk/domain/entities/plain-task-without-trigger';
+import type { CompiledWorkflow } from '@/sdk/domain/entities/workflow/compiled-workflow';
+import { findSharedCommand } from '@/sdk/domain/entities/workflow/shared-command';
+import { taskNamesOfSteps } from '@/sdk/domain/entities/workflow/task-names-of-steps';
+import { MAX_WORKFLOWS_PER_SITE } from '@/sdk/domain/entities/workflow/workflow-limits';
+import { refuseVersionsWithoutWorkflow } from '@/sdk/domain/entities/workflow/workflow-versions-file';
+import { CompileWorkflow } from './compile-workflow';
 import { checkSkillFolders } from './read-skills-module';
-import { DEDICATED_RUNTIME_DEFAULTS } from '@/sdk/domain/entities/dedicated-runtime-rule';
+import { refusedTaskNameReason } from '@/sdk/domain/entities/agent-task-name';
 import { FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
 import { feedFilePath } from '@/sdk/domain/entities/feed-definition-reader';
 import { validateCloudPermissions } from './validate-cloud-permissions';
+import { workflowUpgradesOf } from './workflow-upgrade-tasks';
 
 /** The trigger an `api` task declares exactly one of, and a plain task none of. */
 const HTTP_API_TRIGGER_KIND = 'http-api';
 
-/** The plain task\'s refusal: its wording names the two ways out. */
-function plainTaskWithoutTrigger(file: string): WaldeConfigurationError {
-  return new WaldeConfigurationError(
-    `The task file "${file}" declares a task of kind "task" with no trigger; declare one with WaldeTrigger.schedule(...) or WaldeTrigger.event(...), or extend WaldeApi to serve it over HTTP.`,
-    { file },
-  );
+/** The project's own SDK reads the task, and one that predates runtimes sends none. */
+function withRuntime(task: RawCloudTaskDescriptor): CloudTaskDescriptor {
+  return { ...task, runtime: task.runtime ?? { kind: 'dedicated', ...DEDICATED_RUNTIME_DEFAULTS } };
+}
+
+/**
+ * The runtime in a task's bundle is that of the project's own SDK. One that
+ * predates steps reports no contract, and every run of the workflow would
+ * fail at such a task.
+ */
+function assertTasksRunAsSteps(workflow: CompiledWorkflow, tasks: readonly RawCloudTaskDescriptor[]): void {
+  const task = workflow.steps.map((step) => tasks.find(({ name }) => step.kind === 'task' && name === step.task.name)).find((candidate) => candidate !== undefined && candidate.stepContract === undefined);
+  if (task !== undefined) {
+    throw new WaldeConfigurationError(
+      `The cloud code cannot be pushed. The workflow "${workflow.name}" runs the task "${task.name}" as a step, and the @walde.ai/sdk installed in dev/cloud is too old for that. Update @walde.ai/sdk in the project and push it again.`,
+      { workflow: workflow.name, task: task.name },
+    );
+  }
 }
 
 function unreadDirectoryWarning(directory: UnreadCloudDirectory): string {
-  return `dev/cloud/src/${directory} was not read: the @walde.ai/sdk installed in dev/cloud does not support ${directory}. If this folder declares ${directory}, update the package and push again.`;
+  const declared = directory === 'cases' ? 'case categories' : directory === 'steps' ? 'agent steps' : directory;
+  return `dev/cloud/src/${directory} was not read: the @walde.ai/sdk installed in dev/cloud does not support ${declared}. If this folder declares ${declared}, update the package and push again.`;
 }
 
 const ENVIRONMENT_KINDS: readonly string[] = Object.freeze(['variable', 'secret']);
@@ -128,8 +155,8 @@ function environmentKindConflict(
  * project's modules through the runner, refuses what breaks a rule of the
  * authoring surface with a message naming the file, resolves the project's
  * default user pool, and checks what only the whole descriptor can show:
- * that every module loaded, that no two files name one task, that every task
- * is deployable, that every grant names a store or pool the project
+ * that every module loaded, that no two files name one task, that every
+ * workflow compiles, that every task is deployable, that every grant names a store or pool the project
  * defines with capabilities it allows, and that two tasks declaring one
  * environment name agree on its kind. Every list comes back sorted by name.
  *
@@ -138,16 +165,23 @@ function environmentKindConflict(
  * reads a complete descriptor.
  */
 export class ReadCloudDescriptor {
+  private readonly compileWorkflow = new CompileWorkflow();
+
   constructor(private readonly runner: ICloudDescriptorRunner) {}
 
   async execute(input: CloudDescriptorRunInput): Promise<CloudDescriptor> {
     this.assertUniqueInputTaskFiles(input);
+    this.assertWorkflowCount(input.workflowFilePaths ?? []);
     const output = await this.runner.run(input);
     const unreadDirectories = output.unreadDirectories ?? [];
     // Skills an SDK cannot read are no skills: their folders follow no rule.
     const skillWarnings = unreadDirectories.includes('skills')
       ? []
       : checkSkillFolders(input.skillFilePaths ?? [], input.skillFolders ?? []);
+    // The same holds for the versions file of a workflow.
+    if (!unreadDirectories.includes('workflows')) {
+      this.assertVersionsHaveWorkflows(input);
+    }
 
     if (output.failures.length > 0) {
       const [first] = output.failures;
@@ -159,7 +193,11 @@ export class ReadCloudDescriptor {
 
     this.assertUniqueTaskNames(output);
     this.assertNoReservedTaskName(output);
-    this.assertDeployable(output);
+    const { workflows, workflowUpgrades, workflowWarnings } = this.compileWorkflows(output);
+    this.assertDeployable(output, taskNamesOfSteps(workflows));
+    checkBoundValueSources({
+      agents: output.agents ?? [], profiles: output.agentProfiles ?? [], steps: output.agentSteps ?? [], workflows,
+    });
     this.assertApiPaths(output);
 
     const rawPools = output.userPools;
@@ -205,6 +243,13 @@ export class ReadCloudDescriptor {
       rawFiles,
       rawFeeds,
     );
+    const rawConnectors = output.connectors ?? [];
+    assertConnectors({
+      connectors: rawConnectors,
+      tasks: output.tasks.map(withRuntime),
+      userPools: rawPools.map((pool) => ({ name: pool.name, environment: userPoolEnvironmentDeclarations(pool) })),
+      skillNames: (output.skills ?? []).map((skill) => skill.name),
+    });
     this.assertEnvironmentKinds(output);
 
     const stores = Object.freeze([...output.stores].sort(byName).map((store) => Object.freeze({
@@ -237,6 +282,12 @@ export class ReadCloudDescriptor {
     const skills: readonly CloudSkillDescriptor[] = Object.freeze(
       [...(output.skills ?? [])].sort(byName).map((skill) => Object.freeze({ ...skill })),
     );
+    const connectors: readonly CloudConnectorDescriptor[] = Object.freeze(
+      [...rawConnectors].sort(byName).map((connector) => Object.freeze({ ...connector })),
+    );
+    const agents = Object.freeze([...(output.agents ?? [])].sort(byName).map((agent) => Object.freeze({ ...agent })));
+    const agentProfiles = Object.freeze([...(output.agentProfiles ?? [])].sort(byName).map((profile) => Object.freeze({ ...profile })));
+    const agentSteps = Object.freeze([...(output.agentSteps ?? [])].sort(byName).map((step) => Object.freeze({ ...step })));
     const feeds: readonly CloudFeedDescriptor[] = Object.freeze([...rawFeeds].sort(byName).map((feed) => Object.freeze({
       name: feed.name,
       auth: freezeAuth(feed.auth),
@@ -275,8 +326,7 @@ export class ReadCloudDescriptor {
           permissions: freezePermissions(task.permissions),
           auth: freezeAuth(task.auth ?? PUBLIC_CLOUD_API_AUTH_RULE),
           environment: Object.freeze((task.environment ?? []).map((declaration) => Object.freeze({ ...declaration }))),
-          // The project's own SDK reads the task, and one that predates runtimes sends none.
-          runtime: Object.freeze({ ...(task.runtime ?? { kind: 'dedicated' as const, ...DEDICATED_RUNTIME_DEFAULTS }) }),
+          runtime: Object.freeze({ ...withRuntime(task).runtime }),
         })),
     );
     // An SDK that sends no runtime also logs no read of an undeclared entry: the two came together.
@@ -296,6 +346,7 @@ export class ReadCloudDescriptor {
           (chart): string =>
             `Chart '${chart.name}': part of properties version ${chart.properties.version} cannot be checked by the platform. Edits from the CLI and the admin SDK skip those rules; your handlers still enforce them.`,
         ),
+      ...workflowWarnings,
     ]);
     const presetApis = Object.freeze(
       [...(output.presetApis ?? [])].sort(byName).map((api) => Object.freeze({ ...api })),
@@ -305,7 +356,51 @@ export class ReadCloudDescriptor {
         .sort((left, right) => byName({ name: left.pool }, { name: right.pool }))
         .map((pool) => Object.freeze({ ...pool })),
     );
-    return Object.freeze({ stores, charts, ledgers, files, tools, skills, feeds, userPools, tasks, tasksWithoutUndeclaredReadLog, warnings, presetApis, presetUserPools });
+    return Object.freeze({ stores, charts, ledgers, files, tools, skills, connectors, agents, agentProfiles, agentSteps, feeds, workflows, workflowUpgrades, caseCategories: Object.freeze([...(output.caseCategories ?? [])]), userPools, tasks, tasksWithoutUndeclaredReadLog, unreadDirectories, warnings, presetApis, presetUserPools });
+  }
+
+  private assertWorkflowCount(workflowFilePaths: readonly string[]): void {
+    if (workflowFilePaths.length > MAX_WORKFLOWS_PER_SITE) {
+      throw new WaldeConfigurationError(
+        `The cloud code cannot be pushed. The project declares ${workflowFilePaths.length} workflows, exceeding the limit of ${MAX_WORKFLOWS_PER_SITE}.`,
+        { workflowCount: workflowFilePaths.length },
+      );
+    }
+  }
+
+  private assertVersionsHaveWorkflows({ workflowFilePaths = [], workflowVersionsFilePaths = [] }: CloudDescriptorRunInput): void {
+    const refusal = refuseVersionsWithoutWorkflow({ workflowFilePaths, versionsFilePaths: workflowVersionsFilePaths });
+    if (refusal !== null) {
+      throw new WaldeConfigurationError(`The cloud code cannot be pushed. ${refusal.message}`, refusal.details);
+    }
+  }
+
+  /** Compiles the workflows in name order. The first one with a problem refuses the push, with all of its problems. */
+  private compileWorkflows(output: CloudDescriptorRunOutput): {
+    readonly workflows: readonly CompiledWorkflow[];
+    readonly workflowUpgrades: readonly CloudWorkflowUpgrade[];
+    readonly workflowWarnings: readonly string[];
+  } {
+    // A runner that predates the runtimes sends none.
+    const taskTimeouts = new Map(output.tasks.flatMap(({ name, runtime }) => (runtime === undefined ? [] : [[name, runtime.timeoutSeconds] as const])));
+    const sources = [...(output.workflows ?? [])].sort(byName);
+    const compiled = sources.map((source) => {
+      const result = this.compileWorkflow.execute({ source, taskTimeouts });
+      if (!result.ok) {
+        throw new WaldeConfigurationError(`The cloud code cannot be pushed. ${result.refusal}`, { file: source.filePath, name: source.name });
+      }
+      assertTasksRunAsSteps(result.workflow, output.tasks);
+      return result;
+    });
+    const shared = findSharedCommand(compiled.map(({ workflow }) => workflow));
+    if (shared !== null) {
+      throw new WaldeConfigurationError(`The cloud code cannot be pushed. ${shared.problem}`, { command: shared.command, workflows: shared.workflows });
+    }
+    return {
+      workflows: Object.freeze(compiled.map(({ workflow }) => workflow)),
+      workflowUpgrades: Object.freeze(sources.flatMap(workflowUpgradesOf)),
+      workflowWarnings: compiled.flatMap(({ warnings }) => warnings),
+    };
   }
 
   /**
@@ -363,7 +458,8 @@ export class ReadCloudDescriptor {
 
   /**
    * The push builds the task that admits the listeners of the project's
-   * feeds, so no file of the project may take its name, feeds or not.
+   * feeds and the tasks of its agents, so no file of the project may take
+   * their names, feeds and agents or not.
    */
   private assertNoReservedTaskName(output: CloudDescriptorRunOutput): void {
     const reserved = output.tasks.find((task) => task.name === FEED_GATE_TASK_NAME);
@@ -373,6 +469,13 @@ export class ReadCloudDescriptor {
         `${file}: the task name "${FEED_GATE_TASK_NAME}" is reserved to the platform.`,
         { file, name: FEED_GATE_TASK_NAME },
       );
+    }
+    for (const task of output.tasks) {
+      const refusal = refusedTaskNameReason(task.name);
+      if (refusal !== null) {
+        const file = cloudSourcePathOf(this.fileOf(output, task));
+        throw new WaldeConfigurationError(`${file}: ${refusal}`, { file, name: task.name });
+      }
     }
   }
 
@@ -459,14 +562,21 @@ export class ReadCloudDescriptor {
 
   /**
    * What is deployable: an `api` task declares exactly one `http-api`
-   * trigger, and a plain task at least one trigger and none of the HTTP
-   * kind, since it is never reached over HTTP. A plain task without a
-   * trigger is refused by name, with where its trigger or its reusable
-   * classes belong instead.
+   * trigger, and a plain task none of the HTTP kind, since it is never
+   * reached over HTTP. A plain task without a trigger must be a step of a
+   * workflow; otherwise nothing would ever run it, and it is refused by name.
+   * A job or a task of a container pool costs nothing while it waits for its
+   * workflow, so the push only warns about one.
+   * A connector's tool has none: the platform starts it. Neither has a step
+   * that waits for an answer, whose own reader has refused any: a workflow
+   * starts it.
    */
-  private assertDeployable(output: CloudDescriptorRunOutput): void {
+  private assertDeployable(output: CloudDescriptorRunOutput, stepTasks: ReadonlySet<string>): void {
     for (const task of output.tasks) {
       const file = this.fileOf(output, task);
+      if (task.kind === 'connector-tool' || task.kind === 'callback' || task.kind === 'human') {
+        continue;
+      }
       if (task.kind === 'api') {
         const httpTriggers = task.triggers.filter((trigger) => trigger.kind === HTTP_API_TRIGGER_KIND);
         if (task.triggers.length !== 1 || httpTriggers.length !== 1) {
@@ -478,7 +588,8 @@ export class ReadCloudDescriptor {
         continue;
       }
       const httpTriggers = task.triggers.filter((trigger) => trigger.kind === HTTP_API_TRIGGER_KIND);
-      if (task.triggers.length === 0 || httpTriggers.length > 0) {
+      const mayWait = stepTasks.has(task.name) || task.runtime?.kind === 'job' || task.runtime?.kind === 'container-pool';
+      if ((task.triggers.length === 0 && !mayWait) || httpTriggers.length > 0) {
         throw plainTaskWithoutTrigger(file);
       }
     }

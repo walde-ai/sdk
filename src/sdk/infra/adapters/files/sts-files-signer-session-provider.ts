@@ -19,10 +19,11 @@ export const FILES_SIGNER_ROLE_PATH = '/walde/cloud-api/';
 /** The name of every session the provider opens. */
 export const FILES_SIGNER_SESSION_NAME = 'walde-files-signer';
 
-/** The environment variables the provider reads: the deploy writes the first two, Lambda the third. */
+/** The environment variables the provider reads: the platform writes the first two, a container's start the third, and Lambda the last. */
 export const FILES_SIGNER_ENVIRONMENT = Object.freeze({
   siteId: 'WALDE_SITE_ID',
   accountId: 'WALDE_ACCOUNT_ID',
+  accessId: 'WALDE_ACCESS_ID',
   functionName: 'AWS_LAMBDA_FUNCTION_NAME',
 });
 
@@ -76,7 +77,8 @@ function errorNameOf(error: unknown): string {
  * The session behind every download target of a task. It finds the task's
  * signer role without a network call: `CloudApiFilesSignerRole-<siteId>-<hash8>`
  * under `/walde/cloud-api/` in the account `WALDE_ACCOUNT_ID`, where `hash8`
- * is the last eight characters of the Lambda's own name. It assumes the
+ * is `WALDE_ACCESS_ID`, which a container receives because it has no function
+ * name, or else the last eight characters of the Lambda's own name. It assumes the
  * role for 900 seconds and keeps the session while its expiration is at
  * least 660 seconds away (the longest target, an upload's 600, plus a
  * 60-second margin), so every target it signs outlives its lifetime;
@@ -171,18 +173,19 @@ export class StsFilesSignerSessionProvider implements IFilesSignerSessionProvide
     const siteId = read(FILES_SIGNER_ENVIRONMENT.siteId);
     const accountId = read(FILES_SIGNER_ENVIRONMENT.accountId);
     const functionName = read(FILES_SIGNER_ENVIRONMENT.functionName);
+    const accessId = read(FILES_SIGNER_ENVIRONMENT.accessId) ?? (functionName !== undefined && functionName.length >= 8 ? functionName.slice(-8) : undefined);
     const missing = ([
       siteId === undefined ? FILES_SIGNER_ENVIRONMENT.siteId : undefined,
       accountId === undefined ? FILES_SIGNER_ENVIRONMENT.accountId : undefined,
-      functionName === undefined || functionName.length < 8 ? FILES_SIGNER_ENVIRONMENT.functionName : undefined,
+      accessId === undefined ? FILES_SIGNER_ENVIRONMENT.functionName : undefined,
     ] as (string | undefined)[]).filter((name): name is string => name !== undefined);
-    if (missing.length > 0 || siteId === undefined || accountId === undefined || functionName === undefined) {
+    if (missing.length > 0 || siteId === undefined || accountId === undefined || accessId === undefined) {
       return err(new WaldeConfigurationError(
         `${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not configured. A download target is signed by the task's signer role, which the SDK names from the site id, the account id and the Lambda's own name, all present in a deployed task Lambda.`,
         { environmentVariables: missing },
       ));
     }
-    const roleName = filesSignerRoleName(siteId, functionName.slice(-8));
+    const roleName = filesSignerRoleName(siteId, accessId);
     return ok({ roleName, roleArn: `arn:aws:iam::${accountId}:role${FILES_SIGNER_ROLE_PATH}${roleName}` });
   }
 

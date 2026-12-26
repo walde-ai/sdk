@@ -1,13 +1,17 @@
 import type { BaseTriggerSource, TaskTriggerSource } from './task-invocation';
 import type { WaldeScheduleSpec } from './schedule-spec';
+import type { WaldeInputSchema } from './task-input';
 import type { WaldeEventDefinition } from './walde-event';
+import type { WaldeConversationRequest } from './workflow/conversation-request';
+import type { WaldeWhatsAppMessage } from './workflow/whatsapp-message';
 
 /**
  * The kinds of trigger the production surface accepts: a Task reached
  * through the site's API Gateway, a schedule that puts a tick on the Task's
- * queue, and an event name the Task subscribes to.
+ * queue, and an event name the Task subscribes to. A step of a workflow is a
+ * source and no trigger, because a workflow names its tasks.
  */
-export type TriggerKind = TaskTriggerSource['kind'];
+export type TriggerKind = Exclude<TaskTriggerSource['kind'], 'workflow-step'>;
 
 /** The kinds whose work reaches the Task through a queue the platform owns, each under an id the Task gives it. */
 export type IdentifiedTriggerKind = Extract<TriggerKind, 'schedule' | 'event'>;
@@ -75,6 +79,42 @@ export interface WaldeEventTrigger<TInput = never> extends IdentifiedTrigger<'ev
   readonly event: WaldeEventDefinition<TInput>;
 }
 
+/** A command in a WhatsApp message, as `WaldeTrigger.whatsapp(command)` builds it. Only a workflow can have one. */
+export interface WaldeWhatsAppTrigger extends WaldeTrigger<'whatsapp', WaldeWhatsAppMessage> {
+  /** The command without its slash. */
+  readonly id: string;
+}
+
+/** How Walde's agent recognizes that a person asks for a workflow, and what it needs from them. Every member is required. */
+export interface WaldeConversationOptions<TInput = unknown> {
+  /** What the person reads, such as `Pizza order`: one line of 1 to 40 characters. */
+  readonly title: string;
+  /**
+   * What the agent compares with the message: what the workflow does, and
+   * what it is not for. One line of 1 to 300 characters.
+   */
+  readonly description: string;
+  /**
+   * A `z.object` with the fields that the agent may fill, `z.object({})` for
+   * none. It asks the person for the required ones that are missing. Walde
+   * checks the values with the JSON Schema of this object.
+   */
+  readonly input: WaldeInputSchema<TInput>;
+  /** The IANA name of the time zone in which the person means "tonight", such as `Europe/Rome`. */
+  readonly timeZone: string;
+  /**
+   * `true` when the workflow orders, pays or sends something: the person
+   * must say yes first. `false` when a start without asking does no harm.
+   */
+  readonly confirm: boolean;
+}
+
+/** A request in a conversation with Walde's agent, as `WaldeTrigger.conversation(id, options)` builds it. Only a workflow can have one. */
+export interface WaldeConversationTrigger<TInput = unknown> extends WaldeTrigger<'conversation', TInput & WaldeConversationRequest> {
+  readonly id: string;
+  readonly options: WaldeConversationOptions<TInput>;
+}
+
 /**
  * What a Task's `triggers` may hold, given the sources the Task may be
  * started by and the input the Task takes. The type is distributive over the
@@ -110,10 +150,25 @@ export interface WaldeTriggerBuilder {
    * it is the input of the Task's event source.
    */
   event<TInput = never>(id: string, definition: WaldeEventDefinition<TInput>): WaldeEventTrigger<TInput>;
+  /**
+   * The workflow runs when a user of the tenant sends Walde a WhatsApp
+   * message that begins with `/<command>`. The command follows the rule of a
+   * schedule's id and belongs to one workflow of the site. What it delivers
+   * is a `WaldeWhatsAppMessage`. A Task cannot have this trigger.
+   */
+  whatsapp(command: string): WaldeWhatsAppTrigger;
+  /**
+   * The workflow runs when a user of the tenant asks Walde's agent for what
+   * it does, in their own words, on WhatsApp, on Telegram or in the hub. What
+   * it delivers is the `input` that the agent took from the conversation,
+   * with the members of a `WaldeConversationRequest`. The id follows the rule
+   * of a schedule's. A workflow has one such trigger at most, a Task none.
+   */
+  conversation<TInput>(id: string, options: WaldeConversationOptions<TInput>): WaldeConversationTrigger<TInput>;
 }
 
 /**
- * Authoring helpers for the `triggers` of a Task. Every descriptor is frozen
+ * Authoring helpers for the `triggers` of a Task or a workflow. Every descriptor is frozen
  * plain data: nothing about it needs reflection or decorators.
  */
 export const WaldeTrigger: WaldeTriggerBuilder = Object.freeze({
@@ -128,6 +183,14 @@ export const WaldeTrigger: WaldeTriggerBuilder = Object.freeze({
   },
   event<TInput = never>(id: string, definition: WaldeEventDefinition<TInput>): WaldeEventTrigger<TInput> {
     const trigger = { [TRIGGER_BRAND]: true, kind: 'event', id, event: definition } as WaldeEventTrigger<TInput>;
+    return Object.freeze(trigger);
+  },
+  whatsapp(command: string): WaldeWhatsAppTrigger {
+    const trigger = { [TRIGGER_BRAND]: true, kind: 'whatsapp', id: command } as WaldeWhatsAppTrigger;
+    return Object.freeze(trigger);
+  },
+  conversation<TInput>(id: string, options: WaldeConversationOptions<TInput>): WaldeConversationTrigger<TInput> {
+    const trigger = { [TRIGGER_BRAND]: true, kind: 'conversation', id, options } as WaldeConversationTrigger<TInput>;
     return Object.freeze(trigger);
   },
 });

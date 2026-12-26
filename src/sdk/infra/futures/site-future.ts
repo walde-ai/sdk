@@ -1,4 +1,9 @@
+import { SiteAgentsFuture } from './site-agents-future';
 import { SiteFeedsFuture } from './site-feeds-future';
+import { SiteCaseFuture } from './site-case-future';
+import { SiteCasesFuture } from './site-cases-future';
+import { caseAddressOf } from '@/sdk/domain/entities/case/case-address';
+import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
 import { SiteFilesFuture } from './site-files-future';
 import { Future, Result, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
@@ -333,6 +338,30 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
       throw new WaldeConfigurationError('Site ID required for feed operations');
     }
     return new SiteFeedsFuture(this.parent.siteFeedsRepo, this.siteId);
+  }
+
+  /** The agents of the site that people can talk with: `.list()`. Never mediated. */
+  agents(): SiteAgentsFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for agent operations');
+    }
+    return new SiteAgentsFuture(this.parent.siteAgentsRepo, this.siteId);
+  }
+
+  /** The site's cases: `.list()`, `.categories()`, `.people()` and `.workflows()`. Never mediated. */
+  cases(): SiteCasesFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for case operations');
+    }
+    return new SiteCasesFuture(this.parent.caseChain.repository, this.siteId);
+  }
+
+  /** One case of the site, by the number people use or by its id. Never mediated. */
+  case(params: CaseParams): SiteCaseFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for case operations');
+    }
+    return new SiteCaseFuture({ ...this.parent.caseChain, address: caseAddressOf(this.siteId, params) });
   }
 
   /** The site's charts of accounts: `.list()`. Never mediated. */

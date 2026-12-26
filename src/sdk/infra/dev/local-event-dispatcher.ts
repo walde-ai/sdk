@@ -1,3 +1,4 @@
+import type { LocalEventStart } from '@/sdk/domain/ports/out/local-engine';
 import type { WaldeCloudEventEnvelope } from '@/sdk/domain/entities/walde-cloud-event';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
 import { triggerOutcomeDocumentOf } from '@/sdk/domain/entities/trigger-run';
@@ -13,7 +14,7 @@ import type { DefaultTriggerSource } from '@/sdk/infra/runtime/default-invocatio
 import { LocalFileDeadLetterForwarder } from '@/sdk/infra/dev/local-file-dead-letter-forwarder';
 import { buildLocalEventDeliveryRecord } from '@/sdk/infra/dev/local-trigger-record';
 import { OutcomeRecordingAdapter } from '@/sdk/infra/dev/outcome-recording-adapter';
-import { withTaskTimeout } from '@/sdk/infra/dev/run-with-task-timeout';
+import { localTaskHost, withTaskTimeout } from '@/sdk/infra/dev/run-with-task-timeout';
 import { describeEventDelivery } from '@/sdk/infra/dev/trigger-outcome-description';
 
 /** A task the dev server loaded that declares an event trigger, with the triggers it subscribes under. */
@@ -31,6 +32,18 @@ export interface LocalEventSubscriberTrigger {
   readonly name: string;
 }
 
+/** The workflows that events start. */
+export interface LocalEventWorkflows {
+  readonly subscribedEvents: readonly string[];
+  readonly deliver: (envelope: WaldeCloudEventEnvelope) => Promise<readonly LocalEventStart[]>;
+}
+
+/** What one publication did. */
+export interface LocalEventPublication {
+  readonly delivered: readonly LocalEventDelivery[];
+  readonly started: readonly LocalEventStart[];
+}
+
 export interface LocalEventDispatcherParams {
   /** The tasks with an event trigger the dev server has loaded, read at each dispatch. */
   readonly subscribers: () => readonly LocalEventSubscriber[];
@@ -38,6 +51,8 @@ export interface LocalEventDispatcherParams {
   readonly userPools: () => readonly WaldeUserPoolClass[];
   /** The directory the dead letters of local runs go to. */
   readonly deadLetterRoot: string;
+  /** Absent for a server without workflows. */
+  readonly workflows?: LocalEventWorkflows;
   /** The instant of a delivery; the real clock when omitted. */
   readonly now?: () => Date;
   /** A path as the developer reads it; the path itself when omitted. */
@@ -82,21 +97,26 @@ export class LocalEventDispatcher implements ILocalEventDispatcher {
   }
 
   async dispatch(input: LocalEventDispatchInput): Promise<readonly LocalEventDelivery[]> {
+    return (await this.publish(input)).delivered;
+  }
+
+  /** Delivers the envelope to the tasks, and then to the workflows, that subscribe to its name. */
+  async publish(input: LocalEventDispatchInput): Promise<LocalEventPublication> {
     const envelope = input.envelope;
     const subscribers = this.params.subscribers()
       .filter((subscriber) => subscriber.eventTriggers.some((trigger) => trigger.name === envelope.op))
       .sort((left, right) => (left.taskName < right.taskName ? -1 : left.taskName > right.taskName ? 1 : 0));
     const id = typeof envelope.id === 'string' ? `${envelope.id} ` : '';
     this.log(`[event] ${envelope.op} ${id}published by ${envelope.source ?? UNSPECIFIED_SOURCE}`);
-    if (subscribers.length === 0) {
+    if (subscribers.length === 0 && this.params.workflows?.subscribedEvents.includes(envelope.op) !== true) {
       this.log(`[event] ${envelope.op} -> no task of this workspace subscribes to it`);
-      return [];
+      return { delivered: [], started: [] };
     }
     const deliveries: LocalEventDelivery[] = [];
     for (const subscriber of subscribers) {
       deliveries.push(await this.deliver(subscriber, envelope));
     }
-    return deliveries;
+    return { delivered: deliveries, started: (await this.params.workflows?.deliver(envelope)) ?? [] };
   }
 
   /** One delivery: the record of the task's event queue through the task handler, and the document of its outcome. */
@@ -120,7 +140,10 @@ export class LocalEventDispatcher implements ILocalEventDispatcher {
         userPools: this.params.userPools(),
         adapters: recorded,
       });
-      await handler.handle(buildLocalEventDeliveryRecord({ taskName: subscriber.taskName, envelope, now: this.now() }));
+      await handler.handle(
+        buildLocalEventDeliveryRecord({ taskName: subscriber.taskName, envelope, now: this.now() }),
+        localTaskHost(subscriber),
+      );
     } catch (error) {
       // The completion throws for an outcome Lambda would redeliver, and a
       // task that cannot even be built throws before one exists: nothing is

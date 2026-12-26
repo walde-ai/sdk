@@ -49,14 +49,18 @@ function readMember(header: readonly string[], member: string): string | null {
   return unquoted === '' ? null : unquoted;
 }
 
+/** What reading a `SKILL.md` answers: the document, or the first broken rule as a sentence without its file. */
+export type SkillDocumentReading =
+  | { readonly ok: true; readonly document: SkillDocument }
+  | { readonly ok: false; readonly refusal: string };
+
 /**
  * Reads a `SKILL.md`: a header between two `---` lines with `name` and
  * `description`, each on one line, then the instructions. One pair of quotes
  * around a value is removed, and other members of the header are left alone.
- * It throws `WaldeConfigurationError` naming `documentPath` on the first
- * broken rule.
  */
-export function parseSkillDocument(source: string, documentPath: string): SkillDocument {
+export function readSkillDocument(source: string): SkillDocumentReading {
+  const refused = (refusal: string): SkillDocumentReading => ({ ok: false, refusal });
   const lines = (source.startsWith(BYTE_ORDER_MARK) ? source.slice(1) : source).split(/\r?\n/);
   const isFence = (line: string): boolean => line.trimEnd() === HEADER_FENCE;
   const end = isFence(lines[0]) ? lines.findIndex((line, index) => index > 0 && isFence(line)) : -1;
@@ -64,17 +68,26 @@ export function parseSkillDocument(source: string, documentPath: string): SkillD
   const name = readMember(header, 'name');
   const description = readMember(header, 'description');
   if (name === null || description === null) {
-    throw cloudFileError(documentPath, 'the file must start with a header that has "name" and "description", each on one line.');
+    return refused('the file must start with a header that has "name" and "description", each on one line.');
   }
   if (description.length > MAX_SKILL_DESCRIPTION_LENGTH) {
-    throw cloudFileError(documentPath, `"description" has ${description.length} characters; the limit is ${MAX_SKILL_DESCRIPTION_LENGTH}.`);
+    return refused(`"description" has ${description.length} characters; the limit is ${MAX_SKILL_DESCRIPTION_LENGTH}.`);
   }
   const text = lines.slice(end + 1).join('\n').replace(/^(?:[ \t]*\n)+/, '');
   if (text.trim() === '') {
-    throw cloudFileError(documentPath, 'there are no instructions after the header.');
+    return refused('there are no instructions after the header.');
   }
   if (text.length > MAX_SKILL_TEXT_LENGTH) {
-    throw cloudFileError(documentPath, `the instructions have ${text.length} characters; the limit is ${MAX_SKILL_TEXT_LENGTH}. Split them.`);
+    return refused(`the instructions have ${text.length} characters; the limit is ${MAX_SKILL_TEXT_LENGTH}. Split them.`);
   }
-  return Object.freeze({ name, description, text });
+  return { ok: true, document: Object.freeze({ name, description, text }) };
+}
+
+/** As `readSkillDocument`, throwing `WaldeConfigurationError` that names `documentPath` on the first broken rule. */
+export function parseSkillDocument(source: string, documentPath: string): SkillDocument {
+  const reading = readSkillDocument(source);
+  if (!reading.ok) {
+    throw cloudFileError(documentPath, reading.refusal);
+  }
+  return reading.document;
 }

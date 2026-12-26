@@ -1,4 +1,6 @@
-export interface ChatSessionSummary {
+import type { ConversationAgentInfo } from './conversation-agent';
+
+export interface ChatSessionSummary extends ConversationAgentInfo {
   chatId: string;
   agent: string;
   projectId: string | null;

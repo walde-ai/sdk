@@ -52,7 +52,8 @@ export type { FetchImplementation } from './sdk/infra/adapters/http-request-hand
 
 // Chat session DTOs — the mediable reads' result types
 export type { ChatSessionSummary } from './sdk/domain/entities/chat-session-summary';
-export type { ChatSessionDetail } from './sdk/domain/entities/chat-session-detail';
+export type { ChatSessionDetail, ChatWorkflowRequest } from './sdk/domain/entities/chat-session-detail';
+export type { WorkflowRequestAnswer, WorkflowRequestAnswerOutcome } from './sdk/domain/entities/workflow-request-answer';
 
 // Workspace mediation — the spec-02 mediable reads' futures, result types,
 // and the site DTO codec (the one mediable value that does not
@@ -111,6 +112,75 @@ export { SiteFeedsFuture, SiteFeedsListFuture } from './sdk/infra/futures/site-f
 export type { SiteFeed } from './sdk/domain/entities/site-feed';
 export type { ISiteFeedsRepository } from './sdk/domain/ports/out/site-feeds-repository';
 export { HttpSiteFeedsRepository } from './sdk/infra/adapters/repositories/http-site-feeds-repo';
+// The agents of a site that people can talk with.
+export type { ConversationAgentInfo, ConversationRunInfo } from './sdk/domain/entities/conversation-agent';
+export { SiteAgentsFuture, SiteAgentsListFuture, SiteAgentsOfferFuture } from './sdk/infra/futures/site-agents-future';
+export type { SiteAgent, SiteAgentsOffer } from './sdk/domain/entities/site-agent';
+export type { ISiteAgentsRepository } from './sdk/domain/ports/out/site-agents-repository';
+export { HttpSiteAgentsRepository } from './sdk/infra/adapters/repositories/http-site-agents-repo';
+// Cases (never mediated): the chains of `site({ id }).cases()` and `.case(...)`, their answers and their refusals.
+export { SiteCasesFuture } from './sdk/infra/futures/site-cases-future';
+export { SiteCaseFuture } from './sdk/infra/futures/site-case-future';
+export type { CaseChainDependencies } from './sdk/infra/futures/site-case-future';
+export { CaseExecutionFuture } from './sdk/infra/futures/case-execution-future';
+export { CaseOperationFuture } from './sdk/infra/futures/case-operation-future';
+export { WaldeCaseError, CASE_ERROR_REASONS, isWaldeCaseErrorReason } from './sdk/domain/errors/walde-case-error';
+export type { WaldeCaseErrorReason } from './sdk/domain/errors/walde-case-error';
+export { WaldeWorkflowError, WORKFLOW_ERROR_REASONS, isWaldeWorkflowErrorReason } from './sdk/domain/errors/walde-workflow-error';
+export type { WaldeWorkflowErrorReason, WaldeWorkflowIssue } from './sdk/domain/errors/walde-workflow-error';
+export type {
+  CaseAssignee,
+  CasePerson,
+  CaseRequester,
+  CaseResolution,
+  CaseStatus,
+  CaseUser,
+  WaldeCase,
+  WaldeCaseWorkflow,
+} from './sdk/domain/entities/case/walde-case';
+export type { CaseAuthor, CaseChannel, WaldeCaseEvent } from './sdk/domain/entities/case/walde-case-event';
+export type { CaseFileSource, DownloadedCaseFile, OpenedCaseFile, WaldeCaseFile } from './sdk/domain/entities/case/walde-case-file';
+export type {
+  CaseConnectorCallReference,
+  WaldeCaseConnectorCall,
+  WaldeCaseConnectorCallDetails,
+  WaldeCaseConnectorCallOutcome,
+  WaldeCaseConnectorCallText,
+} from './sdk/domain/entities/case/walde-case-connector-call';
+export type { WaldeCaseTranscriptEntry, WaldeCaseTranscriptPage } from './sdk/domain/entities/case/walde-case-transcript';
+export type {
+  CaseRunOperation,
+  WaldeCaseAttempt,
+  WaldeCaseCost,
+  WaldeCaseDroppedPost,
+  WaldeCaseExecution,
+  WaldeCaseQuestion,
+  WaldeCaseRequest,
+  WaldeCaseState,
+  WaldeCaseTransition,
+} from './sdk/domain/entities/case/walde-case-execution';
+export type { WaldeCaseEventPage, WaldeCasePage } from './sdk/domain/entities/case/walde-case-page';
+export type { CaseParams } from './sdk/domain/entities/case/case-address';
+export type { StartedExecution, StartExecutionOnNewCaseParams, StartExecutionParams } from './sdk/domain/entities/case/started-execution';
+export type {
+  CaseCommentParams,
+  CaseDetailChange,
+  CaseEventsParams,
+  CaseListParams,
+  CaseMoveParams,
+  CasePageParams,
+  CasePauseParams,
+  CasePayloadParams,
+  CaseTranscriptParams,
+  CaseResolutionParams,
+  CaseRestoreParams,
+  CaseRunParams,
+  CaseStatusParams,
+} from './sdk/domain/entities/case/case-operations';
+export type { BlockedExecution, BlockedExecutionsParams, CaseOfExecution, ReleaseBlockedParams, ReleasedExecution } from './sdk/domain/entities/case/blocked-execution';
+export type { SiteVersionRef } from './sdk/domain/entities/case/site-version';
+export type { CaseAdminRepository } from './sdk/domain/ports/out/case-admin-repository';
+export { HttpCaseAdminRepository } from './sdk/infra/adapters/repositories/http-case-admin-repo';
 export { SiteStoresListFuture } from './sdk/infra/futures/site-stores-list-future';
 export { SiteStoreFuture } from './sdk/infra/futures/site-store-future';
 export { SiteStoreScanFuture } from './sdk/infra/futures/site-store-scan-future';
@@ -271,6 +341,7 @@ export type {
   BillingInvoicesPage,
   BillingInvoicesInput,
 } from './sdk/domain/entities/billing';
+export { WaldeWorkflowRequestError } from './sdk/domain/errors/walde-workflow-request-error';
 export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
 export type { WaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
 export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './sdk/infra/futures/billing-params';
@@ -301,6 +372,11 @@ export { HttpBillingStandingRepository } from './sdk/infra/adapters/repositories
 
 // Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
 export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './sdk/domain/entities/open-item';
+
+// The Inbox — admin.inbox() and the pages of admin.chats({ limit, cursor, query }); never mediated
+export type { InboxNote, InboxNoteDetail, InboxNotesPage } from './sdk/domain/entities/inbox-note';
+export type { ChatsPage } from './sdk/domain/entities/chats-page';
+export type { ListPageInput } from './sdk/domain/entities/list-page';
 export { OpenItemsFuture, OpenItemsListFuture } from './sdk/infra/futures/open-items-future';
 export type { OpenItemsRepository } from './sdk/domain/ports/out/open-items-repository';
 export { HttpOpenItemsRepository } from './sdk/infra/adapters/repositories/http-open-items-repo';

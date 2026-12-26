@@ -4,15 +4,21 @@ import { Result, err, ok } from '@/std';
 
 import { buildCloudApiAuthSummary } from '@/sdk/domain/entities/cloud-api-auth-summary';
 import type { EnvironmentEntryKind } from '@/sdk/domain/entities/environment';
-import { CloudDeployResult, describeSharedLambda, type CloudDeployTriggerSummaryRow } from '@/sdk/domain/entities/cloud-deploy-result';
+import { CloudDeployResult, describeContainerPoolGroup, describeSharedLambda, type CloudDeployTriggerSummaryRow } from '@/sdk/domain/entities/cloud-deploy-result';
 import { describeCustomPath } from '@/sdk/domain/entities/cloud-api-custom-path';
 import { describeSchedule } from '@/sdk/domain/entities/schedule';
+import type { ScheduleIntervalUnit } from '@/sdk/domain/entities/schedule-spec';
+import { describeDuration } from '@/sdk/domain/entities/walde-duration';
+import { taskNamesOfSteps } from '@/sdk/domain/entities/workflow/task-names-of-steps';
+import { workflowTriggerRowsOf } from '@/sdk/domain/entities/workflow/workflow-trigger-rows';
 import type { CloudLambdaNames } from '@/sdk/domain/entities/shared-lambda';
 import { WaldeError, WaldeUnexpectedError } from '@/sdk/domain/errors';
+import type { CheckAgentBundles } from '@/sdk/domain/interactors/cloud/check-agent-bundles';
 import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
 import type { BundleTaskInput } from '@/sdk/domain/ports/out/bundle-builder';
 import type {
+  CloudConnectorDescriptor,
   CloudDescriptor,
   CloudPresetApiSource,
   CloudTaskDescriptor,
@@ -20,6 +26,9 @@ import type {
   CloudTaskTriggerDescriptor,
   CloudSkillFolder,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import { describeProgramStart, FindProgramStarts } from '@/sdk/domain/interactors/cloud/find-program-starts';
+import { planContainerPools } from '@/sdk/domain/interactors/cloud/plan-container-pools';
+import type { PlannedContainerPoolGroup } from '@/sdk/domain/entities/container-pool-group';
 import { planSharedLambdas } from '@/sdk/domain/interactors/cloud/plan-shared-lambdas';
 import { FindUndeclaredEnvironmentReads } from '@/sdk/domain/interactors/cloud/find-undeclared-environment-reads';
 import type { UndeclaredEnvironmentRead } from '@/sdk/domain/entities/undeclared-environment-read';
@@ -29,7 +38,9 @@ import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-de
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import type { UnconfiguredRequiredEntry } from '@/sdk/domain/entities/site-environment';
 import { FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
+import { agentTasksOf } from '@/sdk/domain/interactors/cloud/agent-tasks';
 import { feedGateTaskOf } from '@/sdk/domain/interactors/cloud/feed-gate-task';
+import { workflowUpgradeTaskOf } from '@/sdk/domain/interactors/cloud/workflow-upgrade-tasks';
 import { ReadCloudDescriptor, userPoolEnvironmentDeclarations } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import { AwaitCloudDeployOutcome } from '@/sdk/domain/interactors/cloud/await-cloud-deploy-outcome';
 import { EMPTY_CLOUD_DEPLOY_CHANGES } from '@/sdk/domain/entities/cloud-deploy-changes';
@@ -62,8 +73,20 @@ export interface PushCloudTasksInput {
   skillFilePaths?: readonly string[];
   /** The folders of the skills directory; absent or empty when there are none. */
   skillFolders?: readonly CloudSkillFolder[];
+  /** The connector files of the connectors directory; absent or empty when the directory is missing. */
+  connectorFilePaths?: readonly string[];
+  /** The files of the agents directory; absent or empty when the directory is missing. */
+  agentFilePaths?: readonly string[];
+  /** The files of the steps directory; absent or empty when the directory is missing. */
+  stepFilePaths?: readonly string[];
   /** The feed files of the feeds directory; absent or empty when the directory is missing. */
   feedFilePaths?: readonly string[];
+  /** The workflow files of the workflows directory; absent or empty when the directory is missing. */
+  workflowFilePaths?: readonly string[];
+  /** The versions files of the workflows directory; absent or empty when there are none. */
+  workflowVersionsFilePaths?: readonly string[];
+  /** Every file of the cases directory; absent or empty when the directory is missing. */
+  caseCategoriesFilePaths?: readonly string[];
   /** The preset files of the presets directory; empty, or absent, when the directory is missing. */
   presetFilePaths?: readonly string[];
   /**
@@ -106,8 +129,10 @@ function presetFilePathsOf(input: { presetFilePaths?: readonly string[] }): { pr
  * directory and the user pool files. The descriptor comes first — the project's modules are read
  * once, and a module that breaks a rule of the authoring surface stops the
  * push before any bundle is built — then the tasks of the `grouped` and
- * `pooled` runtimes are planned onto their shared Lambdas, one bundle is
- * built per Lambda, and one for the gate when the project has a feed, the files behind each are scanned for configuration the task reads
+ * `pooled` runtimes are planned onto their shared Lambdas and those of the
+ * container pools into their groups, one bundle is
+ * built per Lambda, one for the gate when the project has a feed, one per
+ * agent offered as a chat, and one per agent step, the bundle of each agent is loaded once, the files behind each are scanned for configuration the task reads
  * and does not declare, the bundles are uploaded with the store and user pool lists, each task's
  * kind, triggers, grants, auth rule and environment declarations, and the
  * asynchronous deploy is triggered. The push then waits for the deploy's
@@ -127,6 +152,7 @@ export class PushCloudTasks {
     private readonly deployOutcome: AwaitCloudDeployOutcome,
     private readonly descriptorReader: ReadCloudDescriptor,
     private readonly undeclaredReadsFinder: FindUndeclaredEnvironmentReads,
+    private readonly agentBundlesChecker: Pick<CheckAgentBundles, 'execute'>,
     /** How the platform names the Lambdas of a site. */
     private readonly lambdaNamesOf: (siteId: string) => CloudLambdaNames,
     private readonly siteEnvironmentRepo?: SiteEnvironmentRepository,
@@ -145,20 +171,33 @@ export class PushCloudTasks {
         ...(input.toolFilePaths !== undefined && input.toolFilePaths.length > 0 ? { toolFilePaths: [...input.toolFilePaths] } : {}),
         ...(input.skillFilePaths !== undefined && input.skillFilePaths.length > 0 ? { skillFilePaths: [...input.skillFilePaths] } : {}),
         ...(input.skillFolders !== undefined && input.skillFolders.length > 0 ? { skillFolders: [...input.skillFolders] } : {}),
+        ...(input.connectorFilePaths !== undefined && input.connectorFilePaths.length > 0 ? { connectorFilePaths: [...input.connectorFilePaths] } : {}),
+        ...(input.agentFilePaths !== undefined && input.agentFilePaths.length > 0 ? { agentFilePaths: [...input.agentFilePaths] } : {}),
+        ...(input.stepFilePaths !== undefined && input.stepFilePaths.length > 0 ? { stepFilePaths: [...input.stepFilePaths] } : {}),
         feedFilePaths: [...(input.feedFilePaths ?? [])],
+        ...(input.workflowFilePaths !== undefined && input.workflowFilePaths.length > 0 ? { workflowFilePaths: [...input.workflowFilePaths] } : {}),
+        ...(input.workflowVersionsFilePaths !== undefined && input.workflowVersionsFilePaths.length > 0 ? { workflowVersionsFilePaths: [...input.workflowVersionsFilePaths] } : {}),
+        ...(input.caseCategoriesFilePaths !== undefined && input.caseCategoriesFilePaths.length > 0 ? { caseCategoriesFilePaths: [...input.caseCategoriesFilePaths] } : {}),
         ...presetFilePathsOf(input),
         storesDirectoryPath: input.storesDirectoryPath,
       });
       const sharedLambdas = planSharedLambdas({ tasks: descriptor.tasks, names: this.lambdaNamesOf(input.siteId) });
+      const containerPools = planContainerPools({ tasks: descriptor.tasks });
+      const poolTasks = new Set(containerPools.flatMap((group) => group.tasks));
+      const agentTasks = agentTasksOf(descriptor);
       const bundles = await this.bundleBuilder.build({
         siteId: input.siteId,
-        tasks: this.bundleTasksOf(descriptor.tasks, input.taskFiles, descriptor.presetApis ?? []),
+        tasks: this.bundleTasksOf(descriptor.tasks, input, descriptor.presetApis ?? [], descriptor.connectors ?? []),
+        ...(agentTasks.length > 0 ? { agents: agentTasks.map(({ bundle }) => bundle) } : {}),
+        ...(descriptor.workflowUpgrades.length > 0 ? { workflowUpgrades: descriptor.workflowUpgrades } : {}),
+        ...(input.connectorFilePaths !== undefined && input.connectorFilePaths.length > 0 ? { connectorFilePaths: input.connectorFilePaths } : {}),
         sharedLambdas,
         userPoolFilePaths: [...input.userPoolFilePaths],
         // An older project SDK leaves the feeds directory unread: no feed, no gate.
         feedFilePaths: descriptor.feeds.length === 0 ? [] : [...(input.feedFilePaths ?? [])],
         ...presetFilePathsOf(input),
       });
+      await this.agentBundlesChecker.execute({ agentTasks, bundles });
       const declarers = this.environmentDeclarersOf(descriptor);
       if (input.onNewRequiredEntries !== undefined) {
         const newRequired = await this.readNewRequired(input.siteId, declarers);
@@ -166,12 +205,23 @@ export class PushCloudTasks {
           input.onNewRequiredEntries(newRequired);
         }
       }
-      // The gate is left out: a feed cannot declare an entry, so a finding
-      // would tell the developer nothing they can act on.
+      const connectorTasks = new Set((descriptor.connectors ?? []).flatMap((connector) => connector.tools.map((tool) => tool.taskName)));
+      const upgradeTasks = new Set(descriptor.workflowUpgrades.map(({ taskName }) => taskName));
       const undeclaredReads = await this.undeclaredReadsFinder.execute({
-        bundles: bundles.filter((bundle) => bundle.name !== FEED_GATE_TASK_NAME),
-        declarers,
+        // The gate, the agents and the upgrade functions of workflows are left
+        // out: a feed, a tool and a version class cannot declare an entry, so
+        // a finding would tell the developer nothing they can act on. An
+        // agent's task never receives the site's configuration.
+        // A connector's tool never receives the entries of others, as a task
+        // of a shared Lambda never does; nor does a task of a container pool,
+        // whose neighbours could read them.
+        bundles: bundles
+          .filter((bundle) => bundle.name !== FEED_GATE_TASK_NAME && bundle.agentDefinitionHash === undefined && !upgradeTasks.has(bundle.name))
+          .map((bundle) => (connectorTasks.has(bundle.name) || poolTasks.has(bundle.name) ? { ...bundle, sharedLambda: true } : bundle)),
+        declarers: [...declarers, ...descriptor.tasks.filter((task) => connectorTasks.has(task.name))],
         projectRootPath: input.projectRootPath,
+        workflowTasks: taskNamesOfSteps(descriptor.workflows),
+        jobTasks: new Set(descriptor.tasks.filter((task) => runsInOf(task) === 'job').map((task) => task.name)),
       });
       if (undeclaredReads.length > 0) {
         input.onUndeclaredReads?.(undeclaredReads);
@@ -185,22 +235,33 @@ export class PushCloudTasks {
         charts: descriptor.charts,
         ledgers: descriptor.ledgers,
         files: descriptor.files,
+        connectors: descriptor.connectors ?? [],
         feeds: descriptor.feeds,
         userPools: descriptor.userPools,
-        tasks: descriptor.feeds.length === 0 ? descriptor.tasks : [...descriptor.tasks, feedGateTaskOf(descriptor.feeds)],
+        tasks: [
+          ...descriptor.tasks,
+          ...(descriptor.feeds.length === 0 ? [] : [feedGateTaskOf(descriptor.feeds)]),
+          ...agentTasks.map((task) => task.descriptor),
+          ...descriptor.workflowUpgrades.map(workflowUpgradeTaskOf),
+        ],
+        workflows: descriptor.workflows,
+        caseCategories: descriptor.caseCategories,
+        unreadDirectories: descriptor.unreadDirectories ?? [],
         // A task whose code reads what it does not declare keeps the whole
         // site's configuration, so this push does not break it. One in a
         // shared Lambda never does: the tasks beside it would receive it too.
+        // Nor does a job, whose container receives only what the job declares.
         // One whose SDK would not log such a read keeps it too: the scan can
         // miss a read, and nobody would learn of it.
         // The gate always does: the scan can miss a read, and a gate without
         // the value it reads would refuse every subscription.
         tasksWithSiteEnvironment: new Set([
-          ...undeclaredReads.filter((read) => !read.sharedRuntime).map((read) => read.taskName),
+          ...undeclaredReads.filter((read) => !read.sharedRuntime && !read.runsAsJob).map((read) => read.taskName),
           ...(descriptor.tasksWithoutUndeclaredReadLog ?? []),
           ...(descriptor.feeds.length === 0 ? [] : [FEED_GATE_TASK_NAME]),
         ]),
         sharedLambdas,
+        containerPools,
       });
       const triggered = await this.deployTrigger.trigger({
         siteId: input.siteId,
@@ -224,17 +285,22 @@ export class PushCloudTasks {
           : { ...EMPTY_CLOUD_DEPLOY_CHANGES },
         publishedTaskVersions: outcome.publishedTaskVersions ?? [],
         keptTaskVersions: outcome.keptTaskVersions ?? [],
+        publishedWorkflows: outcome.publishedWorkflows ?? [],
         containerWarnings: outcome.containerWarnings ?? [],
         created: [],
         updated: [],
         deleted: [],
-        warnings: [...outcomeWarnings, ...descriptor.warnings],
+        warnings: [...outcomeWarnings, ...(outcome.workflowWarnings ?? []), ...descriptor.warnings, ...idleTaskWarnings(descriptor),
+          ...overlappingScheduleWarnings(descriptor.tasks), ...warmPoolWarnings(containerPools),
+          ...new FindProgramStarts().execute({ bundles, poolTasks, projectRootPath: input.projectRootPath }).map(describeProgramStart)],
         unconfiguredRequired: unconfiguredRequiredEntries.map((entry) => entry.name),
         unconfiguredRequiredEntries,
         undeclaredReads,
         authSummary,
         triggerSummary: this.triggerSummaryOf(descriptor.tasks),
+        workflowTriggerSummary: descriptor.workflows.flatMap(workflowTriggerRowsOf),
         sharedLambdas: sharedLambdas.map(describeSharedLambda),
+        containerPools: containerPools.map(describeContainerPoolGroup),
         customPaths: descriptor.tasks.flatMap((task) => (task.declaredPath === undefined
           ? []
           : [describeCustomPath({ name: task.name, path: task.declaredPath, auth: task.auth.mode })])),
@@ -268,6 +334,7 @@ export class PushCloudTasks {
           taskName: task.name,
           triggerId: trigger.id,
           kind: trigger.kind,
+          runsIn: runsInOf(task),
           description: trigger.kind === 'schedule' ? describeSchedule(trigger.schedule) : trigger.name,
         })))
       .sort((left, right) => left.taskName !== right.taskName
@@ -279,14 +346,15 @@ export class PushCloudTasks {
 
   /**
    * What the bundle builder needs per task: its file beside the name and
-   * the kind the descriptor read, and for a preset API the preset and the
-   * key it is built from. A descriptor entry without its file is a broken
+   * the kind the descriptor read, for a preset API the preset and the key it
+   * is built from, and for a connector's tool the connector and the key. A descriptor entry without its file is a broken
    * push, not a task without a bundle.
    */
   private bundleTasksOf(
     tasks: readonly CloudTaskDescriptor[],
-    taskFiles: readonly CloudTaskSourceFile[],
+    { taskFiles, stepFilePaths = [] }: Pick<PushCloudTasksInput, 'taskFiles' | 'stepFilePaths'>,
     presetApis: readonly CloudPresetApiSource[],
+    connectors: readonly CloudConnectorDescriptor[],
   ): readonly BundleTaskInput[] {
     return tasks.map((task): BundleTaskInput => {
       const httpTrigger = task.triggers.find((trigger) => trigger.kind === 'http-api');
@@ -301,15 +369,27 @@ export class PushCloudTasks {
           ...route,
         };
       }
-      const file = taskFiles.find((candidate) => path.parse(candidate.filePath).name === task.name);
-      if (file === undefined) {
+      const connector = connectors.find((candidate) => candidate.tools.some((tool) => tool.taskName === task.name));
+      const tool = connector?.tools.find((candidate) => candidate.taskName === task.name);
+      if (connector !== undefined && tool !== undefined) {
+        return {
+          name: task.name,
+          kind: task.kind,
+          filePath: connector.filePath,
+          connectorTool: { connector: connector.name, key: tool.key, definitionHash: tool.definitionHash },
+        };
+      }
+      // The steps directory also holds agent steps, one of which can have the name of a task, so the kind says where to look.
+      const filePaths = task.kind === 'callback' || task.kind === 'human' ? stepFilePaths : taskFiles.map((file) => file.filePath);
+      const filePath = filePaths.find((candidate) => path.parse(candidate).name === task.name);
+      if (filePath === undefined) {
         throw new WaldeUnexpectedError(
           `No task file matches the descriptor entry "${task.name}"`,
           new Error(`The descriptor names the task "${task.name}" and the push holds no file for it.`),
           { taskName: task.name },
         );
       }
-      return { name: task.name, kind: task.kind, filePath: file.filePath, ...route };
+      return { name: task.name, kind: task.kind, filePath, ...route };
     });
   }
 
@@ -368,13 +448,76 @@ export class PushCloudTasks {
     return entriesOf(requiredByName, (name) => !declaredNames.has(name));
   }
 
-  /** The tasks, and the `user-pool:<name>` entries of the federated pools, with the environment each declares. */
-  private environmentDeclarersOf(descriptor: Pick<CloudDescriptor, 'tasks' | 'userPools'>): EnvironmentDeclarer[] {
+  /** The tasks, the connectors as `connector:<name>` instead of each of their tools, and the federated pools as `user-pool:<name>`, with the environment each declares. */
+  private environmentDeclarersOf(descriptor: Pick<CloudDescriptor, 'tasks' | 'userPools'> & Partial<Pick<CloudDescriptor, 'connectors'>>): EnvironmentDeclarer[] {
     return [
-      ...descriptor.tasks,
+      ...descriptor.tasks.filter((task) => task.kind !== 'connector-tool'),
+      ...(descriptor.connectors ?? []).map((connector) => ({ name: `connector:${connector.name}`, environment: connector.environment })),
       ...descriptor.userPools.map((pool) => ({ name: `user-pool:${pool.name}`, environment: userPoolEnvironmentDeclarations(pool) })),
     ];
   }
+}
+
+/** Where the runs of a task are, as the trigger summary says it. */
+function runsInOf({ runtime }: CloudTaskDescriptor): CloudDeployTriggerSummaryRow['runsIn'] {
+  switch (runtime.kind) {
+    case 'job':
+      return 'job';
+    case 'container-pool':
+      return 'pool';
+    default:
+      return 'lambda';
+  }
+}
+
+/** What a warning calls a task whose runs are containers; `null` for one that runs in a Lambda. */
+function containerTaskLabel(task: CloudTaskDescriptor): 'job' | 'task' | null {
+  const runsIn = runsInOf(task);
+  return runsIn === 'lambda' ? null : runsIn === 'job' ? 'job' : 'task';
+}
+
+/** One warning per pool that keeps containers on, over all its groups: they cost money without a run. */
+function warmPoolWarnings(groups: readonly PlannedContainerPoolGroup[]): string[] {
+  const pools = [...new Set(groups.filter((group) => group.minWarm > 0).map((group) => group.pool))];
+  return pools.map((pool) => {
+    const own = groups.filter((group) => group.pool === pool);
+    const [{ minWarm, size }] = own;
+    const total = minWarm * own.length;
+    const containers = total === 1 ? '1 container' : `${total} containers`;
+    const share = own.length === 1 ? '' : `, ${minWarm} for each of its ${own.length} groups`;
+    const [them, they] = total === 1 ? ['it', 'it holds'] : ['them', 'they hold'];
+    return `The pool "${pool}" keeps ${containers} of size ${size} on at all times${share}. The account pays for ${them} by the minute, also when ${they} no run.`;
+  });
+}
+
+/** One warning per job or task of a pool that nothing starts: it has no trigger, and no workflow has a step for it. */
+function idleTaskWarnings({ tasks, workflows }: Pick<CloudDescriptor, 'tasks' | 'workflows'>): string[] {
+  const stepTasks = taskNamesOfSteps(workflows);
+  return tasks
+    .filter((task) => containerTaskLabel(task) !== null && task.triggers.length === 0 && !stepTasks.has(task.name))
+    .map((task) => `The ${containerTaskLabel(task)} "${task.name}" is not a step of any workflow, so nothing starts it.`);
+}
+
+const INTERVAL_UNIT_SECONDS: Readonly<Record<ScheduleIntervalUnit, number>> = Object.freeze({ minutes: 60, hours: 3600, days: 86_400 });
+
+/** One warning per `every` schedule that is due again before one run of its task must have ended, when that runs in a container. */
+function overlappingScheduleWarnings(tasks: readonly CloudTaskDescriptor[]): string[] {
+  const warnings: string[] = [];
+  for (const task of tasks) {
+    const { name, runtime, triggers } = task;
+    const label = containerTaskLabel(task);
+    for (const trigger of triggers.filter(isScheduleTrigger)) {
+      const { id, schedule } = trigger;
+      if (label !== null && schedule.type === 'interval' && schedule.every * INTERVAL_UNIT_SECONDS[schedule.unit] < runtime.timeoutSeconds) {
+        warnings.push(`The schedule "${id}" of the ${label} "${name}" is due ${describeSchedule(schedule)}, and one run may take up to ${describeDuration(runtime.timeoutSeconds)}. Runs of a schedule do not overlap, so later ticks wait.`);
+      }
+    }
+  }
+  return warnings;
+}
+
+function isScheduleTrigger(trigger: CloudTaskTriggerDescriptor): trigger is Extract<CloudTaskTriggerDescriptor, { readonly schedule: unknown }> {
+  return trigger.kind === 'schedule';
 }
 
 interface EnvironmentDeclarer {

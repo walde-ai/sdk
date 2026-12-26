@@ -1,4 +1,6 @@
-import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
+import type { UnsuccessfulTaskOutcome } from '@/sdk/domain/entities/task-outcome';
+
+import type { TaskHostContext } from './task-host-context';
 
 /** One invocation of a Lambda several tasks share, as the selector of its transport reads it. */
 export interface SharedInvocation {
@@ -10,7 +12,7 @@ export interface SharedInvocation {
   /** What the transport named, for the log line of a refusal. */
   readonly logFields: Readonly<Record<string, string>>;
   /** The transport's answer to an outcome no task produced. */
-  complete(outcome: TaskExecutionOutcome<never>): unknown;
+  complete(outcome: UnsuccessfulTaskOutcome): unknown;
 }
 
 /**
@@ -21,5 +23,5 @@ export interface SharedInvocation {
  */
 export interface ISharedInvocationSelector {
   /** The invocation, or `undefined` for an event of another transport. */
-  select(rawEvent: unknown): SharedInvocation | undefined;
+  select(rawEvent: unknown, host?: TaskHostContext): SharedInvocation | undefined;
 }

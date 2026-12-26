@@ -6,6 +6,7 @@ import { FutureMediator } from '@/sdk/domain/ports/out/future-mediator';
 import { MediableFuture } from '@/sdk/domain/ports/in/mediable-future';
 import { CommandDescriptor } from '@/sdk/domain/entities/command-descriptor';
 import { consultMediator } from './consult-mediator';
+import { WorkflowRequest } from './workflow-request-future';
 import { deserializeResult } from '@/sdk/domain/entities/serialized-result';
 
 export class ChatFuture extends Future<ChatSessionDetail, WaldeAdmin> implements MediableFuture {
@@ -18,6 +19,11 @@ export class ChatFuture extends Future<ChatSessionDetail, WaldeAdmin> implements
     this.chatSessionRepo = chatSessionRepo;
     this.chatId = chatId;
     this.mediator = mediator;
+  }
+
+  /** A start of a workflow that the agent asks for in this conversation; the read and `onWorkflowRequest` name it. */
+  workflowRequest({ requestId }: { requestId: string }): WorkflowRequest {
+    return new WorkflowRequest({ chatSessionRepo: this.chatSessionRepo, chatId: this.chatId, requestId });
   }
 
   dehydrate(): CommandDescriptor {

@@ -1,6 +1,6 @@
 import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client-factory';
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
-import { ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatCostEstimateData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ErrorData, PongData } from '@walde.ai/ws-protocol';
+import { InboxChangedData, CaseUpdatedData, ChatWorkflowRequestData, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatCostEstimateData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ErrorData, PongData } from '@walde.ai/ws-protocol';
 import { WebSocketSessionFuture } from './web-socket-session-future';
 import type { WaldeAdmin } from './walde-admin-future';
 
@@ -32,6 +32,9 @@ export class WSSessionBuilder {
   private briefUpdatedCallback: ((data: BriefUpdatedData) => void) | undefined;
   private briefTodosCallback: ((data: BriefTodosData) => void) | undefined;
   private estimateUpdatedCallback: ((data: EstimateUpdatedData) => void) | undefined;
+  private inboxChangedCallback: ((data: InboxChangedData) => void) | undefined;
+  private caseUpdatedCallback: ((data: CaseUpdatedData) => void) | undefined;
+  private workflowRequestCallback: ((data: ChatWorkflowRequestData) => void) | undefined;
   private uiNavCallback: ((data: UiNavData) => void) | undefined;
   private errorCallback: ((data: ErrorData) => void) | undefined;
   private pongCallback: ((data: PongData) => void) | undefined;
@@ -136,6 +139,24 @@ export class WSSessionBuilder {
     return this;
   }
 
+  /** The caller's list of conversations has changed: read it again. */
+  onInboxChanged(callback: (data: InboxChangedData) => void): WSSessionBuilder {
+    this.inboxChangedCallback = callback;
+    return this;
+  }
+
+  /** A case of the tenant has a new entry: read it again if it is on the screen. */
+  onCaseUpdated(callback: (data: CaseUpdatedData) => void): WSSessionBuilder {
+    this.caseUpdatedCallback = callback;
+    return this;
+  }
+
+  /** A start of a workflow that Walde's agent asks for in a conversation, as it is now: a question that waits for the caller, or what became of it. */
+  onWorkflowRequest(callback: (data: ChatWorkflowRequestData) => void): WSSessionBuilder {
+    this.workflowRequestCallback = callback;
+    return this;
+  }
+
   onUiNav(callback: (data: UiNavData) => void): WSSessionBuilder {
     this.uiNavCallback = callback;
     return this;
@@ -181,6 +202,9 @@ export class WSSessionBuilder {
       briefUpdatedCallback: this.briefUpdatedCallback,
       briefTodosCallback: this.briefTodosCallback,
       estimateUpdatedCallback: this.estimateUpdatedCallback,
+      inboxChangedCallback: this.inboxChangedCallback,
+      caseUpdatedCallback: this.caseUpdatedCallback,
+      workflowRequestCallback: this.workflowRequestCallback,
       uiNavCallback: this.uiNavCallback,
       errorCallback: this.errorCallback,
       pongCallback: this.pongCallback,

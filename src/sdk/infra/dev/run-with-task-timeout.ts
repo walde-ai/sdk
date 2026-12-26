@@ -1,5 +1,6 @@
 import { url as inspectorUrl } from 'inspector';
 
+import type { TaskHostContext } from '@/sdk/domain/ports/in/task-host-context';
 import type { RuntimeTaskInstance } from '@/sdk/infra/runtime/task-runtime';
 
 /** A local run that reached the timeout of its task's runtime. */
@@ -16,7 +17,7 @@ function describeSeconds(seconds: number): string {
 }
 
 /** Whether a debugger can be attached to this process: a breakpoint then stops the handler, and no deadline applies. */
-function isDebuggerAttached(): boolean {
+export function isDebuggerAttached(): boolean {
   return inspectorUrl() !== undefined;
 }
 
@@ -82,4 +83,27 @@ export function withTaskTimeout<TInstance extends RuntimeTaskInstance>(
     },
   });
   return instance;
+}
+
+/**
+ * What a local run gives the runtime in place of Lambda's context, so that
+ * `this.context.signal` fires as it does in a deployed task. With a debugger
+ * attached no time limit applies, and there is none to give.
+ */
+export function localTaskHost(input: {
+  readonly taskName: string;
+  readonly timeoutSeconds: number;
+  readonly debuggerAttached?: () => boolean;
+}): TaskHostContext | undefined {
+  if ((input.debuggerAttached ?? isDebuggerAttached)()) {
+    return undefined;
+  }
+  const stopsAt = Date.now() + input.timeoutSeconds * 1000;
+  return Object.freeze({
+    functionName: input.taskName,
+    awsRequestId: 'local',
+    logGroupName: null,
+    logStreamName: null,
+    getRemainingTimeInMillis: () => Math.max(0, stopsAt - Date.now()),
+  });
 }

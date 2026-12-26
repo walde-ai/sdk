@@ -1,15 +1,18 @@
 import type { Result } from '@/std';
 
 import type { NotificationTarget } from './notification-target';
+import type { TaskCase } from './task-case';
 import type { WaldeCloudEventEnvelope } from './walde-cloud-event';
 import type { WaldeEventDefinition } from './walde-event';
 import type { BaseTriggerSource, HttpApiTriggerSource, TaskInvocationEvent, TaskTriggerSource } from './task-invocation';
 
 /**
- * The specialization of a Task: a plain `task`, or an `api` that is reached
- * over HTTP.
+ * The specialization of a Task: a plain `task`, an `api` that is reached over
+ * HTTP, a `connector-tool`, one tool of a `WaldeConnector`, which only the
+ * platform starts, a `callback`, a step that waits for an answer from
+ * outside, or a `human`, a step that waits for the reply of a person.
  */
-export type TaskKind = 'task' | 'api';
+export type TaskKind = 'task' | 'api' | 'connector-tool' | 'callback' | 'human';
 
 /**
  * What identifies one execution of a Task.
@@ -82,14 +85,25 @@ export interface ITaskCloud {
 
 /**
  * What a Task reads while it runs: the execution it belongs to, the event
- * that caused it, a logger, and the outbound cloud surface. The runtime
- * binds one frozen context per invocation and tears it down afterwards.
+ * that caused it, a logger, the outbound cloud surface, the case it works on,
+ * and the signal that tells it to stop. The runtime binds one frozen context
+ * per invocation and tears it down afterwards.
  */
 export interface TaskContext<TSource extends BaseTriggerSource<string, unknown> = TaskTriggerSource> {
   readonly execution: TaskExecution;
   readonly event: TaskInvocationEvent<TSource>;
   readonly logger: ITaskLogger;
   readonly cloud: ITaskCloud;
+  /** The case of the workflow's run. In a task that runs outside a workflow each post is a line of the log. */
+  readonly case: TaskCase;
+  /**
+   * Fires one second before Lambda stops the function, or at the timeout of
+   * the step when that comes first. Its `reason` is a `DOMException` named
+   * `TimeoutError`. Pass it to `fetch` and to every other call that takes one:
+   * an attempt ends two seconds after the timeout of its step, and a handler
+   * that ignores the signal may go on while the next attempt runs.
+   */
+  readonly signal: AbortSignal;
 }
 
 /** The context of an `api` Task: its event source is always the HTTP request. */

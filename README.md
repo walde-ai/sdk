@@ -67,3 +67,8 @@ const query = walde
 // This actually performs the backend call
 const result = await query.resolve();
 ```
+
+## Licence
+
+This package is under the [MIT License](LICENSE), except the files in `dist/local-engine/`. They are the
+workflow engine that `walde dev` runs, and `LICENSE-local-engine.txt` in that folder is their licence.

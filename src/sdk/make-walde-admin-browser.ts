@@ -20,12 +20,15 @@ import { HttpConversationResourcesRepository } from './infra/adapters/repositori
 import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
 import { HttpBillingRepository } from './infra/adapters/repositories/http-billing-repo';
 import { HttpOpenItemsRepository } from './infra/adapters/repositories/http-open-items-repo';
+import { HttpInboxNotesRepository } from './infra/adapters/repositories/http-inbox-notes-repo';
 import { HttpGitHubRepository } from './infra/adapters/repositories/http-github-repo';
 import { HttpAutoTopUpRepository } from './infra/adapters/repositories/http-auto-top-up-repo';
 import { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
 import { HttpChartAdminRepository } from './infra/adapters/repositories/http-chart-admin-repo';
+import { HttpSiteAgentsRepository } from './infra/adapters/repositories/http-site-agents-repo';
 import { HttpSiteFeedsRepository } from './infra/adapters/repositories/http-site-feeds-repo';
+import { makeCaseChain } from './infra/factories/case-chain-factory';
 import { HttpSiteFilesRepository } from './infra/adapters/repositories/http-site-files-repo';
 import { HttpLedgerAdminRepository } from './infra/adapters/repositories/http-ledger-admin-repo';
 import { HttpSiteEnvironmentRepository } from './infra/adapters/repositories/http-site-environment-repo';
@@ -107,10 +110,13 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     billingStandingRepo: new HttpBillingStandingRepository(apiClient),
     githubRepo: new HttpGitHubRepository(apiClient),
     openItemsRepo: new HttpOpenItemsRepository(apiClient),
+    inboxNotesRepo: new HttpInboxNotesRepository(apiClient),
     storeAdminRepo: new HttpStoreAdminRepository(apiClient),
     chartAdminRepo: new HttpChartAdminRepository(apiClient),
     siteFilesRepo: new HttpSiteFilesRepository(apiClient),
     siteFeedsRepo: new HttpSiteFeedsRepository(apiClient),
+    siteAgentsRepo: new HttpSiteAgentsRepository(apiClient),
+    caseChain: makeCaseChain({ apiClient, disk: null }),
     ledgerAdminRepo: new HttpLedgerAdminRepository(apiClient),
     siteEnvironmentRepo: new HttpSiteEnvironmentRepository(apiClient),
     cloudApiDeploysRepo: new HttpCloudApiDeploysRepository(apiClient),

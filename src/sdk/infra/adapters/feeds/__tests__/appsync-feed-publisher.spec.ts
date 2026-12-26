@@ -109,6 +109,25 @@ describe('AppSyncFeedPublisher', () => {
     expect(warnings).toEqual([]);
   });
 
+  it.each([401, 404])('waits longer for a feed that is not served yet, and gives up on a %i after five attempts', async (status) => {
+    const notServed = { status, body: '{}' };
+    answers = [notServed, notServed, notServed, notServed, accepted];
+    expect((await publish()).isOk()).toBe(true);
+    expect(sleeps).toEqual([50, 150, 500, 1_000]);
+
+    answers = [notServed, notServed, notServed, notServed, notServed];
+    requests = [];
+    expect((await publish()).unwrapErr()).toMatchObject({ reason: 'unavailable' });
+    expect(requests).toHaveLength(5);
+  });
+
+  it('gives another failure no more attempts because an earlier one was a feed not served yet', async () => {
+    const notServed = { status: 401, body: '{}' };
+    answers = [notServed, notServed, notServed, { status: 503, body: '' }];
+    expect((await publish()).unwrapErr()).toMatchObject({ reason: 'unavailable' });
+    expect(requests).toHaveLength(4);
+  });
+
   it('computes the path again for each attempt, across the end of a generation', async () => {
     clock = 1_990_001 * 900_000 - 500;
     answers = [{ status: 503, body: '' }, accepted];
@@ -121,12 +140,13 @@ describe('AppSyncFeedPublisher', () => {
     ['throttled', { status: 429, body: '' }, 3],
     ['unavailable', { status: 500, body: '' }, 3],
     ['unavailable', new Error('network'), 3],
-    ['unavailable', { status: 401, body: '' }, 3],
+    ['unavailable', { status: 401, body: '' }, 5],
+    ['unavailable', { status: 404, body: '' }, 5],
     ['unavailable', { status: 400, body: '' }, 1],
     ['refused', { status: 403, body: '' }, 1],
     ['refused', { status: 200, body: '{"failed":[{"index":0,"code":"EventTooLargeException","message":"Transformed event is larger than 240KB"}],"successful":[]}' }, 1],
   ] as const)('answers %s for %j after %i attempts, and logs it without the message', async (reason, answer, attempts) => {
-    answers = [answer, answer, answer];
+    answers = Array.from({ length: 5 }, () => answer);
     const error = (await publish()).unwrapErr();
     expect(error.reason).toBe(reason);
     expect(requests).toHaveLength(attempts);

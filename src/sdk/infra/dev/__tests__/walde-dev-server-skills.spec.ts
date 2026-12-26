@@ -1,11 +1,11 @@
 import * as fs from 'fs';
-import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { WaldeDevServer } from '../walde-dev-server';
+import { freePort } from './free-port';
 
 const SDK_ENTRY = path.resolve(__dirname, '../../../../node.ts');
 const SOUND = '---\nname: refunds\ndescription: How to refund an order.\n---\n\n# Refunds\n';
@@ -88,6 +88,17 @@ export class Refunds extends WaldeSkill {
     expect((await fetch(`http://127.0.0.1:${port}/_walde/manifests/user-pools.json`)).status).toBeLessThan(500);
   });
 
+  it('says that connectors do not run locally', async () => {
+    write('refunds/SKILL.md', SOUND);
+    const connectors = path.join(skills, '../connectors');
+    fs.mkdirSync(connectors);
+    for (const name of ['stripe', 'github']) {
+      fs.writeFileSync(path.join(connectors, `${name}.ts`), 'throw new Error("read by a push only");');
+    }
+    await server.start();
+    expect(lines).toContain('Connectors do not run locally: github, stripe. Test a tool with invokeConnectorTool.');
+  });
+
   it('ends a start that waits when the server is stopped', async () => {
     const started = server.start();
     await vi.waitFor(() => expect(errors).toHaveLength(1), WAIT);
@@ -96,11 +107,3 @@ export class Refunds extends WaldeSkill {
     await expect(fetch(`http://127.0.0.1:${port}/`)).rejects.toThrow();
   });
 });
-
-async function freePort(): Promise<number> {
-  const probe = net.createServer();
-  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const { port } = probe.address() as net.AddressInfo;
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}

@@ -64,6 +64,46 @@ export type WaldeUser<TPool extends WaldeUserPoolParam = DefaultUserPoolName> = 
   readonly attributes: WaldeUserAttributesFor<TPool>;
 };
 
+/** A Walde user, a person who signs in to the hub, named by email address. */
+export type WaldeUserByEmail = { readonly kind: 'email'; readonly email: string };
+
+/** The Walde user that a field of an agent step's input names. */
+export type WaldeUserFromInput = { readonly kind: 'input'; readonly field: string };
+
+/** The root user of the site's tenant. */
+export type WaldeRootUser = { readonly kind: 'root' };
+
+/** Every user of the site's tenant. */
+export type WaldeAllUsers = { readonly kind: 'all' };
+
+/** A person that the agent of a step may write to. */
+export type WaldeRecipient = WaldeUserByEmail | WaldeUserFromInput;
+
+/**
+ * The ways to name a Walde user of the site's own tenant. They answer plain
+ * data: whether such a user exists is found out when the person is needed.
+ * The type of the same name is somebody else: a signed-in user of one of the
+ * site's pools.
+ */
+export const WaldeUser = Object.freeze({
+  /** The user with this address. Capital letters make no difference. */
+  email(email: string): WaldeUserByEmail {
+    return Object.freeze({ kind: 'email' as const, email });
+  },
+  /** The user in a field of the step's input: an email address, or `{ scope: 'walde', userId }`, the form in which a case names its sender. */
+  fromInput(field: string): WaldeUserFromInput {
+    return Object.freeze({ kind: 'input' as const, field });
+  },
+  /** The root user, who created the account. */
+  root(): WaldeRootUser {
+    return Object.freeze({ kind: 'root' as const });
+  },
+  /** Every user there is at the moment the people are needed. */
+  all(): WaldeAllUsers {
+    return Object.freeze({ kind: 'all' as const });
+  },
+});
+
 export interface WaldeUserPoolClaimDescriptor {
   readonly name: string;
   readonly attributes: readonly UserPoolAttributeConfig[];

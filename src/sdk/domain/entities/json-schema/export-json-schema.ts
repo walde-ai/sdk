@@ -34,6 +34,13 @@ export const MAX_TOOL_JSON_SCHEMA_BYTES = 65_536;
 
 const JSON_SCHEMA_TARGET = 'draft-2020-12';
 
+/**
+ * The flags of a regular expression that do not change which texts it
+ * matches: `d` and `g` only change what a match reports, and whoever reads a
+ * document compiles its patterns with `u`, as JSON Schema recommends.
+ */
+const HARMLESS_FLAGS = 'dgu';
+
 type JsonSchemaConverter = (options: {
   readonly target: string;
   readonly libraryOptions: Readonly<Record<string, unknown>>;
@@ -56,9 +63,40 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** The regular expressions of a zod schema, from its own definition and from its checks. */
+function patternsOf(zodSchema: unknown): readonly RegExp[] {
+  const internals = (zodSchema as { readonly _zod?: { readonly def?: { readonly pattern?: unknown; readonly checks?: readonly unknown[] }; readonly bag?: { readonly patterns?: Iterable<unknown> } } })._zod;
+  const checks = (internals?.def?.checks ?? []).map((check) => (check as { readonly _zod?: { readonly def?: { readonly pattern?: unknown } } })._zod?.def?.pattern);
+  return [internals?.def?.pattern, ...checks, ...(internals?.bag?.patterns ?? [])].filter((pattern) => pattern instanceof RegExp);
+}
+
+/**
+ * JSON Schema has no place for the flags of a regular expression, and without
+ * them `/^ab$/i` refuses `AB`. Such a pattern is left out, so the exported
+ * schema accepts more, and the schema itself decides. zod calls this for each
+ * part of a schema.
+ */
+function withoutFlaggedPatterns({ zodSchema, jsonSchema }: { readonly zodSchema: unknown; readonly jsonSchema: Record<string, unknown> }): void {
+  const flagged = new Set(patternsOf(zodSchema).filter(({ flags }) => flags !== '').map(({ source }) => source));
+  if (flagged.size === 0) {
+    return;
+  }
+  if (flagged.has(jsonSchema.pattern as string)) {
+    delete jsonSchema.pattern;
+  }
+  if (Array.isArray(jsonSchema.allOf)) {
+    const parts = jsonSchema.allOf.filter((part) => !(isPlainObject(part) && flagged.has(part.pattern as string)));
+    if (parts.length === 0) {
+      delete jsonSchema.allOf;
+    } else {
+      jsonSchema.allOf = parts;
+    }
+  }
+}
+
 function convert(converter: JsonSchemaConverter, unrepresentable: 'throw' | 'any'): ConversionResult {
   try {
-    const raw = converter({ target: JSON_SCHEMA_TARGET, libraryOptions: { unrepresentable } });
+    const raw = converter({ target: JSON_SCHEMA_TARGET, libraryOptions: { unrepresentable, override: withoutFlaggedPatterns } });
     // The library's document may carry members JSON drops; what is answered is
     // exactly what a manifest or a model would receive.
     const document: unknown = isPlainObject(raw) ? JSON.parse(JSON.stringify(raw)) : raw;
@@ -104,6 +142,50 @@ export function exportJsonSchema(schema: unknown, side: JsonSchemaSide, mode: Js
       : failed({ kind: 'unrepresentable', reason: open.reason });
   }
   throw new Error(`Unknown JSON Schema export mode: ${String(mode)}`);
+}
+
+function memberOf(value: unknown, name: string): unknown {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>)[name] : undefined;
+}
+
+/** A part of a schema as the export goes through it. */
+export interface ExportedPart {
+  /** The part itself, an object of the schema library. */
+  readonly schema: unknown;
+  /** What the part is exported as. The library still changes it until the export has ended. */
+  readonly document: Readonly<Record<string, unknown>>;
+  /** The keywords and names that lead to it in the exported document. */
+  readonly path: readonly (string | number)[];
+}
+
+/** Shows every part of a schema, also one that JSON Schema cannot express. A schema without an export shows none. */
+export function forEachExportedPart(schema: unknown, side: JsonSchemaSide, visit: (part: ExportedPart) => void): void {
+  const override = ({ zodSchema, jsonSchema, path }: { readonly zodSchema: unknown; readonly jsonSchema: Record<string, unknown>; readonly path: readonly (string | number)[] }): void => {
+    visit({ schema: zodSchema, document: jsonSchema, path });
+  };
+  converterOf(schema, side)?.({ target: JSON_SCHEMA_TARGET, libraryOptions: { unrepresentable: 'any', override } });
+}
+
+/** The regular expressions of one part of a schema: that of its format, and those of its checks. */
+function patternsOfPart(part: unknown): readonly RegExp[] {
+  const definition = memberOf(memberOf(part, '_zod'), 'def');
+  const checks = memberOf(definition, 'checks');
+  const checkDefinitions = Array.isArray(checks) ? checks.map((check: unknown) => memberOf(memberOf(check, '_zod'), 'def')) : [];
+  return [definition, ...checkDefinitions].map((holder) => memberOf(holder, 'pattern')).filter((pattern) => pattern instanceof RegExp);
+}
+
+/**
+ * A regular expression of the schema that matches other texts without its
+ * flags, as JavaScript writes it, or null when there is none. An export
+ * holds the pattern alone and says nothing about the flags it left out.
+ */
+export function patternWithLostFlags(schema: unknown, side: JsonSchemaSide): string | null {
+  const patterns: RegExp[] = [];
+  forEachExportedPart(schema, side, (part) => {
+    patterns.push(...patternsOfPart(part.schema));
+  });
+  const changed = patterns.find(({ flags }) => [...flags].some((flag) => !HARMLESS_FLAGS.includes(flag)));
+  return changed === undefined ? null : String(changed);
 }
 
 /** The size of an exported schema as UTF-8 JSON, which `MAX_TOOL_JSON_SCHEMA_BYTES` limits for a tool. */

@@ -22,8 +22,12 @@ export interface CloudApiDeployWireRow {
   /** Absent on a platform older than task versions. */
   publishedTaskVersions?: readonly string[];
   keptTaskVersions?: readonly string[];
+  /** Absent on a platform older than workflows. */
+  publishedWorkflows?: readonly string[];
   /** Sentences about the containers of the account, on a completed deploy; an older platform omits them. */
   containerWarnings?: readonly string[];
+  /** The same about the workflows of the push. */
+  workflowWarnings?: readonly string[];
 }
 
 interface CloudApiDeployWire {
@@ -45,7 +49,9 @@ export function cloudDeploySummaryFromWire(wire: CloudApiDeployWireRow): CloudDe
     ...(wire.changes !== undefined && wire.changes !== null && typeof wire.changes === 'object' ? { changes: cloudDeployChangesFromWire(wire.changes) } : {}),
     ...(wire.publishedTaskVersions !== undefined ? { publishedTaskVersions: [...wire.publishedTaskVersions] } : {}),
     ...(wire.keptTaskVersions !== undefined ? { keptTaskVersions: [...wire.keptTaskVersions] } : {}),
+    ...(wire.publishedWorkflows !== undefined ? { publishedWorkflows: [...wire.publishedWorkflows] } : {}),
     ...(Array.isArray(wire.containerWarnings) ? { containerWarnings: [...wire.containerWarnings] } : {}),
+    ...(Array.isArray(wire.workflowWarnings) ? { workflowWarnings: [...wire.workflowWarnings] } : {}),
   };
 }
 

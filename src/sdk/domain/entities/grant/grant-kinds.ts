@@ -1,4 +1,5 @@
 import { STORE_GRANT_KIND } from '../store-grant';
+import { CASE_GRANT_KIND } from './case-grant';
 import { CHART_GRANT_KIND } from './chart-grant';
 import { LEDGER_GRANT_KIND } from './ledger-grant';
 import { FILES_GRANT_KIND } from '../files-grant';
@@ -58,6 +59,7 @@ export const GRANT_KINDS: readonly WaldeGrantKind[] = Object.freeze([
   LEDGER_GRANT_KIND,
   FILES_GRANT_KIND,
   FEED_GRANT_KIND,
+  CASE_GRANT_KIND,
 ]);
 
 /**

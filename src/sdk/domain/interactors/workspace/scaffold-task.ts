@@ -9,7 +9,7 @@ import { reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
 import { EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN, isWaldeEventName, reservedOpPrefixOf, RESERVED_OP_PREFIXES } from '@/sdk/domain/entities/walde-event';
 import { kebabToPascal, pascalToKebab } from '@/sdk/domain/entities/store-definition-reader';
 import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
-import { TRIGGER_ID_PATTERN } from '@/sdk/domain/interactors/cloud/read-task-descriptor';
+import { TRIGGER_ID_PATTERN } from '@/sdk/domain/entities/queued-trigger-reader';
 
 import { buildBarrelContent, EnsureApiRegistry, REGISTRY_RELATIVE_PATH } from './ensure-api-registry';
 import { ensureZodDependency } from './ensure-zod-dependency';

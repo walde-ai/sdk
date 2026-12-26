@@ -31,8 +31,12 @@ export interface CloudDeployStatus {
   readonly publishedTaskVersions?: readonly string[];
   /** The earlier versions the site keeps for workflows and their runs; present as `publishedTaskVersions` is. */
   readonly keptTaskVersions?: readonly string[];
+  /** The versions, as `<workflow>@<version>`, that the deploy published; present when `completed`, unless the platform is older than workflows. */
+  readonly publishedWorkflows?: readonly string[];
   /** What the deploy says about the containers of the account; present when `completed`, absent from an older platform. */
   readonly containerWarnings?: readonly string[];
+  /** What the deploy says about the workflows of the push; present as `containerWarnings` is. */
+  readonly workflowWarnings?: readonly string[];
   readonly stage?: string;
   /** The stable reason code of a refusal, such as `store/protected-removal`, or of a deploy that ran out of time (`deploy/out-of-time`). */
   readonly reason?: string;

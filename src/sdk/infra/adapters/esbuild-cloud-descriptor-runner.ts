@@ -1,11 +1,15 @@
-import { spawn } from 'child_process';
 import { promises as fs, readFileSync } from 'fs';
 import { createRequire } from 'module';
 import path from 'path';
 
 import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
+import { FILE_NOT_LOADED } from '@/sdk/domain/entities/cloud-class-file';
+import { cloudSourcePathOf } from '@/sdk/domain/entities/cloud-source-path';
 import { kebabToPascal } from '@/sdk/domain/entities/store-definition-reader';
+import { WORKFLOW_DEFINITION_API_VERSION } from '@/sdk/domain/entities/workflow/compiled-workflow';
+import { versionsFileOfWorkflow } from '@/sdk/domain/entities/workflow/workflow-versions-file';
 import { findCloudPackageDirectory } from '@/sdk/infra/adapters/cloud-package-directory';
+import { runNodeChild, type NodeChildOutcome } from '@/sdk/infra/adapters/run-node-child';
 import type {
   CloudDescriptorRunInput,
   CloudDescriptorRunOutput,
@@ -21,18 +25,6 @@ import type {
  */
 export const CLOUD_DESCRIPTOR_TIMEOUT_MS = 60_000;
 
-/**
- * The lines of the child's standard error a non-zero exit reports.
- */
-const STDERR_TAIL_LINES = 20;
-
-/**
- * How much of the child's standard error is kept while it runs. Only the
- * tail is ever reported; the cap keeps a chatty module from growing the
- * parent's memory for the whole run.
- */
-const STDERR_KEPT_BYTES = 256 * 1024;
-
 const TEMP_DIRECTORY_PREFIX = 'walde-cloud-descriptor-';
 
 export interface EsbuildCloudDescriptorRunnerParams {
@@ -44,15 +36,16 @@ export interface EsbuildCloudDescriptorRunnerParams {
   temporaryRootDirectory: string;
 }
 
-interface ChildOutcome {
-  exitCode: number | null;
-  signal: NodeJS.Signals | null;
-  stderrTail: string;
-  timedOut: boolean;
-}
-
 function quote(value: string): string {
   return JSON.stringify(value);
+}
+
+/** What a failure adds when the project's SDK is older than this CLI. */
+const OLDER_SDK_ADVICE = ' The @walde.ai/sdk installed in dev/cloud is older than this CLI. If the file uses something newer, update @walde.ai/sdk in the project and push it again.';
+
+/** The expression that loads a module, whose error names the file when it throws. */
+function loadOf(filePath: string): string {
+  return `load(${quote(cloudSourcePathOf(filePath))}, () => require(${quote(filePath)}))`;
 }
 
 /**
@@ -77,7 +70,14 @@ function buildEntrySource(input: {
   fileFilePaths: readonly string[];
   toolFilePaths: readonly string[];
   skillFilePaths: readonly string[];
+  connectorFilePaths: readonly string[];
+  agentFilePaths: readonly string[];
+  stepFilePaths: readonly string[];
+  agentStepInput: CloudDescriptorRunInput['agentStepInput'];
   feedFilePaths: readonly string[];
+  caseCategoriesFilePaths: readonly string[];
+  workflowFilePaths: readonly string[];
+  workflowVersionsFilePaths: readonly string[];
   userPoolFilePaths: readonly string[];
   presetFilePaths: readonly string[];
   taskFilePaths: readonly CloudTaskSourceFile[];
@@ -86,16 +86,42 @@ function buildEntrySource(input: {
   const lines: string[] = [
     `const sdk = require(${quote(input.sdkEntryPath)});`,
     "const fs = require('node:fs');",
-    'const output = { stores: [], charts: [], ledgers: [], files: [], tools: [], skills: [], feeds: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
+    'const output = { stores: [], charts: [], ledgers: [], files: [], tools: [], skills: [], connectors: [], agents: [], agentProfiles: [], agentSteps: [], feeds: [], workflows: [], caseCategories: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
     'const loadedChartClasses = [];',
     'const loadedTools = [];',
+    'const loadedSkills = [];',
+    'const readConnectors = [];',
+    'const agentModules = [];',
+    'const stepModules = [];',
+    'const loadedSteps = [];',
+    'const loadedTasks = [];',
+    'let caseCategories = null;',
     'const loadedUserPoolDefs = [];',
     'const seenStoreClasses = new Set();',
     'const seenUserPoolClasses = new Set();',
     'const loadedPresets = [];',
     'let resolvedAuthPools = null;',
+    // An SDK that lacks a reader predates this CLI, so its own refusal of something newer does not say what to do.
+    // The readers of the steps and the workflows are older than the callback steps, the loops, the waits and two of the triggers, so those are asked for too.
+    "const knowsLoops = typeof sdk.WaldeStep?.forEach === 'function';",
+    `const isOlderSdk = !knowsLoops || typeof sdk.WaldeTrigger?.whatsapp !== 'function' || typeof sdk.WaldeTrigger.conversation !== 'function' || typeof sdk.WaldeStep.wait !== 'function' || ${JSON.stringify([...Object.values(DIRECTORY_READERS), 'WaldeCallbackStep'])}.some((name) => typeof sdk[name] !== 'function');`,
+    `const tooOldToRead = (file) => 'The @walde.ai/sdk installed in dev/cloud is too old to read "' + file + '". Update the package and push again.';`,
     'function report(file, error) {',
-    "  output.failures.push({ file, message: error instanceof Error ? error.message : String(error) });",
+    '  const message = error instanceof Error ? error.message : String(error);',
+    // A function this program calls and the project's older SDK does not have, such as `claimCloudName` in 0.5.0.
+    "  const missing = /^sdk\\d*\\.(\\w+) is not a function$/.exec(message);",
+    '  if ((missing !== null && sdk[missing[1]] === undefined) || message === tooOldToRead(file)) {',
+    '    output.failures.push({ file, message: tooOldToRead(file) });',
+    '    return;',
+    '  }',
+    `  output.failures.push({ file, message: isOlderSdk ? message.replace(/([^.!?])$/, '$1.') + ${quote(OLDER_SDK_ADVICE)} : message });`,
+    '}',
+    'function load(source, loadModule) {',
+    '  try {',
+    '    return loadModule();',
+    '  } catch (error) {',
+    `    throw new Error(source + ${quote(`: ${FILE_NOT_LOADED}: `)} + (error instanceof Error ? error.message : String(error)));`,
+    '  }',
     '}',
   ];
 
@@ -171,7 +197,7 @@ function buildEntrySource(input: {
     lines.push(
       `function ${loader}() {`,
       '  try {',
-      `    const namespace = require(${quote(filePath)});`,
+      `    const namespace = ${loadOf(filePath)};`,
       `    const descriptor = sdk.readToolsModule(namespace, ${quote(filePath)});`,
       '    loadedTools.push({ toolClass: namespace[descriptor.className], toolName: descriptor.toolName });',
       '    output.tools.push(descriptor);',
@@ -190,14 +216,121 @@ function buildEntrySource(input: {
     lines.push(
       `function ${loader}() {`,
       '  try {',
-      `    const namespace = require(${quote(filePath)});`,
-      `    output.skills.push(sdk.readSkillsModule(namespace, ${quote(filePath)}, loadedTools));`,
+      `    const namespace = ${loadOf(filePath)};`,
+      `    const descriptor = sdk.readSkillsModule(namespace, ${quote(filePath)}, loadedTools);`,
+      '    loadedSkills.push({ skillClass: namespace[descriptor.className], name: descriptor.name });',
+      '    output.skills.push(descriptor);',
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
       '  }',
       '}',
     );
   });
+
+  // Connectors are read before the agents, which name their classes. Their
+  // tasks claim their names last: see below. The first SDK with connectors
+  // answers `false` for a flag it does not know, whatever the tool declares.
+  if (input.connectorFilePaths.length > 0) {
+    lines.push(
+      'function assertFlagsRead(connectorClass, descriptor) {',
+      '  const { tools } = new connectorClass();',
+      "  if (descriptor.tools.some((tool) => ['oncePerStep', 'readOnly'].some((flag) => tools[tool.key][flag] && tool[flag] !== true))) {",
+      '    throw new Error(tooOldToRead(descriptor.filePath));',
+      '  }',
+      '}',
+    );
+  }
+  input.connectorFilePaths.forEach((filePath, index): void => {
+    const loader = `readConnector${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const namespace = require(${quote(filePath)});`,
+      `    const descriptor = sdk.readConnectorModule(namespace, ${quote(filePath)}, new sdk.FileSkillDocumentReader());`,
+      '    assertFlagsRead(namespace[descriptor.className], descriptor);',
+      '    readConnectors.push({ descriptor, connectorClass: namespace[descriptor.className] });',
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+  const projectConnectors = 'readConnectors.map(({ descriptor, connectorClass }) => ({ connectorClass, name: descriptor.name, tools: descriptor.tools.map((tool) => tool.key) }))';
+
+  // Agents load after skills, whose classes they name. The directory is read
+  // whole, because a profile names an agent of another file. The reader is
+  // called only for a project with agents: an older SDK does not have it.
+  input.agentFilePaths.forEach((filePath, index): void => {
+    const loader = `loadAgent${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    agentModules.push({ moduleNamespace: ${loadOf(filePath)}, filePath: ${quote(filePath)} });`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+  if (input.agentFilePaths.length > 0) {
+    loaders.push('readAgents');
+    lines.push(
+      'function readAgents() {',
+      '  try {',
+      `    const projectConnectors = ${projectConnectors};`,
+      '    const read = sdk.readAgentsModule({ files: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, report });',
+      '    output.agents.push(...read.agents);',
+      '    output.agentProfiles.push(...read.profiles);',
+      '  } catch (error) {',
+      `    report(${quote(path.dirname(input.agentFilePaths[0]))}, error);`,
+      '  }',
+      '}',
+    );
+  }
+
+  // Steps load after agents, whose profiles they name; the reader is called
+  // only for a project with steps, as that of the agents is.
+  input.stepFilePaths.forEach((filePath, index): void => {
+    const loader = `loadStep${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    stepModules.push({ moduleNamespace: ${loadOf(filePath)}, filePath: ${quote(filePath)} });`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+  if (input.stepFilePaths.length > 0) {
+    loaders.push('readSteps');
+    // As JSON inside a string: a key such as `__proto__` means another thing in the source of a program.
+    const agentStepInput = input.agentStepInput === undefined ? 'undefined' : `JSON.parse(${quote(JSON.stringify(input.agentStepInput))})`;
+    lines.push(
+      'function readSteps() {',
+      '  try {',
+      `    const projectConnectors = ${projectConnectors};`,
+      `    const read = sdk.readStepsModule({ files: stepModules, agentFiles: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, carriesConversations: true, report, agentStepInput: ${agentStepInput} });`,
+      '    output.agentSteps.push(...read.agentSteps);',
+      '    loadedSteps.push(...read.classes);',
+      // An older SDK of the project has no such steps and answers no list of them.
+      '    for (const { task, filePath } of [...(read.callbackSteps ?? []), ...(read.humanSteps ?? [])]) {',
+      '      try {',
+      "        sdk.claimCloudName(output.taskFiles, 'task', task.name, filePath);",
+      '        output.tasks.push(task);',
+      '      } catch (error) {',
+      '        report(filePath, error);',
+      '      }',
+      '    }',
+      '  } catch (error) {',
+      `    report(${quote(path.dirname(input.stepFilePaths[0]))}, error);`,
+      '  }',
+      '}',
+    );
+  }
 
   input.userPoolFilePaths.forEach((filePath, index): void => {
     const loader = `loadUserPool${index}`;
@@ -318,6 +451,7 @@ function buildEntrySource(input: {
       `    const descriptor = sdk.readTaskDescriptor(instance, { filePath: ${quote(filePath)}, sourceKind: ${quote(taskFile.sourceKind)}, authPools: resolvedAuthPools });`,
       `    sdk.claimCloudName(output.taskFiles, 'task', ${quote(name)}, ${quote(filePath)});`,
       '    output.tasks.push(descriptor);',
+      `    loadedTasks.push({ taskClass: TaskClass, name: ${quote(name)} });`,
       '  } catch (error) {',
       `    report(${quote(filePath)}, error);`,
       '  }',
@@ -346,6 +480,81 @@ function buildEntrySource(input: {
     '}',
   );
 
+  input.caseCategoriesFilePaths.forEach((filePath, index): void => {
+    const loader = `loadCaseCategories${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    caseCategories = sdk.readCaseCategoriesModule(() => require(${quote(filePath)}), ${quote(filePath)});`,
+      '    output.caseCategories = caseCategories.paths;',
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  // Workflows load after tasks and steps: the class of a step is one the
+  // project's task or step files exported, compared by identity, and so is the
+  // class of the case categories. The reader is the project's and may be older
+  // or newer than this entry, so it is told which definitions this CLI writes.
+  const compilingCliOf = (loadVersions: string): string => `{ projectSteps: loadedSteps, definitionVersion: ${quote(WORKFLOW_DEFINITION_API_VERSION)}, loadVersions: ${loadVersions} }`;
+  if (input.workflowFilePaths.length > 0) {
+    // A step is known by its brand, whichever copy of the SDK built it. A reader from before the loops takes
+    // one of a newer copy for a step that runs once, and says nothing.
+    lines.push(
+      'function assertNoLoopLost(namespace, filePath) {',
+      '  if (knowsLoops) {',
+      '    return;',
+      '  }',
+      '  for (const workflowClass of Object.values(namespace)) {',
+      "    if (typeof workflowClass === 'function' && Object.values(new workflowClass().steps ?? {}).some((step) => (step?.loop ?? null) !== null)) {",
+      '      throw new Error(tooOldToRead(filePath));',
+      '    }',
+      '  }',
+      '}',
+    );
+  }
+  input.workflowFilePaths.forEach((filePath, index): void => {
+    const versionsFilePath = versionsFileOfWorkflow(filePath);
+    const compilingCli = compilingCliOf(input.workflowVersionsFilePaths.includes(versionsFilePath) ? `() => require(${quote(versionsFilePath)})` : '() => ({})');
+    const loader = `loadWorkflow${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    const workflow = sdk.readWorkflowModule(() => require(${quote(filePath)}), ${quote(filePath)}, loadedTasks, caseCategories, ${compilingCli});`,
+      `    assertNoLoopLost(require(${quote(filePath)}), ${quote(filePath)});`,
+      '    output.workflows.push(workflow);',
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
+  // A connector's tools are tasks named `<connector>-<tool>`. They claim their
+  // names last, so that a clash is reported against the connector.
+  if (input.connectorFilePaths.length > 0) {
+    loaders.push('addConnectors');
+    lines.push(
+      'function addConnectors() {',
+      '  for (const { descriptor } of readConnectors) {',
+      '    try {',
+      '      for (const task of sdk.connectorTaskDescriptorsOf(descriptor)) {',
+      "        sdk.claimCloudName(output.taskFiles, 'task', task.name, descriptor.filePath);",
+      '        output.tasks.push(task);',
+      '      }',
+      '      output.connectors.push(descriptor);',
+      '    } catch (error) {',
+      '      report(descriptor.filePath, error);',
+      '    }',
+      '  }',
+      '}',
+    );
+  }
+
   for (const loader of loaders) {
     lines.push(`${loader}();`);
   }
@@ -354,14 +563,6 @@ function buildEntrySource(input: {
   // complete, so the child leaves instead of waiting for it.
   lines.push('process.exit(0);');
   return `${lines.join('\n')}\n`;
-}
-
-function tailLines(text: string): string[] {
-  const lines = text.split(/\r?\n/);
-  while (lines.length > 0 && lines[lines.length - 1] === '') {
-    lines.pop();
-  }
-  return lines.slice(-STDERR_TAIL_LINES);
 }
 
 /**
@@ -398,11 +599,48 @@ function resolveSdkEntryPath(cloudPackageDirectory: string): string {
  * own helpers before the SDK gave it a meaning. The project's installed SDK
  * may be older than the function.
  */
-const DIRECTORY_READERS: Readonly<Record<UnreadCloudDirectory, string>> = Object.freeze({
+export const DIRECTORY_READERS: Readonly<Record<UnreadCloudDirectory, string>> = Object.freeze({
   tools: 'readToolsModule',
   skills: 'readSkillsModule',
   feeds: 'readFeedsModule',
+  agents: 'readAgentsModule',
+  steps: 'readStepsModule',
+  connectors: 'readConnectorModule',
+  workflows: 'readWorkflowModule',
+  cases: 'readCaseCategoriesModule',
 });
+
+/**
+ * How a file of a directory shows that it declares something for Walde, and
+ * how a refusal names it. A manifest without these resources asks the
+ * platform to remove those of the site, so a directory that declares one is
+ * refused instead of left out. Tools and skills are in no manifest.
+ */
+const DIRECTORY_DECLARATIONS: Partial<Record<UnreadCloudDirectory, readonly { readonly names: RegExp; readonly declares: string; readonly kind: string }[]>> = Object.freeze({
+  feeds: [{ names: /\bWaldeFeed\b/, declares: 'a feed', kind: 'feeds' }],
+  agents: [{ names: /\bWaldeAgent(Profile)?\b/, declares: 'an agent', kind: 'agents' }],
+  steps: [
+    { names: /\bWaldeAgentStep\b/, declares: 'an agent step', kind: 'agent steps' },
+    { names: /\bWaldeCallbackStep\b/, declares: 'a callback step', kind: 'callback steps' },
+  ],
+  connectors: [{ names: /\bWaldeConnector\b/, declares: 'a connector', kind: 'connectors' }],
+  workflows: [{ names: /\bWaldeWorkflow\b/, declares: 'a workflow', kind: 'workflows' }],
+  cases: [{ names: /\bWaldeCaseCategories\b/, declares: 'case categories', kind: 'case categories' }],
+});
+
+/** The files of each directory an older project SDK may have no reader for. */
+function filesByDirectory(input: CloudDescriptorRunInput): Readonly<Record<UnreadCloudDirectory, readonly string[]>> {
+  return {
+    tools: input.toolFilePaths ?? [],
+    skills: input.skillFilePaths ?? [],
+    feeds: input.feedFilePaths ?? [],
+    agents: input.agentFilePaths ?? [],
+    steps: input.stepFilePaths ?? [],
+    connectors: input.connectorFilePaths ?? [],
+    workflows: [...(input.workflowFilePaths ?? []), ...(input.workflowVersionsFilePaths ?? [])],
+    cases: input.caseCategoriesFilePaths ?? [],
+  };
+}
 
 /** The program that writes which of the readers the project's SDK exports. */
 function buildReaderProbeSource(sdkEntryPath: string, outputPath: string): string {
@@ -415,44 +653,8 @@ function buildReaderProbeSource(sdkEntryPath: string, outputPath: string): strin
   ].join('\n');
 }
 
-function runChild(params: {
-  nodeExecutablePath: string;
-  bundlePath: string;
-  outputPath: string;
-  cwd: string;
-  timeoutMs: number;
-}): Promise<ChildOutcome> {
-  return new Promise((resolve, reject): void => {
-    const child = spawn(
-      params.nodeExecutablePath,
-      [params.bundlePath, params.outputPath],
-      { cwd: params.cwd, stdio: ['ignore', 'ignore', 'pipe'] },
-    );
-    let stderr = '';
-    let timedOut = false;
-    // The handle is always cleared when the child closes, so it never keeps
-    // the push process alive.
-    const timer = setTimeout((): void => {
-      timedOut = true;
-      child.kill('SIGKILL');
-    }, params.timeoutMs);
-
-    child.stderr?.on('data', (chunk: Buffer): void => {
-      stderr = `${stderr}${chunk.toString('utf8')}`.slice(-STDERR_KEPT_BYTES);
-    });
-    child.on('error', (error: Error): void => {
-      clearTimeout(timer);
-      reject(error);
-    });
-    child.on('close', (exitCode, signal): void => {
-      clearTimeout(timer);
-      resolve({ exitCode, signal, stderrTail: tailLines(stderr).join('\n'), timedOut });
-    });
-  });
-}
-
 /** Throws unless the child finished in time and exited with status 0. */
-function assertChildSucceeded(outcome: ChildOutcome, timeoutMs: number): void {
+function assertChildSucceeded(outcome: NodeChildOutcome, timeoutMs: number): void {
   if (outcome.timedOut) {
     throw new WaldeConfigurationError(
       `The cloud code did not finish within ${timeoutMs / 1000} seconds while Walde read its store, user pool and task declarations, so the push stopped it. ` +
@@ -462,7 +664,7 @@ function assertChildSucceeded(outcome: ChildOutcome, timeoutMs: number): void {
   }
   if (outcome.exitCode !== 0) {
     const reason = outcome.exitCode === null ? `was terminated by ${String(outcome.signal)}` : `exited with status ${outcome.exitCode}`;
-    const tail = tailLines(outcome.stderrTail);
+    const tail = outcome.stderrTail === '' ? [] : outcome.stderrTail.split('\n');
     const report = tail.length === 0
       ? ''
       : ` Last ${tail.length} line${tail.length === 1 ? '' : 's'} of its error output:\n${tail.join('\n')}`;
@@ -501,7 +703,14 @@ function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDesc
     files: Array.isArray(candidate.files) ? candidate.files : [],
     tools: Array.isArray(candidate.tools) ? candidate.tools : [],
     skills: Array.isArray(candidate.skills) ? candidate.skills : [],
+    connectors: Array.isArray(candidate.connectors) ? candidate.connectors : [],
+    // An SDK older than `connectors` refuses a class that declares them, so an absent list is an empty one. So it is with a note.
+    agents: Array.isArray(candidate.agents) ? candidate.agents.map((agent) => ({ ...agent, connectors: agent.connectors ?? [], note: agent.note ?? null })) : [],
+    agentProfiles: Array.isArray(candidate.agentProfiles) ? candidate.agentProfiles : [],
+    agentSteps: Array.isArray(candidate.agentSteps) ? candidate.agentSteps.map((step) => ({ ...step, connectors: step.connectors ?? [], note: step.note ?? null })) : [],
     feeds: Array.isArray(candidate.feeds) ? candidate.feeds : [],
+    workflows: Array.isArray(candidate.workflows) ? candidate.workflows : [],
+    caseCategories: Array.isArray(candidate.caseCategories) ? candidate.caseCategories : [],
     userPools: candidate.userPools,
     tasks: candidate.tasks,
     taskFiles: candidate.taskFiles as Record<string, string>,
@@ -548,7 +757,14 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         fileFilePaths: input.fileFilePaths ?? [],
         toolFilePaths: unreadDirectories.includes('tools') ? [] : input.toolFilePaths ?? [],
         skillFilePaths: unreadDirectories.includes('skills') ? [] : input.skillFilePaths ?? [],
+        connectorFilePaths: unreadDirectories.includes('connectors') ? [] : input.connectorFilePaths ?? [],
+        agentFilePaths: unreadDirectories.includes('agents') ? [] : input.agentFilePaths ?? [],
+        stepFilePaths: unreadDirectories.includes('steps') ? [] : input.stepFilePaths ?? [],
+        agentStepInput: input.agentStepInput,
         feedFilePaths: unreadDirectories.includes('feeds') ? [] : input.feedFilePaths ?? [],
+        caseCategoriesFilePaths: unreadDirectories.includes('cases') ? [] : input.caseCategoriesFilePaths ?? [],
+        workflowFilePaths: unreadDirectories.includes('workflows') ? [] : input.workflowFilePaths ?? [],
+        workflowVersionsFilePaths: unreadDirectories.includes('workflows') ? [] : input.workflowVersionsFilePaths ?? [],
         userPoolFilePaths: input.userPoolFilePaths,
         presetFilePaths: input.presetFilePaths ?? [],
         taskFilePaths: input.taskFilePaths,
@@ -576,11 +792,11 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         );
       }
 
-      const outcome = await runChild({
+      const outcome = await runNodeChild({
         nodeExecutablePath: this.params.nodeExecutablePath,
-        bundlePath,
-        outputPath,
+        args: [bundlePath, outputPath],
         cwd: cloudPackageDirectory,
+        env: process.env,
         timeoutMs: this.params.timeoutMs,
       });
 
@@ -602,47 +818,43 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
     input: CloudDescriptorRunInput,
     paths: { sdkEntryPath: string; cloudPackageDirectory: string; tempDirectory: string },
   ): Promise<UnreadCloudDirectory[]> {
-    const present: UnreadCloudDirectory[] = [];
-    if ((input.toolFilePaths ?? []).length > 0) {
-      present.push('tools');
-    }
-    if ((input.skillFilePaths ?? []).length > 0 || (input.skillFolders ?? []).length > 0) {
-      present.push('skills');
-    }
-    if ((input.feedFilePaths ?? []).length > 0) {
-      present.push('feeds');
-    }
+    const files = filesByDirectory(input);
+    const present = (Object.keys(DIRECTORY_READERS) as UnreadCloudDirectory[])
+      .filter((directory) => files[directory].length > 0 || (directory === 'skills' && (input.skillFolders ?? []).length > 0));
     if (present.length === 0) {
       return [];
     }
     const probePath = path.join(paths.tempDirectory, 'walde-sdk-readers.js');
     const outputPath = path.join(paths.tempDirectory, 'walde-sdk-readers.output.json');
     await fs.writeFile(probePath, buildReaderProbeSource(paths.sdkEntryPath, outputPath), 'utf8');
-    const outcome = await runChild({
+    const outcome = await runNodeChild({
       nodeExecutablePath: this.params.nodeExecutablePath,
-      bundlePath: probePath,
-      outputPath,
+      args: [probePath, outputPath],
       cwd: paths.cloudPackageDirectory,
+      env: process.env,
       timeoutMs: this.params.timeoutMs,
     });
     assertChildSucceeded(outcome, this.params.timeoutMs);
     const exported = JSON.parse(await fs.readFile(outputPath, 'utf8')) as string[];
     const unread = present.filter((directory) => !exported.includes(DIRECTORY_READERS[directory]));
-    if (unread.includes('feeds')) {
-      await this.assertNoFeedDeclared(input.feedFilePaths ?? []);
+    for (const directory of unread) {
+      await this.assertNothingDeclared(directory, files[directory]);
     }
     return unread;
   }
 
-  /**
-   * A manifest without feeds asks the platform to remove the site's, so a
-   * directory that declares one is refused instead of left out.
-   */
-  private async assertNoFeedDeclared(feedFilePaths: readonly string[]): Promise<void> {
-    for (const filePath of feedFilePaths) {
-      if (/\bWaldeFeed\b/.test(await fs.readFile(filePath, 'utf8'))) {
+  /** Refuses a directory left unread when a file of it declares a resource of the manifest. */
+  private async assertNothingDeclared(directory: UnreadCloudDirectory, filePaths: readonly string[]): Promise<void> {
+    const declarations = DIRECTORY_DECLARATIONS[directory];
+    if (declarations === undefined) {
+      return;
+    }
+    for (const filePath of filePaths) {
+      const source = await fs.readFile(filePath, 'utf8');
+      const declaration = declarations.find(({ names }) => names.test(source));
+      if (declaration !== undefined) {
         throw new WaldeConfigurationError(
-          `The file "${filePath}" declares a feed, and the @walde.ai/sdk installed in dev/cloud does not support feeds. Update the package and push again.`,
+          `The file "${filePath}" declares ${declaration.declares}, and the @walde.ai/sdk installed in dev/cloud does not support ${declaration.kind}. Update the package and push again.`,
           { file: filePath },
         );
       }

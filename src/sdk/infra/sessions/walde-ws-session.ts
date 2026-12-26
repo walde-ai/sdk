@@ -32,6 +32,8 @@ export class WaldeWSSession implements IWaldeWSSession {
     siteId?: string;
     deferOpening?: true;
     seedAssistantMessage?: string;
+    boundValues?: Readonly<Record<string, unknown>>;
+    profile?: string;
   }): Promise<void> {
     await this.session.send('chat.new', {
       // The hub-created id of the brand-new chat: the caller's durable
@@ -48,6 +50,8 @@ export class WaldeWSSession implements IWaldeWSSession {
       // opening (a seed implies deferred; the validator rejects both).
       ...(params.deferOpening !== undefined ? { deferOpening: params.deferOpening } : {}),
       ...(params.seedAssistantMessage !== undefined ? { seedAssistantMessage: params.seedAssistantMessage } : {}),
+      ...(params.boundValues !== undefined ? { boundValues: params.boundValues } : {}),
+      ...(params.profile !== undefined ? { profile: params.profile } : {}),
     });
   }
 

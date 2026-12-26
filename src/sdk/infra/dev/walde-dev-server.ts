@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as pause } from 'node:timers/promises';
 import * as http from 'http';
 import * as path from 'path';
 import { realpathSync } from 'fs';
@@ -34,6 +35,7 @@ import { FilesDefinitionReader } from '@/sdk/domain/entities/files-definition-re
 import type { FilesDefinition } from '@/sdk/domain/entities/files-definition';
 import { FeedDefinitionReader, feedFilePath } from '@/sdk/domain/entities/feed-definition-reader';
 import type { FeedDefinition } from '@/sdk/domain/entities/feed-definition';
+import { refusedTaskNameReason } from '@/sdk/domain/entities/agent-task-name';
 import { FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
 import { WaldeGrantSet } from '@/sdk/domain/entities/grant/walde-grant-set';
 import { FEEDS_MANIFEST_PATH } from '@/sdk/domain/entities/feed-manifest';
@@ -86,12 +88,18 @@ import {
   filesDirectoryBeside,
   listToolFiles,
   toolsDirectoryBeside,
+  agentsDirectoryBeside,
+  stepsDirectoryBeside,
   skillsDirectoryBeside,
+  listConnectorFiles,
+  connectorsDirectoryBeside,
   listPresetFiles,
   listStoreFiles,
   listUserPoolFiles,
   presetsDirectoryBeside,
   taskSourceKindOfDirectory,
+  casesDirectoryBeside,
+  workflowsDirectoryBeside,
 } from '@/sdk/infra/adapters/cloud-source-files';
 import { type PresetDefinition, readPresetModule } from '@/sdk/domain/entities/preset-definition-reader';
 import { LocalWaldeCloudConfigSource } from '@/sdk/infra/dev/local-notification-relay';
@@ -108,6 +116,14 @@ import { createTaskHandler } from '@/sdk/infra/lambda/walde-task-handler';
 import type { RuntimeTaskInstance } from '@/sdk/infra/runtime/task-runtime';
 import type { LambdaProxyResult } from '@/sdk/infra/runtime/http-api-invocation-adapter';
 import { WaldeTask } from '@/sdk/domain/entities/task';
+import { plainTaskWithoutTrigger } from '@/sdk/domain/entities/plain-task-without-trigger';
+import type { ProjectCaseCategories } from '@/sdk/domain/entities/case/case-categories-definition-reader';
+import { misplacedWaitingStep } from '@/sdk/domain/entities/workflow/misplaced-step';
+import { namedStepClassesOf } from '@/sdk/domain/interactors/cloud/read-steps-module';
+import { taskNamesOfSteps } from '@/sdk/domain/entities/workflow/task-names-of-steps';
+import { isWaldeCallbackStepClass } from '@/sdk/domain/entities/workflow/walde-callback-step';
+import { isWaldeHumanStepClass } from '@/sdk/domain/entities/workflow/walde-human-step';
+import type { NamedTaskClass } from '@/sdk/domain/entities/workflow/workflow-definition-reader';
 import { SCHEDULE_BRAND, TRIGGER_BRAND, type WaldeScheduleValue } from '@/sdk/domain/entities/task-trigger';
 import { EVENT_BRAND, isWaldeEventName, reservedOpPrefixOf } from '@/sdk/domain/entities/walde-event';
 import { EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN } from '@/sdk/domain/entities/walde-event';
@@ -116,7 +132,9 @@ import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
 import { triggerOutcomeDocumentOf, type LocalEventDispatchDocument, type TriggerRunDocument } from '@/sdk/domain/entities/trigger-run';
 import type { WaldeScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
 import { validateScheduleSpec } from '@/sdk/domain/entities/schedule-spec';
-import { TRIGGER_ID_PATTERN } from '@/sdk/domain/interactors/cloud/read-task-descriptor';
+import { TRIGGER_ID_PATTERN } from '@/sdk/domain/entities/queued-trigger-reader';
+import { LocalContainerPools, type LocalPoolTask } from '@/sdk/infra/dev/local-container-pools';
+import { BundleBuilder, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/adapters/bundle-builder';
 import { planSharedLambdas } from '@/sdk/domain/interactors/cloud/plan-shared-lambdas';
 import { readApiEnvironmentDeclarations, type EnvironmentDeclarer } from '@/sdk/domain/entities/environment';
 import type { WaldePermissionEntry } from '@/sdk/domain/entities/grant/walde-grant-set';
@@ -136,14 +154,22 @@ import { ReadToolsModule } from '@/sdk/domain/interactors/cloud/read-tools-modul
 import type { ToolDefinition } from '@/sdk/domain/entities/tool-definition';
 import { ToolDefinitionReader } from '@/sdk/domain/entities/tool-definition-reader';
 import { cloudSourcePathOf } from '@/sdk/domain/entities/cloud-source-path';
+import { importCloudModule } from '@/sdk/infra/dev/import-cloud-module';
 import { isLocalDevCaller } from '@/sdk/infra/dev/is-local-dev-caller';
+import { type LocalSteps, checkLocalAgents } from '@/sdk/infra/dev/check-local-agents';
 import { LocalSkills } from '@/sdk/infra/dev/local-skills';
 import { LocalToolRunner } from '@/sdk/infra/dev/local-tool-runner';
-import { localEventDispatcherSlot } from '@/sdk/infra/adapters/local-event-dispatcher-slot';
 import { LocalEventDispatcher } from '@/sdk/infra/dev/local-event-dispatcher';
 import type { LocalEventSubscriber } from '@/sdk/infra/dev/local-event-dispatcher';
 import { OutcomeRecordingAdapter } from '@/sdk/infra/dev/outcome-recording-adapter';
-import { withTaskTimeout } from '@/sdk/infra/dev/run-with-task-timeout';
+import { localTaskHost, withTaskTimeout } from '@/sdk/infra/dev/run-with-task-timeout';
+import { LocalCaseCategories } from '@/sdk/infra/dev/local-case-categories';
+import { LocalEngineLoader } from '@/sdk/infra/dev/workflows/local-engine-loader';
+import type { LocalStepTask } from '@/sdk/infra/dev/workflows/local-step-runner';
+import { LocalTaskCaseRepositoryFactory } from '@/sdk/infra/dev/workflows/local-task-case-repository-factory';
+import type { LocalWorkflowRoutes } from '@/sdk/infra/dev/workflows/local-workflow-routes';
+import { LocalWorkflowRuntime } from '@/sdk/infra/dev/workflows/local-workflow-runtime';
+import { LocalWorkflows } from '@/sdk/infra/dev/local-workflows';
 import { describeTriggerOutcome } from '@/sdk/infra/dev/trigger-outcome-description';
 import {
   getDefaultWaldeAuthSources,
@@ -154,6 +180,7 @@ import {
   setDefaultWaldeFilesEngineFactory,
   setDefaultWaldeFilesTargetSigner,
   setDefaultWaldeStoreEngineFactory,
+  setDefaultWaldeTaskCaseRepositoryFactory,
   setDefaultWaldeUserPoolAdminEngineFactory,
   setLocalEventDispatcher,
 } from '@/sdk/make-walde-cloud';
@@ -295,6 +322,8 @@ export interface WaldeDevServerTasksParams {
   /** The git-ignored local configuration file (dev/cloud/.env.local). */
   environmentFile: string;
   port: number;
+  /** The file of the workflow engine, for a test of a build that does not have it. The one of this package when omitted. */
+  localEngineFile?: string;
 }
 
 /** The parameters the server took while every task was a Cloud API: one APIs directory. */
@@ -356,7 +385,15 @@ export class WaldeDevServer {
   /** The same APIs by effective path, which a request must match whole. */
   private readonly servedTasksByPath = new Map<string, ServedTask>();
   private readonly localTriggerTasks: Map<string, LocalTriggerTask>;
+  /** The classes of the task files, which the steps of the workflows name. */
+  private readonly projectTasks: NamedTaskClass[] = [];
+  private readonly workflows: LocalWorkflowRuntime;
+  private workflowRoutes: LocalWorkflowRoutes | null = null;
+  private eventDispatcher: LocalEventDispatcher | null = null;
+  /** The file of every plain task that declares no trigger, by task name. */
+  private readonly filesWithoutTrigger = new Map<string, string>();
   private readonly runtimesByTaskName = new Map<string, CloudTaskRuntimeDescriptor>();
+  private readonly poolTasks: LocalPoolTask[] = [];
   private readonly routeAuthRules: Map<string, CloudApiAuthRule>;
   private localUserPools: readonly LoadedLocalUserPool[] = [];
   private presets: readonly PresetDefinition[] = [];
@@ -375,6 +412,15 @@ export class WaldeDevServer {
     this.servedTasks = new Map<string, ServedTask>();
     this.localTriggerTasks = new Map<string, LocalTriggerTask>();
     this.routeAuthRules = new Map<string, CloudApiAuthRule>();
+    const cloudDirectory = realPathThroughMissing(path.dirname(params.environmentFile));
+    this.workflows = new LocalWorkflowRuntime({
+      root: path.resolve(cloudDirectory, '../..'),
+      stateFolder: path.join(cloudDirectory, '.walde'),
+      port: params.port,
+      loader: new LocalEngineLoader('localEngineFile' in params ? params.localEngineFile : undefined),
+      print: (line) => console.log(line),
+      logRequest: (pathname, statusCode) => this.logRequest(pathname, statusCode),
+    });
   }
 
   async start(): Promise<void> {
@@ -387,6 +433,7 @@ export class WaldeDevServer {
     const filesDefinitions = await this.loadFileStores();
     this.tools = await this.loadTools();
     this.localToolRunner = new LocalToolRunner(this.tools.map((tool) => tool.definition));
+    await this.reportConnectors();
     this.localUserPools = await this.loadUserPools();
     const signingKeys = new LocalSigningKeys({
       localUserPoolRoot: this.params.localUserPoolRoot,
@@ -397,21 +444,36 @@ export class WaldeDevServer {
     // Before any task module loads: a module that publishes an event while
     // it loads must find the dispatcher installed.
     this.installLocalEventDispatcher();
+    this.installLocalCases();
     const feedBroker = this.installLocalFeedBroker();
     const feedDefinitions = await this.loadFeeds();
     await this.loadTasks();
+    // As in the push: after the tasks and before the workflows, which use them.
+    const caseCategories = await new LocalCaseCategories(casesDirectoryBeside(this.params.storesDirectory)).load();
     this.validateRoutePermissions(storeDefinitions, chartDefinitions, ledgerDefinitions, filesDefinitions, feedDefinitions);
     this.validateAndSummarizeRouteAuth();
+    await new LocalContainerPools(new BundleBuilder({ maxEntryPointsPerBuild: MAX_BUNDLE_ENTRY_POINTS_PER_BUILD }), LOCAL_SITE_ID)
+      .report({ poolTasks: this.poolTasks, runtimes: this.runtimesByTaskName });
     this.localFeeds = this.serveFeeds(feedDefinitions, feedBroker);
     this.localSkills = new LocalSkills({
       skillsDirectory: skillsDirectoryBeside(this.params.storesDirectory),
       projectTools: this.tools.map(({ definition }) => definition),
       displayPath: (filePath: string): string => this.displayPath(filePath),
     });
-    // Last, because it waits for a broken skill to be corrected; `stop()` ends the wait.
+    // Late, because it waits for a broken skill to be corrected; `stop()` ends the wait.
     if (!await this.localSkills.start()) {
       return;
     }
+    // Behind the skills, which the agents list; the workflows name the steps.
+    const localSteps = await checkLocalAgents({
+      agentsDirectory: agentsDirectoryBeside(this.params.storesDirectory),
+      stepsDirectory: stepsDirectoryBeside(this.params.storesDirectory),
+      connectorsDirectory: connectorsDirectoryBeside(this.params.storesDirectory),
+      projectTools: this.tools.map(({ definition }) => definition),
+      projectSkills: this.localSkills.definitions(),
+      displayPath: (filePath: string): string => this.displayPath(filePath),
+    });
+    await this.loadWorkflows(localSteps, caseCategories);
 
     const server = http.createServer(async (request, response) => {
       await this.handleRequest(request, response);
@@ -429,9 +491,11 @@ export class WaldeDevServer {
         resolve();
       });
     });
+    await this.workflows.recover();
   }
 
   async stop(): Promise<void> {
+    this.workflows.stop();
     this.localSkills?.stop();
     if (this.httpServer === null) {
       return;
@@ -444,6 +508,15 @@ export class WaldeDevServer {
     });
   }
 
+  /** The cases that a handler reaches through `this.cloud()` are those of the engine, never those of a site. */
+  private installLocalCases(): void {
+    setDefaultWaldeTaskCaseRepositoryFactory(new LocalTaskCaseRepositoryFactory({
+      engine: this.workflows.engineForTasks,
+      fetchImpl: async (input, init) => await globalThis.fetch(input, init),
+      pause: async (ms, signal) => await pause(ms, undefined, { signal }),
+    }));
+  }
+
   /**
    * Installs the local event dispatcher through the cloud factory's
    * composition seam, so an application event a handler publishes under
@@ -454,7 +527,8 @@ export class WaldeDevServer {
    * dispatch, since they are loaded after this runs.
    */
   private installLocalEventDispatcher(): void {
-    setLocalEventDispatcher(new LocalEventDispatcher({
+    this.eventDispatcher = new LocalEventDispatcher({
+      workflows: this.workflows,
       subscribers: (): readonly LocalEventSubscriber[] => [...this.localTriggerTasks.values()]
         .map((localTask) => ({
           taskName: localTask.taskName,
@@ -468,7 +542,8 @@ export class WaldeDevServer {
       userPools: (): readonly WaldeUserPoolClass[] => this.localUserPools.map((entry) => entry.definition.poolClass),
       deadLetterRoot: this.deadLetterRoot(),
       displayPath: (targetPath: string): string => this.displayPath(targetPath),
-    }));
+    });
+    setLocalEventDispatcher(this.eventDispatcher);
   }
 
   /**
@@ -649,12 +724,20 @@ export class WaldeDevServer {
     const reader = new ReadToolsModule(new ToolDefinitionReader());
     const tools: LoadedLocalTool[] = [];
     for (const filePath of await listToolFiles(toolsDirectoryBeside(this.params.storesDirectory))) {
-      const loadedModule: unknown = await import(pathToFileURL(filePath).href);
-      const definition = reader.execute(loadedModule as object, filePath);
+      const definition = reader.execute(await importCloudModule(filePath), filePath);
       tools.push({ definition, filePath });
       console.log(`Local tool: ${definition.toolName}  ${this.displayPath(filePath)}  (walde tool run ${definition.fileName} --data <json>)`);
     }
     return tools;
+  }
+
+  /** Connectors are not served locally: a test runs their tools. */
+  private async reportConnectors(): Promise<void> {
+    const filePaths = await listConnectorFiles(connectorsDirectoryBeside(this.params.storesDirectory));
+    if (filePaths.length > 0) {
+      const names = filePaths.map((filePath) => path.parse(filePath).name).join(', ');
+      console.log(`Connectors do not run locally: ${names}. Test a tool with invokeConnectorTool.`);
+    }
   }
 
   /** Installs what carries a feed's messages under `walde dev`, before any task that publishes loads. */
@@ -1140,6 +1223,45 @@ export class WaldeDevServer {
     }
   }
 
+  /**
+   * Checks the workflows of `dev/cloud/src/workflows`, beside the stores
+   * directory, and refuses a plain task that neither a trigger nor a step
+   * starts, as the push does. A job or a task of a container pool may wait
+   * for its workflow.
+   */
+  private async loadWorkflows({ steps, profiles }: LocalSteps, caseCategories: ProjectCaseCategories | null): Promise<void> {
+    const taskTimeouts = new Map([...this.runtimesByTaskName].map(([name, { timeoutSeconds }]) => [name, timeoutSeconds]));
+    const workflows = await new LocalWorkflows(workflowsDirectoryBeside(this.params.storesDirectory)).load({
+      ...{ projectTasks: this.projectTasks, projectSteps: namedStepClassesOf(steps), caseCategories, taskTimeouts },
+    });
+    const stepTasks = taskNamesOfSteps(workflows.map(({ compiled }) => compiled));
+    for (const [taskName, filePath] of this.filesWithoutTrigger) {
+      // The push warns about a job or a pool task that nothing starts, and deploys it.
+      if (!stepTasks.has(taskName) && !this.runsInContainer(taskName)) {
+        throw plainTaskWithoutTrigger(this.displayPath(filePath));
+      }
+    }
+    this.workflows.open({
+      ...{ workflows, categoryPaths: caseCategories?.paths ?? null, steps, profiles },
+      tasks: new Map(this.projectTasks.flatMap(({ name, taskClass }): [string, LocalStepTask][] => {
+        const runtime = this.runtimesByTaskName.get(name);
+        return runtime === undefined
+          ? []
+          : [[name, { taskConstructor: taskClass as TaskConstructor, defaultTaskKind: this.servedTasks.get(name)?.defaultTaskKind ?? 'task', runtime }]];
+      })),
+      userPools: new Map(this.localUserPools.map(({ definition: { name, poolClass }, store }) => [
+        name, { poolClass, hasUser: async (userId: string): Promise<boolean> => (await store.findBySub(userId)).isSome() },
+      ])),
+    });
+    this.workflowRoutes = this.workflows.routes();
+  }
+
+  /** Whether a loaded task is a job or belongs to a container pool: it costs nothing while it waits. */
+  private runsInContainer(taskName: string): boolean {
+    const kind = this.runtimesByTaskName.get(taskName)?.kind;
+    return kind === 'job' || kind === 'container-pool';
+  }
+
   /** The members of a served API that say where it answers, read from its class as the push reads them. */
   private routeOf(instance: unknown, name: string, filePath: string): Pick<ServedTask, 'path' | 'hasCustomPath'> {
     const { path: apiPath, declared } = readDeclaredApiPath({ instance, name, file: this.displayPath(filePath) });
@@ -1203,6 +1325,10 @@ export class WaldeDevServer {
     if (taskName === FEED_GATE_TASK_NAME) {
       throw new WaldeConfigurationError(`${this.displayPath(filePath)}: the task name "${FEED_GATE_TASK_NAME}" is reserved to the platform.`, { file: filePath, name: taskName });
     }
+    const refusal = refusedTaskNameReason(taskName);
+    if (refusal !== null) {
+      throw new WaldeConfigurationError(`${this.displayPath(filePath)}: ${refusal}`, { file: filePath, name: taskName });
+    }
   }
 
   /** Runs a reader on a class a preset lists, naming the preset file in a refusal. */
@@ -1244,6 +1370,14 @@ export class WaldeDevServer {
           continue;
         }
 
+        if (isWaldeCallbackStepClass(taskConstructor)) {
+          throw misplacedWaitingStep(filePath, { kind: 'callback', name: taskName });
+        }
+        if (isWaldeHumanStepClass(taskConstructor)) {
+          throw misplacedWaitingStep(filePath, { kind: 'human', name: taskName });
+        }
+        this.projectTasks.push({ taskClass: taskConstructor, name: taskName });
+
         // A class that extends WaldeApi is an API whatever directory holds
         // it; any other class is read as its directory reads it.
         const extendsWaldeApi = Object.prototype.isPrototypeOf.call(WaldeApi.prototype, taskConstructor.prototype);
@@ -1269,7 +1403,15 @@ export class WaldeDevServer {
         const instance = new taskConstructor();
         this.assertRawRequestAllowed(instance, defaultTaskKind, PUBLIC_CLOUD_API_AUTH_RULE, filePath);
         const triggers = this.localTriggersOf(instance, taskName, filePath);
+        if ((instance as { triggers?: readonly unknown[] }).triggers?.length === 0) {
+          this.filesWithoutTrigger.set(taskName, filePath);
+        }
         const timeoutSeconds = this.timeoutSecondsOf(instance, filePath, taskName, triggers.map((trigger) => trigger.kind));
+        if (triggers.length === 0 && this.runsInContainer(taskName)) {
+          const label = this.runtimesByTaskName.get(taskName)?.kind === 'job' ? 'job' : 'task';
+          console.log(`Local ${label}: ${taskName} has no trigger and runs only as a step of a workflow, so it is not mounted (${this.displayPath(filePath)})`);
+          continue;
+        }
         if (triggers.length === 0) {
           console.log(`Local task: ${taskName} declares no trigger walde dev delivers, so it is not mounted (${this.displayPath(filePath)})`);
           continue;
@@ -1295,6 +1437,9 @@ export class WaldeDevServer {
   private timeoutSecondsOf(instance: unknown, filePath: string, taskName: string, triggerKinds: readonly string[]): number {
     const runtime = readTaskRuntime({ instance, filePath: this.displayPath(filePath), triggerKinds });
     this.runtimesByTaskName.set(taskName, runtime);
+    if (runtime.kind === 'container-pool') {
+      this.poolTasks.push({ name: taskName, filePath, instance: instance as object });
+    }
     return runtime.timeoutSeconds;
   }
 
@@ -1619,6 +1764,11 @@ export class WaldeDevServer {
       return;
     }
 
+    if (this.workflowRoutes?.handles(pathname) === true) {
+      await this.workflowRoutes.handle(request, response);
+      return;
+    }
+
     if (pathname.startsWith(LOCAL_TOOLS_ROUTE_PREFIX)) {
       await this.handleToolRequest(pathname, method, request, response);
       return;
@@ -1760,16 +1910,18 @@ export class WaldeDevServer {
   private async dispatchLocalEvent(eventName: string, rawBody: string | undefined): Promise<EventRouteAnswer> {
     const subscribed = [...this.localTriggerTasks.values()]
       .filter((localTask) => localTask.triggers.some((trigger) => isEventTrigger(trigger) && trigger.eventName === eventName));
-    if (subscribed.length === 0) {
-      const names = [...new Set(
-        [...this.localTriggerTasks.values()].flatMap((localTask) => localTask.triggers.filter(isEventTrigger).map((trigger) => trigger.eventName)),
-      )].sort();
+    const ofWorkflows = this.workflows.subscribedEvents;
+    if (subscribed.length === 0 && !ofWorkflows.includes(eventName)) {
+      const names = [...new Set([
+        ...[...this.localTriggerTasks.values()].flatMap((localTask) => localTask.triggers.filter(isEventTrigger).map((trigger) => trigger.eventName)),
+        ...ofWorkflows,
+      ])].sort();
       return {
         kind: 'refused',
         status: 404,
         refusal: {
           code: 'unknown-event',
-          error: `No task subscribes to ${eventName}. ${names.length > 0 ? `Subscribed events: ${names.join(', ')}.` : 'This workspace subscribes to none.'}`,
+          error: `No task${ofWorkflows.length > 0 ? ' or workflow' : ''} subscribes to ${eventName}. ${names.length > 0 ? `Subscribed events: ${names.join(', ')}.` : 'This workspace subscribes to none.'}`,
         },
       };
     }
@@ -1785,14 +1937,17 @@ export class WaldeDevServer {
 
     const now = new Date();
     const envelope = buildLocalApplicationEventEnvelope({ name: eventName, data, source: CLI_EVENT_SOURCE, now });
-    const dispatcher = localEventDispatcherSlot();
-    if (dispatcher === null) {
+    if (this.eventDispatcher === null) {
       throw new Error('The dev server installed no local event dispatcher.');
     }
-    const delivered = await dispatcher.dispatch({ envelope });
+    const { delivered, started } = await this.eventDispatcher.publish({ envelope });
     return {
       kind: 'delivered',
-      document: { eventId: envelope.id ?? '', delivered: delivered.map((delivery) => ({ task: delivery.task, triggerId: delivery.triggerId, outcome: delivery.outcome, ...(delivery.deadLetter !== undefined ? { deadLetter: delivery.deadLetter } : {}) })) },
+      document: {
+        eventId: envelope.id ?? '',
+        ...(started.length === 0 ? {} : { started: started.map(({ workflow, caseReference }) => ({ workflow, caseReference })) }),
+        delivered: delivered.map((delivery) => ({ task: delivery.task, triggerId: delivery.triggerId, outcome: delivery.outcome, ...(delivery.deadLetter !== undefined ? { deadLetter: delivery.deadLetter } : {}) })),
+      },
     };
   }
 
@@ -1834,7 +1989,9 @@ export class WaldeDevServer {
    * of the kind, so a refusal is dead-lettered to the trigger's file under
    * `dev/cloud/.walde/dead-letters/` and an outcome Lambda would retry is
    * reported instead. The outcome is captured on its way to the adapter's
-   * completion, whatever that completion then does.
+   * completion, whatever that completion then does. A job and a task
+   * of a container pool run the same way, in this process: the size, the disk
+   * and the limits of their containers do not apply here.
    */
   private async runLocalTrigger(taskName: string, triggerId: string, rawBody: string | undefined): Promise<TriggerRouteAnswer> {
     const localTask = this.localTriggerTasks.get(taskName);
@@ -1901,7 +2058,7 @@ export class WaldeDevServer {
       ? this.localEventRecordOf(taskName, trigger, data as Record<string, unknown>, now)
       : buildLocalScheduleTickRecord({ taskName, triggerId, data, now });
     try {
-      await handler.handle(record);
+      await handler.handle(record, localTaskHost(localTask));
     } catch (error) {
       // The completion throws for an outcome Lambda would redeliver; the
       // outcome was captured before it did, and anything else is a fault.
@@ -1985,7 +2142,7 @@ export class WaldeDevServer {
         },
       },
     };
-    const proxyResult = (await handler.handle(event)) as LambdaProxyResult;
+    const proxyResult = (await handler.handle(event, localTaskHost(servedTask))) as LambdaProxyResult;
     // The gateway in front of a deployed API answers a run Lambda stopped
     // with 504; the envelope stays the one of every other failure.
     return timedOut ? { ...proxyResult, statusCode: 504 } : proxyResult;

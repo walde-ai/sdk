@@ -37,6 +37,9 @@ const DESCRIPTOR: CloudDescriptor = {
     schema: { currentVersion: '', versionCount: 0, jsonSchema: {} },
     exportComplete: true,
   }],
+  agents: [],
+  agentProfiles: [],
+  agentSteps: [],
   feeds: [],
   userPools: [{
     name: 'users',
@@ -62,6 +65,8 @@ const DESCRIPTOR: CloudDescriptor = {
     auth: PUBLIC_CLOUD_API_AUTH_RULE,
     runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 },
   }],
+  workflows: [],
+  workflowUpgrades: [],
   warnings: [],
 };
 
@@ -96,7 +101,7 @@ function harness(
     build: vi.fn(async (input: BundleBuilderInput): Promise<CloudTaskBundle[]> => {
       order.push('bundles');
       bundleInput = input;
-      return input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: new Uint8Array([1]), sourceFilePaths: [] }));
+      return input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: new Uint8Array([1]), sourceFilePaths: [], builtinImports: [] }));
     }),
   };
   const credentialsProvider: IDeployBucketCredentialsProvider = {
@@ -134,11 +139,13 @@ function harness(
     }),
   };
 
+  const agentBundlesChecker = { execute: vi.fn(async (): Promise<void> => undefined) };
   const undeclaredReadsFinder = new FindUndeclaredEnvironmentReads(new FileSystemScaffoldingRepo());
   return {
     order,
-    pushApis: new PushCloudApis(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, cloudLambdaNamesOf),
-    pushTasks: new PushCloudTasks(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, cloudLambdaNamesOf),
+    agentBundlesChecker,
+    pushApis: new PushCloudApis(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, agentBundlesChecker, cloudLambdaNamesOf),
+    pushTasks: new PushCloudTasks(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, agentBundlesChecker, cloudLambdaNamesOf),
     descriptorInput: (): CloudDescriptorRunInput | undefined => descriptorInput,
     uploaded: (): UploadDeployArtifactsInput | undefined => uploaded,
     bundleInput: (): BundleBuilderInput | undefined => bundleInput,
@@ -148,6 +155,21 @@ function harness(
 }
 
 describe('PushCloudTasks', () => {
+  it('uploads nothing when the bundle of an agent is refused', async () => {
+    const h = harness();
+    h.agentBundlesChecker.execute.mockRejectedValue(new WaldeConfigurationError('The agent cannot start.'));
+    const result = await h.pushTasks.execute({
+      siteId: 'site-1',
+      taskFiles: [{ filePath: '/project/src/tasks/contact-form.ts', sourceKind: 'tasks' }],
+      storeFilePaths: [],
+      userPoolFilePaths: [],
+      storesDirectoryPath: '/project/src/stores',
+      projectRootPath: '/project',
+    });
+    expect(result.isErr() && result.error.message).toBe('The agent cannot start.');
+    expect(h.order).toEqual(['descriptor', 'bundles']);
+  });
+
   it('reads the descriptor first, then builds one bundle per task with its kind and uploads them', async () => {
     const h = harness();
     const result = await h.pushTasks.execute({
@@ -274,6 +296,7 @@ describe('PushCloudApis', () => {
       changes: EMPTY_CLOUD_DEPLOY_CHANGES,
       publishedTaskVersions: [],
       keptTaskVersions: [],
+      publishedWorkflows: [],
       containerWarnings: [],
       created: [],
       updated: [],
@@ -289,7 +312,9 @@ describe('PushCloudApis', () => {
         restricted: [],
       },
       triggerSummary: [],
+      workflowTriggerSummary: [],
       sharedLambdas: [],
+      containerPools: [],
       customPaths: [],
     });
   });
@@ -398,8 +423,8 @@ describe('PushCloudApis', () => {
     expect(pushed.warnings).not.toContain(UNCONFIRMED_DEPLOY_WARNING);
   });
 
-  it('carries the task versions the platform reports', async () => {
-    const versions = { publishedTaskVersions: ['orders.accept@5'], keptTaskVersions: ['orders.accept@3', 'orders.accept@4'] };
+  it('carries the task and workflow versions the platform reports', async () => {
+    const versions = { publishedTaskVersions: ['orders.accept@5'], keptTaskVersions: ['orders.accept@3', 'orders.accept@4'], publishedWorkflows: ['handle-request@1'] };
     const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'completed', ...versions }]);
     expect((await h.pushTasks.execute(TASK_PUSH)).unwrap()).toMatchObject(versions);
   });
@@ -411,6 +436,15 @@ describe('PushCloudApis', () => {
 
     expect(pushed.containerWarnings).toEqual([warning]);
     expect(pushed.warnings).toEqual([]);
+  });
+
+  it('warns of what the platform says about the workflows of the push', async () => {
+    const warning = 'The schedule "launch" did not start the workflow "triage".';
+    const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'completed', workflowWarnings: [warning] }]);
+    const pushed = (await h.pushTasks.execute(TASK_PUSH)).unwrap();
+
+    expect(pushed.warnings).toEqual([warning]);
+    expect(pushed.containerWarnings).toEqual([]);
   });
 
   it('answers zero changes for a completed deploy whose platform reported none', async () => {

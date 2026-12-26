@@ -39,6 +39,19 @@ export interface WaldeInputBuilder {
   rawRequest(): WaldeInputSchema<WaldeRawRequest>;
 }
 
+/**
+ * The brand of the schema of `WaldeInput.none()`: a step of a workflow whose
+ * task carries it reads no field of the state. It is a registered symbol, so
+ * a schema is recognized whichever copy of the SDK built it.
+ */
+export const NO_INPUT_BRAND: unique symbol = Symbol.for('walde.task.input.none');
+
+/** Whether an `inputSchema` is the one of `WaldeInput.none()`. */
+export function isNoInputSchema(inputSchema: unknown): boolean {
+  return typeof inputSchema === 'object' && inputSchema !== null
+    && (inputSchema as Record<symbol, unknown>)[NO_INPUT_BRAND] === true;
+}
+
 const NO_INPUT_MESSAGE = 'Expected no input (undefined)';
 const NOT_A_RAW_REQUEST_MESSAGE = 'Expected the raw request of a Cloud API; a test builds one with simulateRawRequest() from @walde.ai/sdk/node';
 
@@ -58,6 +71,7 @@ function refused(message: string): WaldeInputSchemaResult<never> {
 export const WaldeInput: WaldeInputBuilder = Object.freeze({
   none(): WaldeInputSchema<undefined> {
     return Object.freeze({
+      [NO_INPUT_BRAND]: true as const,
       safeParse(rawInput: unknown): WaldeInputSchemaResult<undefined> {
         if (rawInput === undefined) {
           return { success: true, data: undefined };

@@ -1,14 +1,12 @@
-import { none, some } from '@/std';
-
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { getActiveConfigurationSource } from '@/sdk/domain/ports/out/configuration-source';
 import { getActiveTaskContextProvider } from '@/sdk/domain/ports/out/task-context-provider';
-import { formatIssueList } from './input-issues';
 import {
   type EnvironmentDeclarationEntry,
   type WaldeEnvironment,
   readRuntimeEnvironmentEntries,
 } from './environment';
+import { resolveEnvironmentValues } from './environment-values';
 import type { TaskContext, TaskKind } from './task-context';
 import type { WaldeInputSchema } from './task-input';
 import type { BaseTriggerSource, TaskTriggerSource } from './task-invocation';
@@ -18,6 +16,8 @@ import { createHandlerCloud } from './grant/handler-cloud-binding';
 import type { WaldeGrantedCloud } from './grant/walde-cloud-types';
 import type { WaldeAnyGrant } from './grant/walde-grant';
 import { WaldeGrantSet } from './grant/walde-grant-set';
+
+const EMPTY_TRIGGERS: readonly never[] = Object.freeze([]);
 
 const EMPTY_PERMISSIONS: readonly never[] = Object.freeze([]);
 
@@ -40,6 +40,12 @@ function labelOf(kind: TaskKind, name: string): string {
   if (kind === 'task') {
     return `Task ${name}`;
   }
+  if (kind === 'callback') {
+    return `Callback step ${name}`;
+  }
+  if (kind === 'human') {
+    return `Human step ${name}`;
+  }
   throw new Error(`Unknown task kind: ${String(kind)}`);
 }
 
@@ -48,11 +54,12 @@ function labelOf(kind: TaskKind, name: string): string {
  * well-defined input, an output, the context it runs in, and the triggers
  * that start it.
  *
- * A concrete Task declares three members: `inputSchema`, which the platform
- * validates every input against before `handler` runs; `triggers`, the
- * conditions that start it; and `handler`. Resource declarations —
- * `permissions` and `environment` — default to nothing, so a Task that needs
- * none declares neither.
+ * A concrete Task declares `inputSchema`, which the platform validates every
+ * input against before `handler` runs, and `handler`. It declares what starts
+ * it: its `triggers`, or none when it is only a step of a workflow. A step
+ * also declares its `outputSchema`. Resource declarations — `permissions` and
+ * `environment` — default to nothing, so a Task that needs none declares
+ * neither.
  *
  * `TInput` and `TOutput` default to a payload-less Task. `TSource` is the
  * union of trigger sources a Task may be started by; the production union is
@@ -72,7 +79,7 @@ export abstract class WaldeTask<
   TOutput = void,
   TSource extends BaseTriggerSource<string, TInput> = TaskTriggerSource,
 > {
-  /** The specialization of the Task: `task` here, `api` on `WaldeApi`. */
+  /** The specialization of the Task: `task` here, `api` on `WaldeApi`, `callback` on `WaldeCallbackStep`, `human` on `WaldeHumanStep`. */
   readonly taskKind: TaskKind = 'task';
 
   /**
@@ -83,13 +90,22 @@ export abstract class WaldeTask<
   abstract readonly inputSchema: WaldeInputSchema<TInput>;
 
   /**
+   * The schema of what `handler` returns. A Task needs one to be a step of a
+   * workflow (`WaldeStep.of`), because the push checks which fields of the
+   * state a step writes.
+   */
+  readonly outputSchema?: WaldeInputSchema<TOutput>;
+
+  /**
    * The conditions that start the Task, each created by a `WaldeTrigger`
    * factory. Kept separate from the handler, so one Task can answer several
    * triggers and a trigger can be added without a new subclass. Each must be
    * of a kind one of the Task's sources names and deliver that source's
-   * input, which the compiler checks (`TaskTrigger`).
+   * input, which the compiler checks (`TaskTrigger`). Defaults to a frozen
+   * empty array, for a Task that only a workflow starts; the push refuses a
+   * plain Task without a trigger that no workflow uses.
    */
-  abstract readonly triggers: readonly TaskTrigger<TSource, TInput>[];
+  readonly triggers: readonly TaskTrigger<TSource, TInput>[] = EMPTY_TRIGGERS;
 
   /** Runs once per invocation, with the input `inputSchema` accepted. */
   abstract handler(input: TInput): Promise<TOutput>;
@@ -213,7 +229,7 @@ export abstract class WaldeTask<
    */
   private kindOf(): TaskKind {
     const declared = (this as unknown as TaskInstanceMembers).taskKind;
-    if (declared === 'api' || declared === 'task') {
+    if (declared === 'api' || declared === 'task' || declared === 'callback' || declared === 'human') {
       return declared;
     }
     return 'task';
@@ -226,44 +242,12 @@ export abstract class WaldeTask<
       return this.buildFrozenCallableRecord({});
     }
 
-    const source = getActiveConfigurationSource();
-    const values: Record<string, unknown> = {};
-
-    for (const { name, declaration } of entries) {
-      const raw = declaration.kind === 'secret'
-        ? source.readSecret(name)
-        : source.readVariable(name);
-
-      if (raw.isNone()) {
-        if (declaration.required) {
-          const where = source.localFilePath !== undefined
-            ? `Add ${name}=... to ${source.localFilePath} (or export it in your shell).`
-            : `Set it under Environment in Settings in the hub, or run: walde env set ${name}`;
-          throw new WaldeConfigurationError(
-            `${this.label()} requires configuration "${name}", which has no value. ${where}`,
-            { task: this.name(), name },
-          );
-        }
-        values[name] = none();
-        continue;
-      }
-
-      if (declaration.kind === 'variable' && declaration.schema !== undefined) {
-        const parsed = declaration.schema.safeParse(raw.value);
-        if (!parsed.success) {
-          const issues = parsed.error?.issues ?? [];
-          throw new WaldeConfigurationError(
-            `${this.label()} configuration "${name}" failed validation: ${formatIssueList(issues)}`,
-            { task: this.name(), name },
-          );
-        }
-        values[name] = declaration.required ? parsed.data : some(parsed.data);
-      } else {
-        values[name] = declaration.required ? raw.value : some(raw.value);
-      }
-    }
-
-    return this.buildFrozenCallableRecord(values);
+    return this.buildFrozenCallableRecord(resolveEnvironmentValues({
+      entries,
+      source: getActiveConfigurationSource(),
+      label: this.label(),
+      owner: { task: this.name() },
+    }));
   }
 
   private buildFrozenCallableRecord(

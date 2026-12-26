@@ -11,6 +11,8 @@ import type { WaldeFilesClass } from '@/sdk/domain/entities/files';
 import type { WaldeFilesOperations } from '@/sdk/domain/ports/in/files-operations';
 import type { WaldeFeedClass } from '@/sdk/domain/entities/feed';
 import type { WaldeFeedOperations } from '@/sdk/domain/ports/in/feed-operations';
+import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
+import type { WaldeCloudCaseOperations, WaldeCloudCasesOperations } from '@/sdk/domain/ports/in/cloud-case-operations';
 
 /**
  * Runtime handler client returned behind `WaldeApi.cloud()`.
@@ -22,6 +24,8 @@ export interface IWaldeHandlerCloud {
   ledger<TLedgerClass extends WaldeLedgerClass>(ledgerClass: TLedgerClass): WaldeLedgerOperations;
   files<TFilesClass extends WaldeFilesClass>(filesClass: TFilesClass): WaldeFilesOperations;
   feed<TFeedClass extends WaldeFeedClass>(feedClass: TFeedClass, params?: unknown): WaldeFeedOperations<InstanceType<TFeedClass>>;
+  cases(): WaldeCloudCasesOperations;
+  case(address: CaseParams): WaldeCloudCaseOperations;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     poolClass: TPoolClass,
   ): WaldeUserPoolOperations<TPoolClass>;
@@ -33,5 +37,6 @@ export interface IWaldeHandlerCloud {
  * leave it unbound so `this.cloud()` refuses cleanly in the browser.
  */
 export interface IWaldeHandlerCloudFactory {
-  create(grants: WaldeGrantSet): IWaldeHandlerCloud;
+  /** `task` is absent for code that has the context of an invocation, which names the task. */
+  create(grants: WaldeGrantSet, task?: string): IWaldeHandlerCloud;
 }

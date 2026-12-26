@@ -61,6 +61,7 @@ async function push(options: {
     new AwaitCloudDeployOutcome({ read: async () => ({ deployId: 'site-1-deploy-1', state: 'completed' }) }, { sleep: async () => undefined }),
     new ReadCloudDescriptor({ run: options.runner ?? (async () => output) }),
     new FindUndeclaredEnvironmentReads({ readFile: async (filePath: string) => sources[filePath] } as unknown as IScaffoldingRepo),
+    { execute: async () => undefined },
     cloudLambdaNamesOf,
   );
   const outcome = await interactor.execute({

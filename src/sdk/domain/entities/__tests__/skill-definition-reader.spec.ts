@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
+import { WaldeUser } from '../auth/walde-user';
+import { WaldeInbox } from '../inbox';
 import { WaldeSkill, type WaldeSkillClass } from '../skill';
 import { SkillDefinitionReader } from '../skill-definition-reader';
 import { WaldeTool, type WaldeToolClass } from '../tool';
@@ -49,6 +51,11 @@ describe('SkillDefinitionReader', () => {
       files,
       toolNames: ['record_refund_2'],
     });
+  });
+
+  it('names the note tool as the model sees it, and refuses one for no address', () => {
+    expect(read({ tools: [WaldeInbox.note({ to: WaldeUser.root() })] })).toMatchObject({ toolNames: ['leave_note'] });
+    expect(() => read({ tools: [WaldeInbox.note({ to: WaldeUser.email('anna') })] })).toThrow(new Error(`${SOURCE}: "anna" is not an email address.`));
   });
 
   it('reads a skill of instructions alone', () => {

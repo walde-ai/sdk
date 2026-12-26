@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { setTimeout as pause } from 'node:timers/promises';
 
 import { SNSClient } from '@aws-sdk/client-sns';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
@@ -46,7 +47,12 @@ import { SigV4FeedRequestSigner, loadSigV4Modules } from '@/sdk/infra/adapters/f
 import { S3FilesEngineFactory, loadS3FilesClientModule } from '@/sdk/infra/adapters/files/s3-files-engine-factory';
 import { S3FilesTargetSigner, loadS3PresignModule, loadS3PresignedPostModule } from '@/sdk/infra/adapters/files/s3-files-target-signer';
 import { StsFilesSignerSessionProvider, loadStsFilesClientModule } from '@/sdk/infra/adapters/files/sts-files-signer-session-provider';
+import type { ITaskCaseRepositoryFactory } from '@/sdk/domain/ports/out/task-case-repository';
+import { DeployedTaskCaseRepositoryFactory } from '@/sdk/infra/adapters/task/deployed-task-case-repository-factory';
+import { TASK_CALL_LIMITS } from '@/sdk/infra/adapters/task/post-to-walde';
+import { StsTaskIdentitySigner, loadTaskIdentityModules } from '@/sdk/infra/adapters/task/sts-task-identity-signer';
 import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
+import { runningCaseInvocation } from '@/sdk/infra/runtime/running-case-invocation';
 
 export interface WaldeCloudConfig {
   topicArn?: string;
@@ -220,6 +226,32 @@ export function resetDefaultWaldeFeedPublisherFactory(): void {
   defaultFeedPublisherFactory = createDeployedFeedPublisherFactory();
 }
 
+function createDeployedTaskCaseRepositoryFactory(): ITaskCaseRepositoryFactory {
+  return new DeployedTaskCaseRepositoryFactory({
+    readEnvironment: readProcessEnvironment,
+    signer: new StsTaskIdentitySigner({ loadModules: loadTaskIdentityModules }),
+    fetchImpl: async (input, init) => await globalThis.fetch(input, init),
+    pause: async (ms, signal) => await pause(ms, undefined, { signal }),
+    now: systemClock,
+    limits: TASK_CALL_LIMITS,
+  });
+}
+
+let defaultTaskCaseRepositoryFactory: ITaskCaseRepositoryFactory = createDeployedTaskCaseRepositoryFactory();
+
+/**
+ * Composition seam for the cases of the site: the case API in a deployed
+ * task, and a refusal everywhere else until something is installed here.
+ * The grants of a handler are checked in front of it. Package-internal.
+ */
+export function setDefaultWaldeTaskCaseRepositoryFactory(factory: ITaskCaseRepositoryFactory): void {
+  defaultTaskCaseRepositoryFactory = factory;
+}
+
+export function resetDefaultWaldeTaskCaseRepositoryFactory(): void {
+  defaultTaskCaseRepositoryFactory = createDeployedTaskCaseRepositoryFactory();
+}
+
 /**
  * The logger of the invocation in progress, which the file store signer
  * logs its session through and a feed its failed publications. A handler cloud used outside any invocation
@@ -241,7 +273,7 @@ function invocationLogger(grants: WaldeGrantSet): ITaskLogger {
 // through the active store, user-pool admin and file store engine factories
 // in Lambdas and under `walde dev`.
 bindWaldeHandlerCloudFactory({
-  create: (grants: WaldeGrantSet): IWaldeHandlerCloud =>
+  create: (grants: WaldeGrantSet, task?: string): IWaldeHandlerCloud =>
     new WaldeHandlerCloud({
       grants,
       storeEngineFactory: (): IStoreEngineFactory => defaultStoreEngineFactory,
@@ -249,6 +281,8 @@ bindWaldeHandlerCloudFactory({
       filesEngineFactory: (): IFilesEngineFactory => defaultFilesEngineFactory,
       filesTargetSigner: (): IFilesTargetSigner => defaultFilesTargetSigner,
       feedPublisherFactory: (): IFeedPublisherFactory => defaultFeedPublisherFactory,
+      taskCaseRepositoryFactory: (): ITaskCaseRepositoryFactory => defaultTaskCaseRepositoryFactory,
+      caseInvocation: () => runningCaseInvocation(task),
       now: systemClock,
       newId: randomUUID,
       logger: (): ITaskLogger => invocationLogger(grants),

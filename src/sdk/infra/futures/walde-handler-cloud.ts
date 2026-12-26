@@ -32,6 +32,12 @@ import { FeedDefinitionReader } from '@/sdk/domain/entities/feed-definition-read
 import type { WaldeFeedOperations } from '@/sdk/domain/ports/in/feed-operations';
 import type { IFeedPublisherFactory } from '@/sdk/domain/ports/out/feed-publisher';
 import { CloudFeedFuture } from './cloud-feed-future';
+import { type CaseParams, caseSegmentOf } from '@/sdk/domain/entities/case/case-address';
+import { RunCloudCaseOperation } from '@/sdk/domain/interactors/cases/run-cloud-case-operation';
+import type { WaldeCloudCaseOperations, WaldeCloudCasesOperations } from '@/sdk/domain/ports/in/cloud-case-operations';
+import type { ITaskCaseRepositoryFactory, TaskCaseInvocation } from '@/sdk/domain/ports/out/task-case-repository';
+import { CloudCaseFuture } from './cloud-case-future';
+import { CloudCasesFuture } from './cloud-cases-future';
 
 /**
  * What `this.cloud()` is bound to: the handler's validated grants and the
@@ -46,6 +52,9 @@ export interface WaldeHandlerCloudParams {
   readonly filesEngineFactory: () => IFilesEngineFactory;
   readonly filesTargetSigner: () => IFilesTargetSigner;
   readonly feedPublisherFactory: () => IFeedPublisherFactory;
+  readonly taskCaseRepositoryFactory: () => ITaskCaseRepositoryFactory;
+  /** The invocation that calls the case API. It throws outside one. */
+  readonly caseInvocation: () => TaskCaseInvocation;
   readonly now: () => Date;
   readonly newId: () => string;
   readonly logger: () => ITaskLogger;
@@ -117,6 +126,21 @@ export class WaldeHandlerCloud implements IWaldeHandlerCloud {
       now: this.params.now,
       newId: this.params.newId,
     }, { definition, params });
+  }
+
+  /** Reach the cases of the site: list them, and start runs of workflows. */
+  cases(): WaldeCloudCasesOperations {
+    return new CloudCasesFuture(this.caseOperations());
+  }
+
+  /** Reach one case, by its number or its id. An address that names none throws here. */
+  case(address: CaseParams): WaldeCloudCaseOperations {
+    return new CloudCaseFuture({ operations: this.caseOperations(), address: caseSegmentOf(address) });
+  }
+
+  private caseOperations(): RunCloudCaseOperation {
+    const { taskCaseRepositoryFactory, caseInvocation } = this.params;
+    return new RunCloudCaseOperation({ grants: this.grants, repositories: taskCaseRepositoryFactory, invocation: caseInvocation });
   }
 
   userPool<TPoolClass extends WaldeUserPoolClass>(

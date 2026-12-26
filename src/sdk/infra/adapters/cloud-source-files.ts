@@ -1,6 +1,7 @@
 import { type Dirent, promises as fs } from 'fs';
 import path from 'path';
 
+import { isWorkflowVersionsFile } from '@/sdk/domain/entities/workflow/workflow-versions-file';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { CloudSkillFolder, CloudTaskSourceFile, TaskSourceKind } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
@@ -208,6 +209,59 @@ export function skillsDirectoryBeside(storesDirectoryPath: string): string {
 }
 
 /**
+ * The connector files of the connectors directory (`dev/cloud/src/connectors`,
+ * beside the stores directory), enumerated with the rule `listStoreFiles`
+ * uses. A missing directory means no connectors.
+ */
+export const listConnectorFiles: (connectorsDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The connectors directory of a project: `connectors`, the sibling of its
+ * stores directory under `dev/cloud/src`.
+ */
+export function connectorsDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'connectors');
+}
+
+/**
+ * The workflow files of the workflows directory (`dev/cloud/src/workflows`,
+ * beside the stores directory), enumerated with the rule `listStoreFiles`
+ * uses, without the versions files. A missing directory means no workflows.
+ */
+export async function listWorkflowFiles(workflowsDirectoryPath: string): Promise<string[]> {
+  return (await listUserPoolFiles(workflowsDirectoryPath)).filter((filePath) => !isWorkflowVersionsFile(filePath));
+}
+
+/** The versions files of the workflows directory, which hold the version classes of the workflow beside them. */
+export async function listWorkflowVersionsFiles(workflowsDirectoryPath: string): Promise<string[]> {
+  return (await listUserPoolFiles(workflowsDirectoryPath)).filter(isWorkflowVersionsFile);
+}
+
+/**
+ * The workflows directory of a project: `workflows`, the sibling of its
+ * stores directory under `dev/cloud/src`.
+ */
+export function workflowsDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'workflows');
+}
+
+/**
+ * The files of the cases directory (`dev/cloud/src/cases`, beside the stores
+ * directory), enumerated with the rule `listStoreFiles` uses. The reader
+ * refuses any that is not `categories.ts`. A missing directory means no
+ * case categories.
+ */
+export const listCaseCategoriesFiles: (casesDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The cases directory of a project: `cases`, the sibling of its stores
+ * directory under `dev/cloud/src`.
+ */
+export function casesDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'cases');
+}
+
+/**
  * The files directory of a project: `files`, the sibling of its stores
  * directory under `dev/cloud/src`.
  */
@@ -228,4 +282,34 @@ export const listFeedFiles: (feedsDirectoryPath: string) => Promise<string[]> = 
  */
 export function feedsDirectoryBeside(storesDirectoryPath: string): string {
   return path.join(path.dirname(storesDirectoryPath), 'feeds');
+}
+
+/**
+ * The files of the agents directory (`dev/cloud/src/agents`, beside the
+ * stores directory), agents and profiles, enumerated with the rule
+ * `listStoreFiles` uses. A missing directory means no agents.
+ */
+export const listAgentFiles: (agentsDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The files of the steps directory (`dev/cloud/src/steps`, beside the stores
+ * directory), enumerated with the rule `listStoreFiles` uses. A missing
+ * directory means no steps.
+ */
+export const listStepFiles: (stepsDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The steps directory of a project: `steps`, the sibling of its stores
+ * directory under `dev/cloud/src`.
+ */
+export function stepsDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'steps');
+}
+
+/**
+ * The agents directory of a project: `agents`, the sibling of its stores
+ * directory under `dev/cloud/src`.
+ */
+export function agentsDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'agents');
 }

@@ -161,7 +161,7 @@ export class KnowledgeBaseAttachmentUploadFuture extends Future<KnowledgeBaseAtt
       parent: WaldeAdmin;
       knowledgeBaseRepo: KnowledgeBaseRepository;
       projectId: string;
-      params: { chatId: string; fileName: string; contentType: string };
+      params: { chatId: string; fileName: string; contentType: string; sizeBytes?: number };
     }
   ) {
     super({ parent: input.parent });
@@ -434,9 +434,11 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
    * against the project's `POST /v1/projects/{id}/attachments/upload`
    * endpoint. The returned `refKey` names the object the caller's `PUT` will
    * create under `chat-attachments/{tenantId}/{chatId}/`; the content type
-   * travels with the `PUT` and is stored as S3 object metadata.
+   * travels with the `PUT` and is stored as S3 object metadata. Pass
+   * `sizeBytes`, the length of the file: the platform refuses one that is too
+   * large, and a member's upload needs it.
    */
-  requestAttachmentUpload(params: { chatId: string; fileName: string; contentType: string }): KnowledgeBaseAttachmentUploadFuture {
+  requestAttachmentUpload(params: { chatId: string; fileName: string; contentType: string; sizeBytes?: number }): KnowledgeBaseAttachmentUploadFuture {
     if (!params.chatId || params.chatId.trim() === '') {
       throw new WaldeConfigurationError('chatId is required and must be non-empty');
     }

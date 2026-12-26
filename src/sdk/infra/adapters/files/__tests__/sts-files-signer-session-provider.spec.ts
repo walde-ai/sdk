@@ -71,6 +71,16 @@ const REQUEST_LINES: LoggedLine[] = [];
 const REQUEST = { store: 'contract-scans', path: 'a.pdf', operation: 'downloadTarget' as const, logger: recordingLogger(REQUEST_LINES) };
 
 describe('StsFilesSignerSessionProvider', () => {
+  it('names the role from WALDE_ACCESS_ID, which a container has in place of a function name', async () => {
+    const clock = { at: new Date('2026-12-18T10:00:00.000Z') };
+    const site = { WALDE_SITE_ID: 'site-1', WALDE_ACCOUNT_ID: '123456789012', WALDE_ACCESS_ID: 'deadbeef' };
+    for (const environment of [site, { ...ENVIRONMENT, ...site }]) {
+      const { provider, assumed } = providerOf({ clock, environment });
+      await provider.session(REQUEST);
+      expect(assumed[0]?.RoleArn).toBe('arn:aws:iam::123456789012:role/walde/cloud-api/CloudApiFilesSignerRole-site-1-deadbeef');
+    }
+  });
+
   it('assumes the task signer role for 900 seconds under /walde/cloud-api/, named from the site and the last eight characters of the Lambda', async () => {
     const clock = { at: new Date('2026-12-18T10:00:00.000Z') };
     const { provider, assumed } = providerOf({ clock });

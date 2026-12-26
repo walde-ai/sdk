@@ -51,9 +51,9 @@ export interface KnowledgeBaseRepository {
    * fresh `refKey`, and returns it alongside a presigned `PUT` scoped to
    * exactly `chat-attachments/{tenantId}/{chatId}/{refKey}` in the
    * environment-wide storage bucket; the caller PUTs the bytes directly with
-   * the declared content type.
+   * the declared content type and, with `sizeBytes`, of exactly that length.
    */
-  requestAttachmentUpload(projectId: string, params: { chatId: string; fileName: string; contentType: string }): Promise<KnowledgeBaseAttachmentUpload>;
+  requestAttachmentUpload(projectId: string, params: { chatId: string; fileName: string; contentType: string; sizeBytes?: number }): Promise<KnowledgeBaseAttachmentUpload>;
 
   listAssets(projectId: string): Promise<KnowledgeBaseAsset[]>;
 

@@ -1,3 +1,6 @@
+import type { ChatWorkflowRequestData } from '@walde.ai/ws-protocol';
+import type { ConversationAgentInfo, ConversationRunInfo } from './conversation-agent';
+
 /**
  * One resolved quote an external-channel user message carried (spec
  * `issues/2026-11-19-external-quotes`): the retrieved member names the
@@ -37,6 +40,8 @@ export interface ChatSessionDetailMessage {
    * responses; consumers default it to the empty list.
    */
   quoted?: ChatSessionDetailQuote[];
+  /** The id of a user message, the same before and after the agent has read it. Absent where the message has none. */
+  messageId?: string;
 }
 
 /**
@@ -59,7 +64,7 @@ export interface ChatSessionDetailThought {
  */
 export type ChatSessionDetailElement = ChatSessionDetailMessage | ChatSessionDetailThought;
 
-export interface ChatSessionDetail {
+export interface ChatSessionDetail extends ConversationAgentInfo, ConversationRunInfo {
   chatId: string;
   agent: string;
   projectId: string | null;
@@ -72,4 +77,16 @@ export interface ChatSessionDetail {
    * recorded before the field existed; consumers default it to `0`.
    */
   costEstimateMicroCredits?: number;
+  /**
+   * The starts of workflows that Walde's agent has asked for in the
+   * conversation, oldest first. Absent when the platform could not read them,
+   * and from an older one: keep those that are known.
+   */
+  workflowRequests?: readonly ChatWorkflowRequest[];
+}
+
+/** The same as the frame `chat.workflow_request` brings, with its place in the conversation. */
+export interface ChatWorkflowRequest extends ChatWorkflowRequestData {
+  /** How many elements of `messages` come before it. */
+  readonly messagesBefore: number;
 }

@@ -1,7 +1,9 @@
 import type { AutoTopUpRepository } from '@/sdk/domain/ports/out/auto-top-up-repository';
 import type { BillingStandingRepository } from '@/sdk/domain/ports/out/billing-standing-repository';
 import { AgentAvailabilityFuture } from './agent-availability-future';
+import type { ISiteAgentsRepository } from '@/sdk/domain/ports/out/site-agents-repository';
 import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
+import type { CaseChainDependencies } from './site-case-future';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
 import { Future, Result } from '@/std';
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
@@ -47,6 +49,10 @@ import { KnowledgeBaseFuture } from './knowledge-base-future';
 import { FormatsFuture } from './formats-future';
 import { SiteContentsFuture } from './site-contents-future';
 import { ChatsFuture } from './chats-future';
+import { ChatsPageFuture } from './chats-page-future';
+import { InboxFuture } from './inbox-future';
+import type { ListPageInput } from '@/sdk/domain/entities/list-page';
+import type { InboxNotesRepository } from '@/sdk/domain/ports/out/inbox-notes-repository';
 import { ConversationsFuture } from './conversations-future';
 import { HttpConversationsRepository } from '../adapters/repositories/http-conversations-repo';
 import { HttpConversationResourcesRepository } from '../adapters/repositories/http-conversation-resources-repo';
@@ -77,12 +83,17 @@ export interface WaldeAdminBrowserConfig {
   githubRepo: GitHubIntegrationRepository;
   /** The open items route (spec issues/2026-12-22-hub-ux, spec-05); never mediated. */
   openItemsRepo: OpenItemsRepository;
+  inboxNotesRepo: InboxNotesRepository;
   storeAdminRepo: StoreAdminRepository;
   chartAdminRepo?: ChartAdminRepository;
   /** The file store admin API. */
   siteFilesRepo?: SiteFilesRepository;
   /** The list of a site's feeds. */
   siteFeedsRepo: ISiteFeedsRepository;
+  /** The agents of a site that people can talk with. */
+  siteAgentsRepo: ISiteAgentsRepository;
+  /** The case API, and the way a file gets on a case; never mediated. */
+  caseChain: CaseChainDependencies;
   ledgerAdminRepo?: LedgerAdminRepository;
   siteEnvironmentRepo: SiteEnvironmentRepository;
   cloudApiDeploysRepo: CloudApiDeploysRepository;
@@ -126,6 +137,8 @@ export class WaldeAdminBrowser extends Future<never, never> {
       this.config.ledgerAdminRepo,
       this.config.siteFilesRepo,
       this.config.siteFeedsRepo,
+      this.config.siteAgentsRepo,
+      this.config.caseChain,
     );
   }
 
@@ -189,7 +202,13 @@ export class WaldeAdminBrowser extends Future<never, never> {
     });
   }
 
-  chats(): ChatsFuture {
+  /** Every conversation as a list, or with an argument one page of them, `{ chats, cursor }`. */
+  chats(): ChatsFuture;
+  chats(input: ListPageInput): ChatsPageFuture;
+  chats(input?: ListPageInput): ChatsFuture | ChatsPageFuture {
+    if (input !== undefined) {
+      return new ChatsPageFuture({ chatSessionRepo: this.config.chatSessionRepo, input });
+    }
     return new ChatsFuture({ parent: this as never, chatSessionRepo: this.config.chatSessionRepo, mediator: this.config.mediator });
   }
 
@@ -251,6 +270,11 @@ export class WaldeAdminBrowser extends Future<never, never> {
    */
   openItems(): OpenItemsFuture {
     return new OpenItemsFuture({ openItemsRepo: this.config.openItemsRepo });
+  }
+
+  /** The caller's own notes: `inbox().notes({ limit, cursor, query })` and `inbox().note({ id })`. Never mediated. */
+  inbox(): InboxFuture {
+    return new InboxFuture({ inboxNotesRepo: this.config.inboxNotesRepo });
   }
 
   /**

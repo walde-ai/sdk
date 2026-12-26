@@ -4,6 +4,9 @@ import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
 const SOURCE_FILE_EXTENSION = '.ts';
 
+/** What the message of a file that does not load says before the module's own error. */
+export const FILE_NOT_LOADED = 'The file cannot be loaded';
+
 /** What `readClassOfFile` needs of a module that holds one class of a kind. */
 export interface ReadClassOfFileInput<TClass> {
   readonly moduleNamespace: object;
@@ -16,6 +19,11 @@ export interface ReadClassOfFileInput<TClass> {
 /** An error of a file of the cloud code: the message starts with the file, relative to the project. */
 export function cloudFileError(filePath: string, message: string): WaldeConfigurationError {
   return new WaldeConfigurationError(`${cloudSourcePathOf(filePath)}: ${message}`, { filePath });
+}
+
+/** The error of a file whose module threw when it was loaded, before any rule could read it. */
+export function cloudFileLoadError(filePath: string, error: unknown): WaldeConfigurationError {
+  return cloudFileError(filePath, `${FILE_NOT_LOADED}: ${error instanceof Error ? error.message : String(error)}`);
 }
 
 /** The name a file gives its class: the file's name without its extension, 1 to 60 lowercase letters, digits, or inner dashes. */

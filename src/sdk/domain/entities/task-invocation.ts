@@ -66,11 +66,59 @@ export interface EventTriggerSource<TInput = never> extends BaseTriggerSource<'e
   readonly input: TInput;
 }
 
+/** The run that called a connector's tool, and the key that names the one operation it asked for. */
+export interface ConnectorCallRun {
+  /** The run's id. */
+  readonly id: string;
+  /** The name of the agent that runs. */
+  readonly agent: string;
+  /** The name of the agent's profile. */
+  readonly profile: string;
+  /** Never empty, and the same when the platform repeats the call. A service that takes an idempotency key accepts it. */
+  readonly callKey: string;
+}
+
+/**
+ * An execution caused by a call the platform makes to one tool of a
+ * connector for a run. It is not part of `TaskTriggerSource`: only a
+ * connector's tool declares this trigger, and no factory creates it.
+ */
+export interface ConnectorCallTriggerSource extends BaseTriggerSource<'connector-call', never> {
+  readonly callId: string;
+  readonly run: ConnectorCallRun;
+  /** The parameters with a limit, whose values the tool's `inputSchema` may not change. */
+  readonly limitedParameters: readonly string[];
+}
+
+/**
+ * An execution caused by a step of a workflow, one attempt of it. No task
+ * declares it in `triggers`: a workflow names the task, which must have an
+ * `outputSchema`. The step's input is the handler's argument alone.
+ */
+export interface WorkflowStepTriggerSource extends BaseTriggerSource<'workflow-step', never> {
+  /** The id of the workflow run. */
+  readonly executionId: string;
+  /** The name of the workflow. */
+  readonly workflow: string;
+  /** The version of the workflow the run uses, such as `7`. */
+  readonly version: string;
+  /** The key of the step in the workflow's `steps`. */
+  readonly step: string;
+  /** The index in a `forEach`, 0 outside one. */
+  readonly iteration: number;
+  /** 1 on the first run, one more on each retry. */
+  readonly attempt: number;
+  /** When this attempt times out, ISO 8601: at the step's own timeout, or at the limit of the task's runtime when that comes first. */
+  readonly deadline: string;
+  readonly caseId: string;
+  readonly caseReference: number;
+}
+
 /**
  * The closed production union of trigger sources. A new trigger kind joins
  * here, beside its adapter and its reconciler.
  */
-export type TaskTriggerSource = HttpApiTriggerSource | ScheduleTriggerSource | EventTriggerSource;
+export type TaskTriggerSource = HttpApiTriggerSource | ScheduleTriggerSource | EventTriggerSource | WorkflowStepTriggerSource;
 
 /**
  * Read-only cause metadata of one execution: what happened, when, and why.

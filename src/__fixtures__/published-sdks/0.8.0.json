@@ -1,0 +1,127 @@
+{
+  "version": "0.8.0",
+  "exports": "AccountFuture AccountListFuture AccountPropertiesFuture AdminHttpClient ApiCallerGate ApiClient AssetBytesFuture AutoTokenRefreshProvider AwsS3ClientFactory Brief BriefAssetDownloadFuture BriefAssetUploadFuture BriefEvent BrowserCognitoTokenRefreshProvider ChartBookFuture ChartFuture ChartOperationFuture ChartWorkspaceFuture CloudWorkspaceFuture ConsoleEventPublisher Content ContentFormat ContentPart ContentState ContentVersion CreateShareFuture Credentials CustomDomainStatus DatePart DefaultInvocationAdapterRegistryFactory DefaultTokenProvider DeleteSiteEnvironmentValueFuture DnsEntry DotEnvFileParser EMPTY_CLOUD_API_AUTH_SUMMARY EMPTY_CLOUD_DEPLOY_CHANGES ENVIRONMENT_NAME_PATTERN EVENT_ENVELOPE_VERSION Err Estimate EstimateEvent File FilePart FileWorkspaceConfigRepo Format FormatsCreateFuture FormatsDeleteFuture FormatsEditFuture FormatsFuture FormatsGetFuture FormatsListFuture FrontendContent Future GetSessionContextFuture GetShareFuture GetSiteEnvironmentFuture GetSiteEnvironmentSecretFuture GetSiteEnvironmentVariableFuture GetTenantProfileFuture GetUserProfileFuture HttpApiInvocationAdapter ImagePart InvocationAdapterRegistry JsonTaskLogger KeyValuePart KnowledgeBaseAssetDownloadFuture KnowledgeBaseAssetListFuture KnowledgeBaseAttachmentDownloadFuture KnowledgeBaseAttachmentSplitFuture KnowledgeBaseFetchFuture KnowledgeBaseFuture KnowledgeBaseSearchFuture LOCALE_CATALOGUE LOCALE_CODES LOCAL_NOTIFICATION_TOPIC_ARN LOCAL_SIGNING_KEYS_API_VERSION LOCAL_TENANT_ID LOCAL_USER_POOL_API_VERSION LedgerBookFuture LedgerBooksFuture LedgerDefinitionReader LedgerEntriesFuture LedgerFuture LedgerOperationFuture LedgerPageFuture LedgerRangeFuture LedgerWorkspaceFuture LegacyAccessFuture ListLocalUserPoolsFuture LocalSigningKeys LocalUserPoolCreateFuture LocalUserPoolDeleteFuture LocalUserPoolDisableFuture LocalUserPoolEnableFuture LocalUserPoolFuture LocalUserPoolGroupAddFuture LocalUserPoolGroupRemoveFuture LocalUserPoolIdentity LocalUserPoolResetPasswordFuture LocalUserPoolStore LocalUserPoolUserDraftFuture LocalUserPoolUserFuture LocalUserPoolUserGroupFuture LocalUserPoolUsersFuture MakeWalde MakeWaldeAdmin MakeWaldeCloud MakeWaldeWorkspace Manifest ManifestContent MarkdownPart MinimalProjectWorkspaceConfig MockCredentialsProvider MockupHtmlFuture NOTIFICATION_ADMIN_OP NodeTaskContextProvider NodeWebSocketClientFactory None NotificationTarget NumberPart OPEN_TASK_CALLER_GATE Ok PRESETS_RELATIVE_PATH PRESET_KINDS_AVAILABLE PUBLIC_CLOUD_API_AUTH_RULE PresetDefinition PresetDefinitionReader PresetUserPoolsFuture PresetWorkspaceFuture ProjectChangeFuture ProjectChangeGetFuture ProjectChangesFuture ProjectChangesListFuture ProjectStageFuture ProjectWorkspaceConfig PropagateSiteEnvironmentFuture RESERVED_ENVIRONMENT_PREFIXES ReadySiteEnvironmentFuture RecordingTaskLogger ReferenceListPart ReferencePart RevokeShareFuture RotateSiteSecretKeyFuture RunTokenRefreshProvider S3MockClient S3MockClientFactory ScaffoldChartFuture ScaffoldLedgerFuture ScaffoldPresetFuture ScaffoldUserPoolFuture SelectPart SessionContextFuture SetSiteEnvironmentValueFuture SetTenantProfileFuture SetUserProfileFuture SharesFuture Site SiteAccountFuture SiteAccountListFuture SiteAccountPropertiesFuture SiteChartBookFuture SiteChartFuture SiteChartOperationFuture SiteChartsFuture SiteCloudApiDirectoryFuture SiteCloudApiFileFuture SiteCloudApiFuture SiteCloudApiPushFuture SiteCloudFuture SiteCloudTaskFileFuture SiteCloudTasksDirectoryFuture SiteCloudTasksFuture SiteCloudTasksPushFuture SiteDeployFuture SiteDeployStatusFuture SiteDeploysFuture SiteDeploysListFuture SiteEnvironmentFuture SiteEnvironmentSecretFuture SiteEnvironmentVariableFuture SiteLedgerAuditFuture SiteLedgerBookFuture SiteLedgerBooksFuture SiteLedgerFuture SiteLedgersFuture SiteState SiteStoreFuture SiteStoreItemDeleteFuture SiteStoreItemFuture SiteStoreItemGetFuture SiteStorePutFuture SiteStoreScanFuture SiteStoresFuture SiteStoresListFuture SiteTaskErrorFindFuture SiteTaskErrorsFuture SiteUserPoolCreateFuture SiteUserPoolDeleteFuture SiteUserPoolDisableFuture SiteUserPoolEnableFuture SiteUserPoolFuture SiteUserPoolGroupAddFuture SiteUserPoolGroupRemoveFuture SiteUserPoolResetPasswordFuture SiteUserPoolUserDraftFuture SiteUserPoolUserFuture SiteUserPoolUserGroupFuture SiteUserPoolUsersFuture SiteUserPoolsFuture SnsEventPublisher Some SrpVerifierFactory StageDeployFuture StageDeploymentFuture StageDeploymentStatusFuture StageDeploymentsFuture StageDeploymentsListFuture StoreCreateFuture StoreDeleteFuture StoreFuture StoreGetFuture StoreIndexFuture StorePutFuture StoreQueryFuture StoreScanFuture StoreTransactionFuture StoreUpdateFuture StringPart SyncUserPoolRegistriesFuture TASK_ERROR_ID_PATTERN TaskRuntime TenantFuture TenantProfileFuture TenantUserFuture TextPart UNCONFIRMED_DEPLOY_WARNING USER_POOL_CAPABILITIES USER_POOL_CAPABILITY_IAM_ACTIONS USER_POOL_CAPABILITY_METHODS USER_POOL_GRANT_KIND_NAME USER_POOL_OPERATIONS_TABLE UiUploadCredentials UsageBreakdownFuture UsageFuture UsageSummaryFuture UserPoolCreateFuture UserPoolDefinition UserPoolDefinitionReader UserPoolDeleteFuture UserPoolDisableFuture UserPoolEnableFuture UserPoolFuture UserPoolGetFuture UserPoolGroupAddFuture UserPoolGroupFuture UserPoolGroupRemoveFuture UserPoolListFuture UserPoolResetPasswordFuture UserPoolSignOutFuture UserPoolUpdateFuture UserPoolUserDraftFuture UserPoolUserFuture UserPoolUserGroupFuture UserPoolUsersFuture UserPoolWorkspaceFuture UserPoolsWorkspaceFuture UserProfileFuture WALDE_AUTH_PRESET_DEFAULT_POOL_NAME WALDE_LEDGER_ERROR_REASONS WALDE_PRESET_CHECK WSClientSession WaldeAdmin WaldeAdminConfig WaldeAdminConfigFactory WaldeAdminFactory WaldeApi WaldeApiHandler WaldeAuth WaldeAuthFlowError WaldeAuthMeApi WaldeAuthPreset WaldeAuthenticationError WaldeChartAccessError WaldeChartError WaldeChartOfAccounts WaldeCloudDeployError WaldeCloudEvent WaldeConfigurationError WaldeDeployError WaldeDevServer WaldeEnv WaldeError WaldeForbiddenError WaldeGrant WaldeIdentityProvider WaldeInput WaldeLedger WaldeLedgerAccessError WaldeLedgerError WaldeLocalError WaldeNetworkError WaldePreset WaldeStore WaldeStoreAccessError WaldeStoreContentionError WaldeStoreEngineError WaldeStoreIndexNotReadyError WaldeStoreSchemaError WaldeStoreVersion WaldeSystemError WaldeTask WaldeTaskHandler WaldeTrigger WaldeUnexpectedError WaldeUsageError WaldeUserAttribute WaldeUserError WaldeUserGroup WaldeUserPool WaldeUserPoolAccessError WaldeUserPoolEngineError WaldeUserPoolGrant WaldeUserPoolUserError WaldeValidationError WaldeWSSession WebCryptoSrpCrypto WorkspaceConfig applyJsonMergePatch buildCloudApiAuthSummary buildPublicManifestApis claimCloudName cloudApiAuthPools cognitoDomainPrefix cognitoRedirectUri collectProjectUserPools createTaskContext createTaskHandler debugLog deserializeResult err findLocaleEntry invokeTask isLocale linkedProvidersFromIdentities localeLabel nodeTaskContextProvider none ok presetApiClass readApiAuth readApiEnvironmentDeclarations readApiPermissions readChartModule readLedgerModule readPresetModule readPresetStore readPresetUserPool readStoreModule readStoreModuleWithClass readTaskDescriptor readUserPoolModule renderAuthSummary renderCloudDeployChanges renderUserPoolRegistries resolveDefaultUserPool serializeResult some unknownPresetKindMessage userPoolDescriptorOf userPoolUsername validateEnvironmentName",
+  "descriptor": {
+    "stores": [
+      {
+        "name": "leads",
+        "partitionKey": "email",
+        "sortKey": "",
+        "indexes": [],
+        "terminationProtection": true,
+        "schema": {
+          "currentVersion": "",
+          "versionCount": 0,
+          "jsonSchema": {}
+        },
+        "exportComplete": true
+      }
+    ],
+    "charts": [
+      {
+        "name": "main",
+        "terminationProtection": true,
+        "properties": {
+          "version": "",
+          "jsonSchema": {},
+          "complete": true
+        }
+      }
+    ],
+    "ledgers": [],
+    "files": [],
+    "tools": [],
+    "skills": [],
+    "connectors": [],
+    "agents": [],
+    "agentProfiles": [],
+    "feeds": [],
+    "workflows": [],
+    "caseCategories": [],
+    "userPools": [
+      {
+        "name": "members",
+        "declaredDefault": false,
+        "selfSignUp": false,
+        "groups": [],
+        "attributes": [],
+        "passwordPolicy": {
+          "minimumLength": 8,
+          "requireUppercase": true,
+          "requireLowercase": true,
+          "requireNumbers": true,
+          "requireSymbols": false
+        },
+        "mfa": "off",
+        "terminationProtection": true,
+        "identityProviders": [],
+        "oauthCallbackPath": "/auth/callback"
+      }
+    ],
+    "tasks": [
+      {
+        "name": "contact-form",
+        "kind": "api",
+        "triggers": [
+          {
+            "kind": "http-api",
+            "routeName": "contact-form"
+          }
+        ],
+        "permissions": [
+          {
+            "kind": "store",
+            "name": "leads",
+            "capabilities": [
+              "read",
+              "write"
+            ]
+          }
+        ],
+        "auth": {
+          "mode": "required",
+          "branches": [
+            {
+              "pool": "members",
+              "rule": "signed-in",
+              "values": []
+            }
+          ]
+        },
+        "environment": [
+          {
+            "name": "CRM_TOKEN",
+            "kind": "secret",
+            "required": true
+          },
+          {
+            "name": "GREETING",
+            "kind": "variable",
+            "required": true
+          }
+        ]
+      }
+    ],
+    "taskFiles": {
+      "contact-form": "/project/dev/cloud/src/tasks/contact-form.ts"
+    },
+    "userPoolFiles": {
+      "members": "/project/dev/cloud/src/user-pools/members.ts"
+    },
+    "storeFiles": {
+      "leads": "/project/dev/cloud/src/stores/leads.ts"
+    },
+    "presetApis": [],
+    "presetUserPools": [],
+    "failures": [],
+    "unreadDirectories": [
+      "tools",
+      "skills",
+      "feeds",
+      "agents",
+      "connectors",
+      "workflows",
+      "cases"
+    ]
+  }
+}

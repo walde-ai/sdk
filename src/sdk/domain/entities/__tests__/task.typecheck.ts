@@ -1,10 +1,9 @@
 import { z } from 'zod';
 
-import { WaldeApi, WaldeEnv, WaldeInput, WaldeRuntime, WaldeStore, WaldeTask } from '@/node';
+import { WaldeApi, WaldeEnv, WaldeInput, WaldeRuntime, WaldeStep, WaldeStore, WaldeTask, WaldeTrigger, invokeTask, simulateWorkflowStep } from '@/node';
 import type { ApiTaskContext, TaskContext, TaskKind } from '@/sdk/domain/entities/task-context';
 import { TRIGGER_BRAND, TRIGGER_PAYLOAD } from '@/sdk/domain/entities/task-trigger';
-import type { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
-import type { BaseTriggerSource, HttpApiTriggerSource, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
+import type { BaseTriggerSource, HttpApiTriggerSource, TaskInvocationEvent, WorkflowStepTriggerSource } from '@/sdk/domain/entities/task-invocation';
 
 /**
  * The parameter types of `WaldeTask`: what compiles, and what must not. This
@@ -21,8 +20,7 @@ class NoSchema extends WaldeTask<undefined, void> {
   async handler(): Promise<void> {}
 }
 
-// A concrete Task without triggers does not compile.
-// @ts-expect-error WaldeTask requires triggers
+// A Task without triggers compiles: it runs as a step of a workflow.
 class NoTriggers extends WaldeTask<undefined, void> {
   readonly inputSchema = WaldeInput.none();
 
@@ -73,6 +71,36 @@ class Typed extends WaldeTask<OrderCreatedInput, { ok: boolean }> {
     return { ok: input.orderId.length > 0 };
   }
 }
+
+// --- The output schema ------------------------------------------------------------
+
+// What a step returns: the schema parses the output the Task declares.
+class WithOutputSchema extends WaldeTask<OrderCreatedInput, { orderId: string }> {
+  readonly inputSchema = z.strictObject({ orderId: z.string() });
+  readonly outputSchema = z.object({ orderId: z.string() });
+
+  async handler(input: OrderCreatedInput): Promise<{ orderId: string }> {
+    return { orderId: input.orderId };
+  }
+}
+
+class MismatchedOutputSchema extends WaldeTask<OrderCreatedInput, { orderId: string }> {
+  readonly inputSchema = z.strictObject({ orderId: z.string() });
+  // @ts-expect-error the schema parses a number, the Task returns a string
+  readonly outputSchema = z.object({ orderId: z.number() });
+
+  async handler(input: OrderCreatedInput): Promise<{ orderId: string }> {
+    return { orderId: input.orderId };
+  }
+}
+
+const step: WaldeStep<OrderCreatedInput, { orderId: string }> = WaldeStep.of(WithOutputSchema);
+
+// @ts-expect-error a step declares what it returns: this Task has no outputSchema
+const stepWithoutOutput = WaldeStep.of(Typed);
+
+// @ts-expect-error the step takes an order, not a number
+const stepOfAnotherInput: WaldeStep<{ orderId: number }, { orderId: string }> = WaldeStep.of(WithOutputSchema);
 
 // --- WaldeApi seals kind and trigger --------------------------------------------
 
@@ -232,7 +260,64 @@ const withoutUnit = WaldeRuntime.dedicated({ timeout: 600 });
 // @ts-expect-error a duration has one unit
 const twoUnits = WaldeRuntime.dedicated({ timeout: '1m 30s' });
 
+const job = WaldeRuntime.job({ size: 'm1.large', timeout: '3d', disk: 50 });
+
+// @ts-expect-error a job names its size
+const jobWithoutSize = WaldeRuntime.job({});
+
+// @ts-expect-error a size is one of the list
+const jobOfUnknownSize = WaldeRuntime.job({ size: 'm1.small' });
+
+// --- A task that only a step of a workflow runs ----------------------------------
+
+class NotifyKitchen extends WaldeTask<OrderCreatedInput, { notified: boolean }, WorkflowStepTriggerSource> {
+  readonly inputSchema = z.object({ orderId: z.string() });
+  readonly outputSchema = z.object({ notified: z.boolean() });
+
+  async handler(_input: OrderCreatedInput): Promise<{ notified: boolean }> {
+    // The source is always a step, so its members need no check of the kind.
+    const { kind, executionId, version, attempt, caseReference } = this.context.event.source;
+    const fields: ['workflow-step', string, string, number, number] = [kind, executionId, version, attempt, caseReference];
+    // @ts-expect-error a step has no request
+    void this.context.event.source.method;
+    const answer = await fetch(`https://kitchen.example/${fields[1]}`, { signal: this.context.signal });
+    return { notified: answer.ok };
+  }
+}
+
+class RequestOfAStep extends WaldeTask<OrderCreatedInput, void, WorkflowStepTriggerSource> {
+  readonly inputSchema = z.object({ orderId: z.string() });
+  // @ts-expect-error the task names a step as its only source, so no request starts it
+  readonly triggers = [WaldeTrigger.httpApi()];
+
+  async handler(): Promise<void> {}
+}
+
+// A task of any source narrows to the step by its kind.
+class OfAnySource extends WaldeTask<OrderCreatedInput, { step: string }> {
+  readonly inputSchema = z.object({ orderId: z.string() });
+  readonly outputSchema = z.object({ step: z.string() });
+
+  async handler(): Promise<{ step: string }> {
+    const { source } = this.context.event;
+    return { step: source.kind === 'workflow-step' ? source.step : '' };
+  }
+}
+
+const asStep = invokeTask(new NotifyKitchen(), simulateWorkflowStep({ input: { orderId: 'o-1' }, step: 'notifyKitchen' }));
+const postedByStep = simulateWorkflowStep({ input: { orderId: 'o-1' }, step: 'notifyKitchen' }).context.case.posts;
+const anySourceAsStep = invokeTask(new OfAnySource(), simulateWorkflowStep({ input: { orderId: 'o-1' }, step: 'notifyKitchen' }));
+
 void [
+  NotifyKitchen,
+  RequestOfAStep,
+  OfAnySource,
+  asStep,
+  anySourceAsStep,
+  postedByStep,
+  job,
+  jobWithoutSize,
+  jobOfUnknownSize,
   WithRuntime,
   ApiWithRuntime,
   RuntimeOfItsOwn,
@@ -244,6 +329,11 @@ void [
   UnknownAsNarrowed,
   Payloadless,
   Typed,
+  WithOutputSchema,
+  MismatchedOutputSchema,
+  step,
+  stepWithoutOutput,
+  stepOfAnotherInput,
   ContactForm,
   NotATask,
   HandWrittenTrigger,

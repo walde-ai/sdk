@@ -6,6 +6,7 @@ import type { LambdaProxyResult } from '@/sdk/infra/runtime/http-api-invocation-
 import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
 import { TaskRuntime } from '@/sdk/infra/runtime/task-runtime';
 import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
+import { nodeTaskCaseFactory } from '@/sdk/infra/runtime/case/node-task-case-factory';
 import { nodeDeclaredEnvironmentProvider } from '@/sdk/infra/runtime/node-declared-environment-provider';
 import { nodeTaskContextProvider } from '@/sdk/infra/runtime/node-task-context-provider';
 import { ApiCallerGate } from '@/sdk/infra/runtime/api-caller-gate';
@@ -44,6 +45,7 @@ export class WaldeApiHandler<TInput = unknown, TOutput = unknown> {
         callerGate: new ApiCallerGate(options.userPools),
         loggerFactory: (binding) => new JsonTaskLogger(binding, undefined, site),
         cloudFactory: () => MakeWaldeCloud(),
+        caseFactory: nodeTaskCaseFactory,
       },
       // A class wrapped directly is a Cloud API: the wrapper is the HTTP one.
       { taskName: name, defaultTaskKind: 'api' },

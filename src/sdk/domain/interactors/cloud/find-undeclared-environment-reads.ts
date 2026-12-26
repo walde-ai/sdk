@@ -19,6 +19,10 @@ export interface FindUndeclaredEnvironmentReadsInput {
   readonly declarers: readonly EnvironmentDeclarer[];
   /** The directory the findings name their files from. */
   readonly projectRootPath: string;
+  /** The tasks that the steps of the project's workflows run. */
+  readonly workflowTasks: ReadonlySet<string>;
+  /** The tasks that are jobs. */
+  readonly jobTasks: ReadonlySet<string>;
 }
 
 /** One read in one file, whichever task runs it. */
@@ -171,6 +175,8 @@ export class FindUndeclaredEnvironmentReads {
             filePath: path.relative(input.projectRootPath, sourceFilePath).split(path.sep).join('/'),
             line: read.line,
             sharedRuntime: bundle.sharedLambda,
+            runByWorkflow: input.workflowTasks.has(bundle.name),
+            runsAsJob: input.jobTasks.has(bundle.name),
           });
           findings.set(JSON.stringify(finding), finding);
         }

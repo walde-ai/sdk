@@ -1,3 +1,4 @@
+import { type DeclaredLimit, canonicalDeclaredLimits } from './declared-limit-rules';
 import { sha256Hex } from './sha256-hex';
 
 /**
@@ -43,6 +44,7 @@ export const ACCESS_CAPABILITY_ORDER: Readonly<Record<string, readonly string[]>
   ledger: Object.freeze(['read', 'post']),
   files: Object.freeze(['read', 'write']),
   feed: Object.freeze(['publish']),
+  case: Object.freeze(['read', 'write', 'manage', 'runs', 'delete']),
 });
 
 /** By UTF-16 code unit, never by locale: the order must be the same on every machine. */
@@ -88,6 +90,16 @@ export function accessSetOf(task: AccessDeclarer): AccessSet {
     secrets: (task.environment ?? []).filter((entry) => entry.kind === 'secret').map((entry) => entry.name),
     connectors: task.connectors ?? [],
   }]);
+}
+
+/**
+ * The text of one connector permission in an access set: JSON without white
+ * space, with its members in a fixed order and its limits by parameter. Each tool
+ * that a task allows or no longer allows changes the set, and so does each limit,
+ * and with it the version of the task.
+ */
+export function connectorAccessString({ connector, tool, limits }: { readonly connector: string; readonly tool: string; readonly limits: readonly DeclaredLimit[] }): string {
+  return JSON.stringify({ connector, tool, limits: canonicalDeclaredLimits(limits) });
 }
 
 /**

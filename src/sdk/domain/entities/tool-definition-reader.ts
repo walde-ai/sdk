@@ -1,12 +1,7 @@
 import { cloudFileError, nameOfClassFile, readClassOfFile } from './cloud-class-file';
 import { WaldeGrantSet } from './grant/walde-grant-set';
-import {
-  type JsonSchemaDocument,
-  type JsonSchemaSide,
-  MAX_TOOL_JSON_SCHEMA_BYTES,
-  exportJsonSchema,
-  jsonSchemaBytes,
-} from './json-schema/export-json-schema';
+import type { JsonSchemaDocument, JsonSchemaSide } from './json-schema/export-json-schema';
+import { readModelSchema } from './model-schema-reader';
 import { type WaldeAnyTool, type WaldeToolClass, isWaldeToolClass } from './tool';
 import type { ToolDefinition } from './tool-definition';
 import { MAX_TOOL_DESCRIPTION_LENGTH, refusedToolNameReason, toolNameOf } from './tool-name';
@@ -34,22 +29,12 @@ function readDescription(tool: WaldeAnyTool, source: ToolSource): string {
 }
 
 function readSchema(tool: WaldeAnyTool, member: ToolSchemaMember, source: ToolSource): JsonSchemaDocument {
-  const subject = `"${member}" of tool "${source.fileName}"`;
-  const result = exportJsonSchema(tool[member], SIDE_OF_MEMBER[member], 'strict');
-  if (result.kind === 'failed') {
-    if (result.failure.kind === 'no-export') {
-      throw cloudFileError(source.filePath, `${subject} has no JSON Schema export. Use zod 4.2.0 or later.`);
-    }
-    throw cloudFileError(source.filePath, `${subject} cannot be exported completely to JSON Schema: ${result.failure.reason}.`);
-  }
-  if (member === 'inputSchema' && result.schema.type !== 'object') {
-    throw cloudFileError(source.filePath, `${subject} must describe an object.`);
-  }
-  const bytes = jsonSchemaBytes(result.schema);
-  if (bytes > MAX_TOOL_JSON_SCHEMA_BYTES) {
-    throw cloudFileError(source.filePath, `${subject} is ${bytes} bytes as JSON Schema; the limit is ${MAX_TOOL_JSON_SCHEMA_BYTES}.`);
-  }
-  return result.schema;
+  return readModelSchema(tool[member], {
+    filePath: source.filePath,
+    subject: `"${member}" of tool "${source.fileName}"`,
+    side: SIDE_OF_MEMBER[member],
+    isObject: member === 'inputSchema',
+  });
 }
 
 /**

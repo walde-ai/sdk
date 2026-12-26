@@ -9,7 +9,7 @@ import type { WaldeInputIssue } from './task-input';
  */
 export type TriggerOutcomeDocument =
   | { readonly kind: 'succeeded'; readonly durationMs: number; readonly output?: unknown }
-  | { readonly kind: 'rejected'; readonly reason: 'malformed-payload' | 'invalid-input'; readonly message: string; readonly issues: readonly WaldeInputIssue[] }
+  | { readonly kind: 'rejected'; readonly reason: Extract<TaskExecutionOutcome<never>, { kind: 'rejected' }>['reason']; readonly message: string; readonly issues: readonly WaldeInputIssue[] }
   | { readonly kind: 'unauthenticated'; readonly message: string }
   | { readonly kind: 'forbidden'; readonly message: string }
   | { readonly kind: 'misconfigured'; readonly reason: string; readonly message: string }
@@ -44,11 +44,20 @@ export interface LocalEventDelivery {
   readonly deadLetter?: string;
 }
 
+/** A run of a workflow that an event started under `walde dev`. */
+export interface LocalEventStartedRun {
+  readonly workflow: string;
+  /** The number of the case that the run belongs to. */
+  readonly caseReference: number;
+}
+
 /** What the event route of the dev server answers: the id of the publication and one delivery per subscribed task, in task name order. */
 export interface LocalEventDispatchDocument {
   /** The id the publication was minted: the event id every delivered handler reads. */
   readonly eventId: string;
   readonly delivered: readonly LocalEventDelivery[];
+  /** The runs that the event started. Absent when it started none. */
+  readonly started?: readonly LocalEventStartedRun[];
 }
 
 /** The exit code the outcome asks for: 0 when the Task succeeded, 1 otherwise. */

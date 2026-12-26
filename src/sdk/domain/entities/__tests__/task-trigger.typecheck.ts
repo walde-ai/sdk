@@ -294,6 +294,21 @@ class ScheduleOnApi extends WaldeApi {
   async handler(): Promise<void> {}
 }
 
+// A command starts a workflow, so no source of a task names its kind.
+class CommandOnTask extends WaldeTask<undefined, void, ScheduleTriggerSource> {
+  readonly inputSchema = WaldeInput.none();
+  // @ts-expect-error a whatsapp trigger starts a workflow
+  readonly triggers = [WaldeTrigger.whatsapp('order')];
+  async handler(): Promise<void> {}
+}
+
+class ConversationOnTask extends WaldeTask<undefined, void, ScheduleTriggerSource> {
+  readonly inputSchema = WaldeInput.none();
+  // @ts-expect-error a conversation trigger starts a workflow
+  readonly triggers = [WaldeTrigger.conversation('order-by-chat', { title: 'Order', description: 'Orders.', input: WaldeInput.none(), timeZone: 'UTC', confirm: true })];
+  async handler(): Promise<void> {}
+}
+
 // A hand-written trigger that carries no brand is refused, as before.
 class HandWritten extends WaldeTask<undefined, void, ScheduleTriggerSource> {
   readonly inputSchema = WaldeInput.none();
@@ -327,5 +342,5 @@ void [
   DailyDigest, TypedSchedule, OnLead, SyncCrm, UntypedSource, ContactForm, Payloadless,
   tie, tieRefused, untypedTie, noPhantom,
   completeInterval, completeCalendar, completeOnce, completeCron, withStaticInput, incompleteCalendar,
-  EventOnPayloadless, EventOfAnotherPayload, PayloadlessScheduleOnTypedTask, StaticInputOfAnotherLiteral, SourceOutsideTaskInput, WrongKind, EventOnApi, ScheduleOnApi, HandWritten, ScheduleWithoutTimeZone, HttpSourceHasNoInput,
+  EventOnPayloadless, EventOfAnotherPayload, PayloadlessScheduleOnTypedTask, StaticInputOfAnotherLiteral, SourceOutsideTaskInput, WrongKind, EventOnApi, ScheduleOnApi, CommandOnTask, ConversationOnTask, HandWritten, ScheduleWithoutTimeZone, HttpSourceHasNoInput,
 ];

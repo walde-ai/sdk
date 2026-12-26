@@ -2,7 +2,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
+import { STEP_CONTRACT_VERSION } from '@/sdk/contracts/workflow-step/v1/step-contract-version';
 import { WaldeApi } from '@/sdk/domain/entities/api';
 import { WaldeAuth } from '@/sdk/domain/entities/auth-rule';
 import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
@@ -13,11 +15,15 @@ import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth
 import { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeInput, type WaldeInputSchema } from '@/sdk/domain/entities/task-input';
 import { SCHEDULE_BRAND, TRIGGER_BRAND, WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
+import { CONTAINER_SIZES } from '@/sdk/domain/entities/container-runtime-rule';
 import { WaldeRuntime } from '@/sdk/domain/entities/task-runtime-declaration';
 import { WaldeSchedule } from '@/sdk/domain/entities/schedule';
 import { EVENT_BRAND } from '@/sdk/domain/entities/walde-event';
 import type { WaldeTrigger as WaldeTriggerDescriptor } from '@/sdk/domain/entities/task-trigger';
+import { WaldeCallbackStep } from '@/sdk/domain/entities/workflow/walde-callback-step';
+import { type WaldeHumanQuestion, WaldeHumanStep } from '@/sdk/domain/entities/workflow/walde-human-step';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import type { CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { readTaskDescriptor } from '../cloud/read-task-descriptor';
 
 /**
@@ -138,6 +144,7 @@ describe('readTaskDescriptor', () => {
         { name: 'CRM_BASE_URL', kind: 'variable', required: true },
       ],
       runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 },
+      stepContract: null,
     });
     expect(Object.isFrozen(descriptor)).toBe(true);
     expect(Object.isFrozen(descriptor.triggers[0])).toBe(true);
@@ -168,13 +175,66 @@ describe('readTaskDescriptor', () => {
       auth: PUBLIC_CLOUD_API_AUTH_RULE,
       environment: [],
       runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 },
+      stepContract: null,
     });
+  });
+
+  it('gives a task and an API with an outputSchema the version of the step messages this SDK understands (#2053)', () => {
+    const outputSchema = WaldeInput.unknown();
+    const contractOf = (instance: object): unknown =>
+      readTaskDescriptor(instance, { filePath: fileOf(TASKS_DIR, 'classify'), sourceKind: 'tasks', authPools: null }).stepContract;
+
+    expect(contractOf(Object.assign(new PlainTask(), { outputSchema }))).toBe(STEP_CONTRACT_VERSION);
+    expect(contractOf(Object.assign(new ContactForm(), { outputSchema }))).toBe(STEP_CONTRACT_VERSION);
+    for (const notASchema of [undefined, null, {}, { safeParse: true }, 'schema']) {
+      expect(contractOf(Object.assign(new PlainTask(), { outputSchema: notASchema }))).toBeNull();
+    }
   });
 
   it('reads a plain WaldeTask as kind task with the triggers it declares — none here', () => {
     const descriptor = readTaskDescriptor(new PlainTask(), { filePath: fileOf(TASKS_DIR, 'daily-digest'), sourceKind: 'tasks', authPools: null });
 
     expect(descriptor).toMatchObject({ name: 'daily-digest', kind: 'task', triggers: [] });
+  });
+
+  it('reads a callback step of the steps directory as a kind of its own, and refuses it in every other', () => {
+    class RequestQuote extends WaldeCallbackStep<undefined, { price: number }> {
+      readonly inputSchema = WaldeInput.none();
+      readonly outputSchema = z.object({ price: z.number() });
+      readonly permissions = [LeadsStore.grant().read()];
+
+      async send(): Promise<void> {}
+    }
+    const read = (directory: string, sourceKind: 'tasks' | 'apis' | 'callback'): CloudTaskDescriptor =>
+      readTaskDescriptor(new RequestQuote(), { filePath: fileOf(directory, 'request-quote'), sourceKind, authPools: null });
+
+    expect(read('/project/dev/cloud/src/steps', 'callback')).toMatchObject({
+      ...{ name: 'request-quote', kind: 'callback', triggers: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, stepContract: STEP_CONTRACT_VERSION },
+      permissions: [{ kind: 'store', name: 'leads', capabilities: ['read'] }],
+    });
+    expect(() => read(TASKS_DIR, 'tasks')).toThrow(new WaldeConfigurationError('dev/cloud/src/tasks/request-quote.ts exports the callback step "request-quote"; move it to dev/cloud/src/steps.'));
+    expect(() => read(APIS_DIR, 'apis')).toThrow(new WaldeConfigurationError('dev/cloud/src/apis/request-quote.ts exports the callback step "request-quote"; move it to dev/cloud/src/steps.'));
+  });
+
+  it('reads a human step of the steps directory as a kind of its own, whatever a subclass says, and refuses it in every other', () => {
+    class ApproveRefund extends WaldeHumanStep<undefined, { decision: string }> {
+      readonly inputSchema = WaldeInput.none();
+      readonly outputSchema = z.object({ decision: z.string() });
+      readonly channels = ['whatsapp'] as const;
+      readonly reply = { decision: 'answer' } as const;
+
+      async ask(): Promise<WaldeHumanQuestion> {
+        return { to: { scope: 'walde', userId: 'user-1' }, text: 'Approve?' };
+      }
+    }
+    const read = (step: object, directory: string, sourceKind: 'tasks' | 'apis' | 'human'): CloudTaskDescriptor =>
+      readTaskDescriptor(step, { filePath: fileOf(directory, 'approve-refund'), sourceKind, authPools: null });
+
+    const descriptor = { name: 'approve-refund', kind: 'human', triggers: [], stepContract: STEP_CONTRACT_VERSION };
+    expect(read(new ApproveRefund(), '/project/dev/cloud/src/steps', 'human')).toMatchObject(descriptor);
+    expect(read(Object.assign(new ApproveRefund(), { taskKind: 'task' }), '/project/dev/cloud/src/steps', 'human')).toMatchObject(descriptor);
+    expect(() => read(new ApproveRefund(), TASKS_DIR, 'tasks')).toThrow(new WaldeConfigurationError('dev/cloud/src/tasks/approve-refund.ts exports the human step "approve-refund"; move it to dev/cloud/src/steps.'));
+    expect(() => read(new ApproveRefund(), APIS_DIR, 'apis')).toThrow(new WaldeConfigurationError('dev/cloud/src/apis/approve-refund.ts exports the human step "approve-refund"; move it to dev/cloud/src/steps.'));
   });
 
   it('reads a class of the tasks directory that declares no kind as a plain task, never as an API', () => {
@@ -385,6 +445,18 @@ describe('readTaskDescriptor: the schedule and event triggers', () => {
     );
   });
 
+  it('refuses a WhatsApp command, which only a workflow can have, whatever the command is', () => {
+    for (const command of ['order', 'Order!']) {
+      expect(refusalOf(taskWithTriggers([WaldeTrigger.whatsapp(command)])).message).toBe('A whatsapp trigger starts a workflow. The task "sync-crm" cannot declare one.');
+    }
+  });
+
+  it('refuses a request in a conversation, which only a workflow can have', () => {
+    const trigger = WaldeTrigger.conversation('order-by-chat', { title: 'Pizza order', description: 'Orders pizzas.', input: z.object({}), timeZone: 'UTC', confirm: true });
+
+    expect(refusalOf(taskWithTriggers([trigger])).message).toBe('A conversation trigger starts a workflow. The task "sync-crm" cannot declare one.');
+  });
+
   it('reads the http-api trigger of an API task beside nothing else, as before, and refuses a branded trigger of another kind', () => {
     expect(read({ taskKind: 'api' }, 'contact-form').triggers).toEqual([{ kind: 'http-api', routeName: 'contact-form' }]);
     expect(read({ taskKind: 'task', triggers: [WaldeTrigger.httpApi()] }).triggers).toEqual([{ kind: 'http-api', routeName: 'sync-crm' }]);
@@ -545,13 +617,13 @@ describe('readTaskDescriptor: the runtime', () => {
     ));
   });
 
-  it.each([['1m 30s', '"1m 30s"'], ['1d', '"1d"'], [90, '90']])('refuses the malformed timeout %j', (timeout, shown) => {
+  it.each([['1m 30s', '"1m 30s"'], ['1w', '"1w"'], [90, '90']])('refuses the malformed timeout %j', (timeout, shown) => {
     expect(() => readTask(WaldeRuntime.dedicated({ timeout: timeout as never }))).toThrow(new WaldeConfigurationError(
-      `The task file "${FILE}" declares a runtime with timeout ${shown}; a timeout is a whole number followed by s, m or h, such as '45s' or '10m'.`,
+      `The task file "${FILE}" declares a runtime with timeout ${shown}; a timeout is a whole number followed by s, m, h or d, such as '45s' or '10m'.`,
     ));
   });
 
-  it.each(['0s', '901s', '16m', '1h'] as const)('refuses the timeout %s, outside 1 second to 15 minutes', (timeout) => {
+  it.each(['0s', '901s', '16m', '1h', '1d'] as const)('refuses the timeout %s, outside 1 second to 15 minutes', (timeout) => {
     const message = `The task file "${FILE}" declares a runtime with timeout "${timeout}"; a dedicated runtime runs for 1 second to 15 minutes.`;
     expect(() => readTask(WaldeRuntime.dedicated({ timeout }))).toThrow(new WaldeConfigurationError(message));
     expect(() => readApi(WaldeRuntime.dedicated({ timeout }))).toThrow(new WaldeConfigurationError(message));
@@ -591,5 +663,92 @@ describe('readTaskDescriptor: the runtime', () => {
     expect(() => readApi(WaldeRuntime.grouped('orders', { memory: 100 }))).toThrow('declares a runtime with memory 100; memory is a whole number of megabytes from 256 to 3008.');
     expect(() => readApi(WaldeRuntime.grouped('orders', { timeout: '1h' }))).toThrow('declares a runtime with timeout "1h"; a grouped runtime runs for 1 second to 15 minutes.');
     expect(() => readApi(WaldeRuntime.pooled('orders', { timeout: '45s' }))).toThrow('declares a runtime with timeout "45s", but a task reached over HTTP answers within 30 seconds;');
+  });
+});
+
+describe('readTaskDescriptor: a job', () => {
+  const FILE = fileOf(TASKS_DIR, 'export-orders');
+  const read = (options: unknown, members: Record<string, unknown> = {}): CloudTaskDescriptor =>
+    readTaskDescriptor(Object.assign(new PlainTask(), { triggers: undefined, ...members, runtime: WaldeRuntime.job(options as never) }), { filePath: FILE, sourceKind: 'tasks', authPools: null });
+  const refusal = (message: string): WaldeConfigurationError => new WaldeConfigurationError(`The task file "${FILE}" ${message}`);
+
+  it.each(Object.keys(CONTAINER_SIZES))('reads the size %s with the defaults, and no trigger', (size) => {
+    expect(read({ size })).toMatchObject({ triggers: [], runtime: { kind: 'job', size, timeoutSeconds: 3_600, diskGb: 20 } });
+  });
+
+  it('reads every option', () => {
+    expect(read({ size: 'r1.4xlarge', timeout: '10d', disk: 200 }).runtime).toEqual({ kind: 'job', size: 'r1.4xlarge', timeoutSeconds: 864_000, diskGb: 200 });
+  });
+
+  it.each([['m1.small', '"m1.small"'], ['toString', '"toString"'], [undefined, 'undefined'], [4, '4']])('refuses the size %j', (size, shown) => {
+    expect(() => read({ size })).toThrow(refusal(`declares a job with size ${shown}; use c1, m1 or r1 with medium, large, xlarge, 2xlarge or 4xlarge, such as 'm1.large'.`));
+  });
+
+  it.each([['0s', '"0s"'], ['1.5h', '"1.5h"'], ['36501d', '"36501d"'], [`${'9'.repeat(400)}d`, `"${'9'.repeat(400)}d"`], [60, '60'], [null, 'null']])('refuses the timeout %j', (timeout, shown) => {
+    expect(() => read({ size: 'm1.large', timeout })).toThrow(refusal(`declares a job with timeout ${shown}; a timeout is a whole number followed by s, m, h or d, such as '90m' or '2h'.`));
+  });
+
+  it.each([[19, '19'], [201, '201'], [20.5, '20.5'], ['50', '"50"'], [null, 'null']])('refuses the disk %j', (disk, shown) => {
+    expect(() => read({ size: 'm1.large', disk })).toThrow(refusal(`declares a job with disk ${shown}; disk is a whole number of GB from 20 to 200.`));
+  });
+
+  it('refuses a Cloud API', () => {
+    expect(() => readTaskDescriptor(Object.assign(new ContactForm(), { runtime: WaldeRuntime.job({ size: 'c1.medium' }) }), { filePath: FILE, sourceKind: 'tasks', authPools: null }))
+      .toThrow(refusal('declares a job, but a Cloud API answers its caller within 30 seconds; start the job from a workflow.'));
+  });
+
+  it('reads a job with a schedule and an event trigger', () => {
+    const triggers = [WaldeTrigger.schedule('nightly', WaldeSchedule.every(1).hours()), WaldeTrigger.event('on-lead', eventDefinition('lead.created') as never)];
+    const descriptor = read({ size: 'c1.medium' }, { triggers });
+    expect(descriptor.triggers.map((trigger) => [trigger.kind, 'id' in trigger ? trigger.id : null])).toEqual([['schedule', 'nightly'], ['event', 'on-lead']]);
+    expect(descriptor.runtime).toMatchObject({ kind: 'job', size: 'c1.medium' });
+  });
+});
+
+describe('readTaskDescriptor: a container pool', () => {
+  const FILE = fileOf(TASKS_DIR, 'draft-reply');
+  const read = (options: unknown, name = 'shared', members: Record<string, unknown> = {}): CloudTaskDescriptor =>
+    readTaskDescriptor(Object.assign(new PlainTask(), { triggers: undefined, ...members, runtime: WaldeRuntime.containerPool(name, options as never) }), { filePath: FILE, sourceKind: 'tasks', authPools: null });
+  const refusal = (message: string): WaldeConfigurationError => new WaldeConfigurationError(`The task file "${FILE}" declares a container pool ${message}`);
+
+  it.each(Object.keys(CONTAINER_SIZES))('reads the size %s with the defaults, which every size has the memory for', (size) => {
+    expect(read({ size })).toMatchObject({
+      triggers: [],
+      runtime: { kind: 'container-pool', name: 'shared', size, timeoutSeconds: 3_600, diskGb: 20, runsPerContainer: 20, maxContainers: 5, minWarm: 0, idleTimeoutSeconds: 600 },
+    });
+  });
+
+  it('reads every option', () => {
+    expect(read({ size: 'r1.medium', runsPerContainer: 40, maxContainers: 50, minWarm: 50, idleTimeout: '24h', timeout: '3d', disk: 200 }).runtime).toEqual({
+      kind: 'container-pool', name: 'shared', size: 'r1.medium', timeoutSeconds: 259_200, diskGb: 200, runsPerContainer: 40, maxContainers: 50, minWarm: 50, idleTimeoutSeconds: 86_400,
+    });
+  });
+
+  it.each([
+    [{ size: 'm1.small' }, 'with size "m1.small"; use c1, m1 or r1 with medium, large, xlarge, 2xlarge or 4xlarge, such as \'m1.large\'.'],
+    [{ size: 'm1.medium', timeout: 'soon' }, 'with timeout "soon"; a timeout is a whole number followed by s, m, h or d, such as \'90m\' or \'2h\'.'],
+    [{ size: 'm1.medium', disk: 19 }, 'with disk 19; disk is a whole number of GB from 20 to 200.'],
+    [{ size: 'm1.medium', runsPerContainer: 0 }, 'with runsPerContainer 0; use a whole number from 1 to 100.'],
+    [{ size: 'r1.4xlarge', runsPerContainer: 101 }, 'with runsPerContainer 101; use a whole number from 1 to 100.'],
+    [{ size: 'm1.medium', runsPerContainer: '20' }, 'with runsPerContainer "20"; use a whole number from 1 to 100.'],
+    [{ size: 'c1.medium', runsPerContainer: 21 }, 'with 21 runs in c1.medium, which leaves 97 MB for each run; a run needs at least 100 MB. Use at most 20 runs, or a larger size.'],
+    [{ size: 'm1.medium', maxContainers: 51 }, 'with maxContainers 51; use a whole number from 1 to 50.'],
+    [{ size: 'm1.medium', maxContainers: 2, minWarm: 3 }, 'with minWarm 3; use a whole number from 0 to maxContainers (2).'],
+    [{ size: 'm1.medium', minWarm: -1 }, 'with minWarm -1; use a whole number from 0 to maxContainers (5).'],
+    [{ size: 'm1.medium', idleTimeout: '59s' }, 'with idleTimeout "59s"; use 1 minute to 24 hours, such as \'10m\'.'],
+    [{ size: 'm1.medium', idleTimeout: '2d' }, 'with idleTimeout "2d"; use 1 minute to 24 hours, such as \'10m\'.'],
+  ])('refuses %j', (options, message) => {
+    expect(() => read(options)).toThrow(refusal(message));
+  });
+
+  it('refuses a name that is not valid, and a Cloud API', () => {
+    expect(() => read({ size: 'm1.medium' }, 'Shared')).toThrow('declares a runtime named "Shared"; a runtime name is 1 to 60 lowercase letters');
+    expect(() => readTaskDescriptor(Object.assign(new ContactForm(), { runtime: WaldeRuntime.containerPool('shared', { size: 'm1.medium' }) }), { filePath: FILE, sourceKind: 'tasks', authPools: null }))
+      .toThrow(refusal(', but a Cloud API answers its caller within 30 seconds; start the task from a workflow.').message.replace('pool ,', 'pool,'));
+  });
+
+  it('accepts a schedule and an event trigger, unlike a shared Lambda', () => {
+    const triggers = [WaldeTrigger.schedule('nightly', WaldeSchedule.every(1).hours()), WaldeTrigger.event('on-lead', eventDefinition('lead.created') as never)];
+    expect(read({ size: 'm1.medium' }, 'shared', { triggers }).triggers.map((trigger) => trigger.kind)).toEqual(['schedule', 'event']);
   });
 });

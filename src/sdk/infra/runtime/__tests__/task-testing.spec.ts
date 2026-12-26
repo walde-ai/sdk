@@ -1,11 +1,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { EVENT_QUEUE_ARN, eventEnvelope, eventRecord, scheduleRecord, tickEnvelope } from './queued-fixtures';
-import { createQueuedInvocationAdapters, handleTask, invokeTask, simulateEvent, simulateRawRequest, simulateSchedule } from '../task-testing';
+import { createQueuedInvocationAdapters, handleTask, invokeTask, simulateEvent, simulateRawRequest, simulateSchedule, simulateWorkflowStep } from '../task-testing';
 import { RecordingDeadLetterForwarder, createTaskContext } from '../task-testing';
-import type { EventTriggerSource, ScheduleTriggerSource } from '@/sdk/domain/entities/task-invocation';
+import type { EventTriggerSource, ScheduleTriggerSource, WorkflowStepTriggerSource } from '@/sdk/domain/entities/task-invocation';
 import { WaldeApi } from '@/sdk/domain/entities/api';
 import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
 import { WaldeForbiddenError } from '@/sdk/domain/errors';
@@ -249,5 +250,85 @@ describe('simulateRawRequest', () => {
     expect((input as WaldeRawRequest).path).toBe('/_walde/api/webhooks/stripe');
     expect(context.execution).toMatchObject({ taskName: 'stripe-webhook' });
     expect(context.event.source).toMatchObject({ path: '/_walde/api/webhooks/stripe' });
+  });
+});
+
+describe('simulateWorkflowStep (#2053)', () => {
+  class NotifyKitchen extends WaldeTask<{ item: string }, { notified: boolean; attempt: number }, WorkflowStepTriggerSource> {
+    readonly inputSchema = z.object({ item: z.string() });
+    readonly outputSchema = z.object({ notified: z.boolean(), attempt: z.number().max(3) });
+
+    async handler(): Promise<{ notified: boolean; attempt: number }> {
+      return { notified: !this.context.signal.aborted, attempt: this.context.event.source.attempt };
+    }
+  }
+
+  it('runs a task without a trigger as a step, and checks its output', async () => {
+    const run = (overrides: object) => invokeTask(new NotifyKitchen(), simulateWorkflowStep({ input: { item: 'pizza' }, step: 'notifyKitchen', ...overrides }));
+
+    expect(await run({})).toMatchObject({ kind: 'succeeded', output: { notified: true, attempt: 1 } });
+    expect(await run({ attempt: 4 })).toMatchObject({ kind: 'failed', reason: 'invalid-output' });
+    expect(await run({ input: {} })).toMatchObject({ kind: 'rejected', reason: 'invalid-input' });
+    expect(await run({ deadline: '2026-01-01T00:00:00.000Z' })).toMatchObject({ kind: 'rejected', reason: 'not-started' });
+  });
+
+  describe('with a timeout', () => {
+    class Slow extends WaldeTask<{ obeys: boolean }, { done: boolean }, WorkflowStepTriggerSource> {
+      readonly inputSchema = z.object({ obeys: z.boolean() });
+      readonly outputSchema = z.object({ done: z.boolean() });
+
+      /** Ends when its signal fires, or never. */
+      async handler({ obeys }: { obeys: boolean }): Promise<{ done: boolean }> {
+        const { signal } = this.context;
+        return await new Promise((_resolve, reject) => {
+          if (obeys) {
+            signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+          }
+        });
+      }
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: Date.parse('2026-12-24T10:00:00.000Z') });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it.each([
+      [true, 1_000, 'The run reached its time limit'],
+      [false, 3_000, 'The step did not finish within its timeout of 1 seconds.'],
+    ])('shows how a handler reacts that obeys its signal: %s', async (obeys, endsAfterMs, message) => {
+      const ended = vi.fn();
+      void invokeTask(new Slow(), simulateWorkflowStep({ input: { obeys }, step: 'slow', timeout: '1s' })).then(ended);
+      await vi.advanceTimersByTimeAsync(endsAfterMs - 1);
+      expect(ended).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(ended).toHaveBeenCalledWith(expect.objectContaining({ kind: 'failed', message }));
+    });
+
+    it('names the earlier of the timeout and the deadline', () => {
+      const deadlineOf = (overrides: object): string => simulateWorkflowStep({ input: {}, step: 'slow', timeout: '1m', ...overrides }).context.event.source.deadline;
+      expect(deadlineOf({})).toBe('2026-12-24T10:01:00.000Z');
+      expect(deadlineOf({ deadline: '2026-12-24T10:00:30.000Z' })).toBe('2026-12-24T10:00:30.000Z');
+    });
+
+    it.each(['0s', '1.5s', 'soon'])('refuses the timeout %s', (timeout) => {
+      expect(() => simulateWorkflowStep({ input: {}, step: 'slow', timeout: timeout as '1s' })).toThrow(`The timeout "${timeout}" is not a duration`);
+    });
+  });
+
+  it('fills what the test leaves out, and keeps the event id across attempts', () => {
+    const { context, input } = simulateWorkflowStep({ input: { item: 'pizza' }, step: 'notifyKitchen' });
+    expect(input).toEqual({ item: 'pizza' });
+    expect(context.event.source).toEqual({
+      kind: 'workflow-step', executionId: 'test-run', workflow: 'test-workflow', version: '1', step: 'notifyKitchen', iteration: 0, attempt: 1,
+      deadline: expect.any(String), caseId: 'test-case', caseReference: 1,
+    });
+    expect(Math.round((Date.parse(context.event.source.deadline) - Date.now()) / 60_000)).toBe(15);
+
+    const idOf = (overrides: object): string => simulateWorkflowStep({ input: {}, step: 'notifyKitchen', ...overrides }).context.event.id;
+    expect(idOf({ attempt: 2 })).toBe(context.event.id);
+    expect(idOf({ iteration: 1 })).not.toBe(context.event.id);
   });
 });

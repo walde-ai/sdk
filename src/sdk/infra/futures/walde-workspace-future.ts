@@ -20,13 +20,20 @@ import { SyncUserPoolRegistries } from '@/sdk/domain/interactors/workspace/sync-
 import { ScaffoldFiles } from '@/sdk/domain/interactors/workspace/scaffold-files';
 import { ScaffoldFeed } from '@/sdk/domain/interactors/workspace/scaffold-feed';
 import { SyncFeedsRegistries } from '@/sdk/domain/interactors/workspace/sync-feeds-registries';
+import { SyncCaseCategoriesRegistry } from '@/sdk/domain/interactors/workspace/sync-case-categories-registry';
 import { SyncFilesRegistries } from '@/sdk/domain/interactors/workspace/sync-files-registries';
 import { FeedWorkspaceFuture, type FeedWorkspaceParams } from './feed-workspace-future';
 import { FeedsWorkspaceFuture, type FeedsWorkspaceParams } from './feeds-workspace-future';
+import { CaseCategoriesWorkspaceFuture, type CaseCategoriesWorkspaceParams } from './case-categories-workspace-future';
 import { FileStoresWorkspaceFuture, FilesWorkspaceFuture } from './files-workspace-future';
 import type { FileStoresWorkspaceParams, FilesWorkspaceParams } from './files-workspace-future';
 import { ScaffoldTool } from '@/sdk/domain/interactors/workspace/scaffold-tool';
 import { ScaffoldSkill } from '@/sdk/domain/interactors/workspace/scaffold-skill';
+import { CheckAgents } from '@/sdk/domain/interactors/workspace/check-agents';
+import { ScaffoldAgent } from '@/sdk/domain/interactors/workspace/scaffold-agent';
+import { ScaffoldAgentProfile } from '@/sdk/domain/interactors/workspace/scaffold-agent-profile';
+import { AgentProfileWorkspaceFuture, type AgentProfileWorkspaceParams, AgentWorkspaceFuture, type AgentWorkspaceParams } from './agent-workspace-future';
+import { AgentsWorkspaceFuture, type AgentsWorkspaceParams } from './agents-workspace-future';
 import { SkillWorkspaceFuture, type SkillWorkspaceParams } from './skill-workspace-future';
 import { ToolWorkspaceFuture, type ToolWorkspaceParams } from './tool-workspace-future';
 import { FindLegacyStoreAccess } from '@/sdk/domain/interactors/workspace/find-legacy-store-access';
@@ -56,6 +63,8 @@ import { LocalToolsFuture, type LocalToolsParams } from './local-tools-future';
 import { LocalFeedsFuture, type LocalFeedsParams } from './local-feeds-future';
 import { LocalTasksFuture, type LocalTasksParams } from './local-tasks-future';
 import { LOCAL_DEV_SERVER_PORT, LocalTriggerHttpClient } from '@/sdk/infra/adapters/local-trigger-http-client';
+import { LocalWorkflowsHttpClient } from '@/sdk/infra/adapters/local-workflows-http-client';
+import { LocalWorkflowsFuture, type LocalWorkflowsParams } from './local-workflows-future';
 import { LocalEventsHttpClient } from '@/sdk/infra/adapters/local-events-http-client';
 import { LocalToolsHttpClient } from '@/sdk/infra/adapters/local-tools-http-client';
 import { LocalFeedHttpClient } from '@/sdk/infra/adapters/local-feed-http-client';
@@ -101,8 +110,12 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   private readonly syncUserPoolRegistriesInteractor: SyncUserPoolRegistries;
   private readonly scaffoldFilesInteractor: ScaffoldFiles;
   private readonly syncFilesRegistriesInteractor: SyncFilesRegistries;
+  private readonly syncCaseCategoriesRegistryInteractor: SyncCaseCategoriesRegistry;
   private readonly scaffoldToolInteractor: ScaffoldTool;
   private readonly scaffoldSkillInteractor: ScaffoldSkill;
+  private readonly scaffoldAgentInteractor: ScaffoldAgent;
+  private readonly scaffoldAgentProfileInteractor: ScaffoldAgentProfile;
+  private readonly checkAgentsInteractor: CheckAgents;
   private readonly scaffoldFeedInteractor: ScaffoldFeed;
   private readonly syncFeedsRegistriesInteractor: SyncFeedsRegistries;
   private readonly findLegacyStoreAccessInteractor: FindLegacyStoreAccess;
@@ -126,11 +139,15 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
     this.syncUserPoolRegistriesInteractor = new SyncUserPoolRegistries(scaffoldingRepo, this.descriptorRunner);
     this.scaffoldFilesInteractor = new ScaffoldFiles(scaffoldingRepo);
     this.syncFilesRegistriesInteractor = new SyncFilesRegistries(scaffoldingRepo, this.descriptorRunner);
+    this.syncCaseCategoriesRegistryInteractor = new SyncCaseCategoriesRegistry(scaffoldingRepo);
     this.scaffoldFeedInteractor = new ScaffoldFeed(scaffoldingRepo);
     this.syncFeedsRegistriesInteractor = new SyncFeedsRegistries(scaffoldingRepo, this.descriptorRunner);
     this.readPresetUserPoolsInteractor = new ReadPresetUserPools(scaffoldingRepo, this.descriptorRunner);
     this.scaffoldToolInteractor = new ScaffoldTool(scaffoldingRepo);
     this.scaffoldSkillInteractor = new ScaffoldSkill(scaffoldingRepo);
+    this.scaffoldAgentInteractor = new ScaffoldAgent(scaffoldingRepo);
+    this.scaffoldAgentProfileInteractor = new ScaffoldAgentProfile(scaffoldingRepo);
+    this.checkAgentsInteractor = new CheckAgents(scaffoldingRepo, this.descriptorRunner);
     this.findLegacyStoreAccessInteractor = new FindLegacyStoreAccess(scaffoldingRepo);
   }
 
@@ -196,6 +213,14 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   }
 
   /**
+   * The project's case categories: `caseCategories({ path }).sync().resolve()`
+   * regenerates the registry that `this.context.case` is typed from.
+   */
+  caseCategories(params: CaseCategoriesWorkspaceParams): CaseCategoriesWorkspaceFuture {
+    return new CaseCategoriesWorkspaceFuture(this.syncCaseCategoriesRegistryInteractor, params);
+  }
+
+  /**
    * A tool to scaffold: `tool({ name, path }).scaffold().resolve()` writes
    * `dev/cloud/src/tools/<name>.ts` with a tool an agent can call.
    */
@@ -209,6 +234,31 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
    */
   skill(params: SkillWorkspaceParams): SkillWorkspaceFuture {
     return new SkillWorkspaceFuture(this.scaffoldSkillInteractor, params);
+  }
+
+  /**
+   * An agent to scaffold: `agent({ name, path }).scaffold().resolve()` writes
+   * `dev/cloud/src/agents/<name>.ts` with an agent the push accepts.
+   */
+  agent(params: AgentWorkspaceParams): AgentWorkspaceFuture {
+    return new AgentWorkspaceFuture(this.scaffoldAgentInteractor, params);
+  }
+
+  /**
+   * A profile to scaffold: `agentProfile({ name, agent, model, path }).scaffold().resolve()`
+   * writes `dev/cloud/src/agents/<name>.ts`, which joins an agent with a
+   * model and a container, and with a chat when one is given.
+   */
+  agentProfile(params: AgentProfileWorkspaceParams): AgentProfileWorkspaceFuture {
+    return new AgentProfileWorkspaceFuture(this.scaffoldAgentProfileInteractor, params);
+  }
+
+  /**
+   * The project's agents: `agents({ path }).check().resolve()` applies every
+   * rule of the push to them, without the network, and answers what each has.
+   */
+  agents(params: AgentsWorkspaceParams): AgentsWorkspaceFuture {
+    return new AgentsWorkspaceFuture(this.checkAgentsInteractor, params);
   }
 
   /**
@@ -309,6 +359,17 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
       { port },
       new LocalToolsHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }),
     );
+  }
+
+  /**
+   * The workflows and cases of the running `walde dev`, without a sign-in:
+   * `localWorkflows({ port }).cases()` and `.case({ reference })` are the
+   * chains of a deployed site over the local cases, and `.skip(...)`,
+   * `.answer(...)` and `.startFromTrigger(...)` exist only locally.
+   */
+  localWorkflows(params: LocalWorkflowsParams): LocalWorkflowsFuture {
+    const port = params.port ?? LOCAL_DEV_SERVER_PORT;
+    return new LocalWorkflowsFuture(new LocalWorkflowsHttpClient({ baseUrl: `http://127.0.0.1:${port}`, port, fetchImpl: fetch }));
   }
 
   /**

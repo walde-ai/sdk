@@ -2,13 +2,35 @@ import type { WaldeCloudEvent } from '@/sdk/domain/entities/walde-cloud-event';
 import type { ITaskLogger, TaskContext, TaskKind } from '@/sdk/domain/entities/task-context';
 import { CLOUD_API_URL_PREFIX } from '@/sdk/domain/entities/cloud-api-path';
 import { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
-import type { BaseTriggerSource, EventTriggerSource, HttpApiTriggerSource, ScheduleTriggerSource, TaskInvocation, TaskInvocationEvent } from '@/sdk/domain/entities/task-invocation';
+import type { BaseTriggerSource, EventTriggerSource, HttpApiTriggerSource, ScheduleTriggerSource, TaskInvocation, TaskInvocationEvent, WorkflowStepTriggerSource } from '@/sdk/domain/entities/task-invocation';
+import { stepTimeoutFrom, type StepTimeout } from '@/sdk/domain/entities/step-timeout';
+import type { CompletionTokenGrant } from '@/sdk/domain/entities/workflow/completion-token';
+import type { WaldeHumanQuestion, WaldeHumanStep } from '@/sdk/domain/entities/workflow/walde-human-step';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
+import { parseWaldeDuration, type WaldeDuration } from '@/sdk/domain/entities/walde-duration';
+import { WaldeValidationError } from '@/sdk/domain/errors';
 import { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
 import type { IInvocationAdapter, InvocationCompletionParams, InvocationDecodeResult } from '@/sdk/domain/ports/in/invocation-adapter';
 import { OPEN_TASK_CALLER_GATE, type ITaskCallerGate } from '@/sdk/domain/ports/out/task-caller-gate';
 import type { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import type { WaldeTask } from '@/sdk/domain/entities/task';
+import { some, none } from '@/std';
+import type { ConnectorRun, WaldeConnector, WaldeConnectorClass, WaldeConnectorTool } from '@/sdk/domain/entities/connector';
+import { connectorTaskNameOf } from '@/sdk/domain/entities/connector-naming';
+import { pascalToKebab } from '@/sdk/domain/entities/resource-names';
+import type { ConnectorToolFailureReason } from '@/sdk/domain/entities/task-outcome';
+import type { IConfigurationSource } from '@/sdk/domain/ports/out/configuration-source';
+import {
+  CONNECTOR_CALL_API_VERSION,
+  CONNECTOR_CALL_SOURCE,
+  type ConnectorCallAnswer,
+  type ConnectorCallInvocation,
+  type ConnectorCallOutcome,
+} from './connector-call-contract';
+import { RecordingTaskCase } from './case/recording-task-case';
+import type { TaskCaseFactory } from './case/task-case-run';
+import { ConnectorCallInvocationAdapter } from './connector-call-invocation-adapter';
+import { ConnectorToolTask } from './connector-tool-task';
 import { nodeDeclaredEnvironmentProvider } from './node-declared-environment-provider';
 import { nodeTaskContextProvider } from './node-task-context-provider';
 import { TaskRuntime } from './task-runtime';
@@ -104,15 +126,16 @@ export interface CreateTaskContextParams<TSource extends BaseTriggerSource<strin
   readonly siteId?: string;
 }
 
-/** A context whose logger can be read back in a test. */
+/** A context whose logger and case can be read back in a test. */
 export type RecordingTaskContext<TSource extends BaseTriggerSource<string, unknown>> = TaskContext<TSource> & {
   readonly logger: RecordingTaskLogger;
+  readonly case: RecordingTaskCase;
 };
 
 /**
  * Builds the context of one invocation by hand, for a handler called
- * directly: a recording logger, the trigger source given, and a cloud
- * surface over the publisher given — fakes, in a
+ * directly: a recording logger, a recording case, the trigger source given,
+ * and a cloud surface over the publisher given — fakes, in a
  * test. Nothing is read from the process or from AWS.
  */
 export function createTaskContext<TSource extends BaseTriggerSource<string, unknown>>(
@@ -139,6 +162,9 @@ export function createTaskContext<TSource extends BaseTriggerSource<string, unkn
       () => ({ publisher, tenantId, siteId, source: params.taskName }),
       () => getActiveConfigurationSource(),
     ),
+    case: new RecordingTaskCase({ logger, isStep: params.source.kind === 'workflow-step' }),
+    // `invokeTask` binds a signal of its own, as the runtime does for every invocation.
+    signal: new AbortController().signal,
   };
   return Object.freeze(context);
 }
@@ -146,6 +172,8 @@ export function createTaskContext<TSource extends BaseTriggerSource<string, unkn
 /** The raw event `invokeTask` hands the runtime when a test supplies none. */
 interface SyntheticInvocationEvent<TSource extends BaseTriggerSource<string, unknown>> {
   readonly invocation: TaskInvocation<unknown, TSource>;
+  readonly stepTimeout: StepTimeout | undefined;
+  readonly completionToken: CompletionTokenGrant | undefined;
 }
 
 /** The adapter of a direct invocation: it recognizes its own event and completes with the outcome itself. */
@@ -165,12 +193,18 @@ class SyntheticInvocationAdapter<TSource extends BaseTriggerSource<string, unkno
   }
 
   decode(): InvocationDecodeResult<TSource, Record<string, never>> {
-    return { ok: true, invocation: this.rawEvent.invocation, completionMeta: {} };
+    const { invocation, stepTimeout, completionToken } = this.rawEvent;
+    return { ok: true, invocation, stepTimeout, completionToken, completionMeta: {} };
   }
 
   complete(params: InvocationCompletionParams<TSource, Record<string, never>>): TaskExecutionOutcome<unknown> {
     return params.outcome;
   }
+}
+
+/** What a simulated trigger gives `invokeTask`: a context whose log and case the test reads back. */
+export interface SimulatedRun<TSource extends BaseTriggerSource<string, unknown>> {
+  readonly context: RecordingTaskContext<TSource>;
 }
 
 export interface InvokeTaskParams<TSource extends BaseTriggerSource<string, unknown>> {
@@ -188,6 +222,10 @@ export interface InvokeTaskParams<TSource extends BaseTriggerSource<string, unkn
   readonly rawEvent?: unknown;
   /** The gate that decides who is calling; every invocation is admitted with no caller when omitted. */
   readonly callerGate?: ITaskCallerGate;
+  /** The timeout of a step, as `simulateWorkflowStep` sets it; the runtime waits for the handler as long as it takes when omitted. */
+  readonly stepTimeout?: StepTimeout;
+  /** The token of a callback step, as `simulateWorkflowStep` sets it. Every other task ignores it. */
+  readonly completionToken?: CompletionTokenGrant;
 }
 
 /**
@@ -195,8 +233,16 @@ export interface InvokeTaskParams<TSource extends BaseTriggerSource<string, unkn
  * validated, the environment loaded, the handler run inside the context
  * given, and the trigger-independent outcome answered. An isolated registry
  * lets a test trigger — a kind the production surface does not accept — be
- * run end to end.
+ * run end to end. The output of a human step is its question.
  */
+export async function invokeTask<TInput, TOutput>(
+  task: WaldeHumanStep<TInput, TOutput>,
+  params: InvokeTaskParams<WorkflowStepTriggerSource>,
+): Promise<TaskExecutionOutcome<WaldeHumanQuestion>>;
+export async function invokeTask<TOutput, TSource extends BaseTriggerSource<string, unknown>>(
+  task: WaldeTask<unknown, TOutput, TSource> | RuntimeTaskInstance,
+  params: InvokeTaskParams<TSource>,
+): Promise<TaskExecutionOutcome<TOutput>>;
 export async function invokeTask<TOutput, TSource extends BaseTriggerSource<string, unknown>>(
   task: WaldeTask<unknown, TOutput, TSource> | RuntimeTaskInstance,
   params: InvokeTaskParams<TSource>,
@@ -230,7 +276,7 @@ function syntheticEventOf<TSource extends BaseTriggerSource<string, unknown>>(pa
   const input = params.input === undefined && typeof source === 'object' && source !== null && 'input' in source
     ? source.input
     : params.input;
-  return { invocation: { event: params.context.event, input } };
+  return { invocation: { event: params.context.event, input }, stepTimeout: params.stepTimeout, completionToken: params.completionToken };
 }
 
 function runtimeOf<TOutput, TSource extends BaseTriggerSource<string, unknown>>(
@@ -259,11 +305,19 @@ function runtimeOf<TOutput, TSource extends BaseTriggerSource<string, unknown>>(
     callerGate: params.callerGate ?? OPEN_TASK_CALLER_GATE,
     loggerFactory: () => params.context.logger,
     cloudFactory: () => params.context.cloud,
+    caseFactory: caseFactoryOf(params.context),
   };
   return new TaskRuntime<unknown, TOutput, TSource>(task, dependencies, {
     taskName: params.context.execution.taskName,
     defaultTaskKind: params.context.execution.taskKind,
   });
+}
+
+/** The case that the test reads back. One of the test's own is used as it is, and nothing is collected from it. */
+function caseFactoryOf<TSource extends BaseTriggerSource<string, unknown>>({ case: taskCase }: TaskContext<TSource>): TaskCaseFactory {
+  return ({ logger }) => (taskCase instanceof RecordingTaskCase
+    ? taskCase.openRun(logger)
+    : { taskCase, close: () => ({ posts: [], droppedPosts: [] }) });
 }
 
 /**
@@ -309,7 +363,7 @@ export interface SimulateScheduleParams<TInput = undefined> {
  */
 export function simulateSchedule<TInput = undefined>(
   params: SimulateScheduleParams<TInput>,
-): Pick<InvokeTaskParams<ScheduleTriggerSource<TInput>>, 'context'> {
+): SimulatedRun<ScheduleTriggerSource<TInput>> {
   const scheduledTime = params.scheduledTime ?? new Date().toISOString();
   const source: ScheduleTriggerSource<TInput> = Object.freeze({
     kind: 'schedule',
@@ -359,7 +413,7 @@ export interface SimulateRawRequestParams {
  */
 export function simulateRawRequest(
   params: SimulateRawRequestParams,
-): Pick<InvokeTaskParams<HttpApiTriggerSource>, 'context' | 'input'> {
+): SimulatedRun<HttpApiTriggerSource> & Pick<InvokeTaskParams<HttpApiTriggerSource>, 'input'> {
   const taskName = params.taskName ?? 'task';
   const input = new WaldeRawRequest({
     method: params.method,
@@ -420,7 +474,7 @@ export interface SimulateEventParams<TInput = unknown> {
  */
 export function simulateEvent<TInput = unknown>(
   params: SimulateEventParams<TInput>,
-): Pick<InvokeTaskParams<EventTriggerSource<TInput>>, 'context'> {
+): SimulatedRun<EventTriggerSource<TInput>> {
   const publishedAt = params.publishedAt ?? new Date().toISOString();
   const eventId = params.eventId ?? 'test-event';
   const source: EventTriggerSource<TInput> = Object.freeze({
@@ -443,6 +497,105 @@ export function simulateEvent<TInput = unknown>(
       occurredAt: publishedAt,
     }),
   };
+}
+
+/** What `simulateWorkflowStep` needs: the step and its input, and optionally the rest of what the engine says about an attempt. */
+export interface SimulateWorkflowStepParams<TInput> {
+  /** The key of the step in the workflow's `steps`. */
+  readonly step: string;
+  /** The input before validation, an object with the fields the step reads. */
+  readonly input: TInput;
+  /** The id of the workflow run; `test-run` when omitted. */
+  readonly executionId?: string;
+  /** The name of the workflow; `test-workflow` when omitted. */
+  readonly workflow?: string;
+  /** The version of the workflow; `1` when omitted. */
+  readonly version?: string;
+  /** The index in a `forEach`; 0 when omitted. */
+  readonly iteration?: number;
+  /** The number of the attempt; 1 when omitted. */
+  readonly attempt?: number;
+  /** When the attempt times out, ISO 8601; 15 minutes ahead when omitted. `this.context.signal` fires at that time. */
+  readonly deadline?: string;
+  /**
+   * The timeout of the step, such as `'1s'`; none when omitted. The signal
+   * fires at that time, and the outcome is a failure two seconds later when
+   * the handler still runs.
+   */
+  readonly timeout?: WaldeDuration;
+  /** The id of the case; `test-case` when omitted. */
+  readonly caseId?: string;
+  /** The number of the case; 1 when omitted. */
+  readonly caseReference?: number;
+  /** The name the Task is deployed under; `task` when omitted. */
+  readonly taskName?: string;
+}
+
+const SIMULATED_ATTEMPT_MS = 15 * 60_000;
+
+/** The same in every test, and no address that anything listens at. */
+const SIMULATED_TOKEN = `wct_${'simulated'.padEnd(43, '0')}`;
+const SIMULATED_GRANT: CompletionTokenGrant = Object.freeze({ token: SIMULATED_TOKEN, url: `https://api.example.com/v1/workflow-steps/complete/${SIMULATED_TOKEN}` });
+
+/**
+ * The parameters `invokeTask` needs to run a Task as a step, without a
+ * workflow:
+ *
+ * ```ts
+ * const outcome = await invokeTask(new NotifyKitchen(), simulateWorkflowStep({ input: order, step: 'notifyKitchen' }));
+ * ```
+ *
+ * The Task needs an `outputSchema` and no trigger, and the outcome carries
+ * the output that the schema parsed. The event id is the same for every
+ * `attempt` of a step, as in a run. The time of a `timeout` begins with this
+ * call.
+ *
+ * A callback step gets a token that is the same in every test. Its outcome has
+ * the output `{}`, because the answer comes from outside, and `timeout` does
+ * not stop its `send`. The outcome of a human step has the question as its
+ * output, because nobody is asked in a test, and `timeout` does not stop its
+ * `ask` either.
+ */
+export function simulateWorkflowStep<TInput>(
+  params: SimulateWorkflowStepParams<TInput>,
+): SimulatedRun<WorkflowStepTriggerSource> & Pick<InvokeTaskParams<WorkflowStepTriggerSource>, 'input' | 'stepTimeout' | 'completionToken'> {
+  const executionId = params.executionId ?? 'test-run';
+  const stepTimeout = simulatedTimeoutOf(params.timeout);
+  const deadline = params.deadline ?? new Date(Date.now() + SIMULATED_ATTEMPT_MS).toISOString();
+  const iteration = params.iteration ?? 0;
+  return {
+    context: createTaskContext<WorkflowStepTriggerSource>({
+      taskName: params.taskName ?? 'task',
+      taskKind: 'task',
+      source: {
+        kind: 'workflow-step',
+        executionId,
+        workflow: params.workflow ?? 'test-workflow',
+        version: params.version ?? '1',
+        step: params.step,
+        iteration,
+        attempt: params.attempt ?? 1,
+        deadline: stepTimeout !== undefined && stepTimeout.endsAt < Date.parse(deadline) ? new Date(stepTimeout.endsAt).toISOString() : deadline,
+        caseId: params.caseId ?? 'test-case',
+        caseReference: params.caseReference ?? 1,
+      },
+      executionId: `${executionId}.${params.step}.1.${iteration}`,
+    }),
+    input: params.input,
+    stepTimeout,
+    completionToken: SIMULATED_GRANT,
+  };
+}
+
+function simulatedTimeoutOf(timeout: WaldeDuration | undefined): StepTimeout | undefined {
+  if (timeout === undefined) {
+    return undefined;
+  }
+  const seconds = parseWaldeDuration(timeout);
+  if (seconds === null || seconds === 0) {
+    throw new WaldeValidationError(`The timeout ${JSON.stringify(timeout)} is not a duration; write a whole number of at least 1 followed by s, m, h or d, such as '30s'.`);
+  }
+  return stepTimeoutFrom({ seconds, receivedAt: Date.now() });
 }
 
 /** The two queued adapters over the forwarder given, in a registry a test hands `invokeTask`. */
@@ -470,4 +623,92 @@ export function createQueuedInvocationAdapters(forwarder: IDeadLetterForwarder):
   const adapters: readonly QueuedInvocationAdapter[] = [schedule, event];
   const registry = new InvocationAdapterRegistry<QueuedAdapterSource, Promise<void>, QueuedCompletionMeta>(adapters);
   return Object.assign(registry, { schedule, event });
+}
+
+/** What `invokeConnectorTool` runs a tool with. */
+export interface InvokeConnectorToolParams {
+  /** The arguments before validation, as a model would write them. */
+  readonly input: unknown;
+  /** The text of each variable and secret, by name. Nothing is read from the process. */
+  readonly environment: Readonly<Record<string, string>>;
+  readonly run: ConnectorRun;
+  /** Receives the lines the tool logs; without one they are dropped. */
+  readonly logger?: ITaskLogger;
+}
+
+/** The outcome of one call of a tool, its result typed by `outputSchema`. */
+export type ConnectorToolInvocationOutcome<TOutput> =
+  | { readonly kind: 'succeeded'; readonly output: TOutput; readonly durationMs: number }
+  | { readonly kind: 'failed'; readonly reason: ConnectorToolFailureReason; readonly message: string; readonly durationMs: number }
+  | Extract<ConnectorCallOutcome, { kind: 'rejected' | 'misconfigured' }>;
+
+/** What a tool of a connector answers, by the tool's key. */
+export type ConnectorToolOutput<TConnector extends WaldeConnector, TKey extends keyof TConnector['tools']> =
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  TConnector['tools'][TKey] extends WaldeConnectorTool<any, infer TOutput> ? TOutput : never;
+
+function configurationSourceOf(environment: Readonly<Record<string, string>>): IConfigurationSource {
+  const read = (name: string) => (Object.prototype.hasOwnProperty.call(environment, name) ? some(environment[name]) : none());
+  return { readVariable: read, readSecret: read, loadSiteKeys: async () => undefined };
+}
+
+/**
+ * Runs one tool of a connector as its Lambda does, inside the process of the
+ * test: the call goes through the runtime and its checks, and comes back as
+ * the platform would receive it.
+ *
+ * ```ts
+ * const outcome = await invokeConnectorTool(Stripe, 'refundPayment', {
+ *   input: { paymentId: 'pi_3Qk', amount: 40 },
+ *   environment: { STRIPE_SECRET_KEY: 'sk_test_123' },
+ *   run: { id: 'test-run', agent: 'refunds', profile: 'refunds-chat', callKey: 'test-key' },
+ * });
+ * ```
+ *
+ * It checks no permission, and it calls the external service when the
+ * handler does.
+ */
+export async function invokeConnectorTool<TConnector extends WaldeConnector, TKey extends keyof TConnector['tools'] & string>(
+  connectorClass: WaldeConnectorClass<TConnector>,
+  toolKey: TKey,
+  params: InvokeConnectorToolParams,
+): Promise<ConnectorToolInvocationOutcome<ConnectorToolOutput<TConnector, TKey>>> {
+  const connectorName = pascalToKebab(connectorClass.name);
+  const taskName = connectorTaskNameOf(connectorName, toolKey);
+  const task = new ConnectorToolTask({
+    connector: new connectorClass(),
+    connectorName,
+    toolKey,
+    definitionHash: '',
+    configurationSource: configurationSourceOf(params.environment),
+  });
+  const { callKey, ...run } = params.run;
+  const invocation: ConnectorCallInvocation = {
+    source: CONNECTOR_CALL_SOURCE,
+    apiVersion: CONNECTOR_CALL_API_VERSION,
+    task: taskName,
+    callId: 'test-call',
+    callKey,
+    acceptedAt: new Date().toISOString(),
+    run,
+    arguments: JSON.stringify(params.input) ?? 'null',
+    limitedParameters: [],
+  };
+  const logger = params.logger ?? new RecordingTaskLogger();
+  const runtime = new TaskRuntime(task, {
+    adapters: new InvocationAdapterRegistry([new ConnectorCallInvocationAdapter(taskName)]) as unknown as TaskRuntimeDependencies<BaseTriggerSource<string, unknown>>['adapters'],
+    contextProvider: nodeTaskContextProvider,
+    declaredEnvironmentProvider: nodeDeclaredEnvironmentProvider,
+    callerGate: OPEN_TASK_CALLER_GATE,
+    loggerFactory: () => logger,
+    cloudFactory: () => new WaldeCloudRelay(
+      () => ({ publisher: new RecordingEventPublisher(), tenantId: 'test-tenant', siteId: 'test-site', source: taskName }),
+      () => getActiveConfigurationSource(),
+    ),
+    caseFactory: () => new RecordingTaskCase({ logger, isStep: false }).openRun(logger),
+  }, { taskName, defaultTaskKind: 'connector-tool' });
+  const { outcome } = (await runtime.handle(invocation)) as ConnectorCallAnswer;
+  return outcome.kind === 'succeeded'
+    ? { ...outcome, output: JSON.parse(outcome.output) as ConnectorToolOutput<TConnector, TKey> }
+    : outcome;
 }

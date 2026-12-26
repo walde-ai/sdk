@@ -418,6 +418,9 @@ export async function completeQueuedOutcome<TSource extends BaseTriggerSource<st
     return;
   }
   if (outcome.kind === 'rejected') {
+    if (outcome.reason === 'changed-value' || outcome.reason === 'not-started') {
+      throw new Error(`A queue delivered a call that only a connector's tool or a step answers: ${outcome.message}`);
+    }
     await forwardDeadLetter(params, { rejection: outcome.reason, message: outcome.message, kind }, forwarder);
     return;
   }

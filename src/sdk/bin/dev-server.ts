@@ -60,6 +60,20 @@ function readPortFromArgs(argv: string[]): number {
   return parsed;
 }
 
+/**
+ * Marks the stop before the process ends, so the next start repeats the steps
+ * that were running and does not take them for crashed. The watcher sends
+ * SIGTERM at every edit, and Ctrl+C sends SIGINT. Nothing waits for a handler.
+ */
+function endWithTheSignal(server: WaldeDevServer): void {
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) {
+    process.once(signal, () => {
+      void server.stop();
+      process.kill(process.pid, signal);
+    });
+  }
+}
+
 async function main(): Promise<void> {
   const argv = process.argv.slice(2);
   // The task directories: the canonical tasks one and the legacy APIs one,
@@ -76,6 +90,8 @@ async function main(): Promise<void> {
   const userPoolsDirectory = readDirectoryFromArgs(argv, '--user-pools-dir');
   const localUserPoolRoot = readDirectoryFromArgs(argv, '--local-user-pool-root');
   // The presets directory; `presets` beside the user-pools one when absent.
+  // For the integration tests of this repository, which run a build of the SDK that has no engine yet.
+  const localEngineFile = readOptionalDirectoryFromArgs(argv, '--local-engine-file') ?? undefined;
   const presetsDirectory = readOptionalDirectoryFromArgs(argv, '--presets-dir') ?? undefined;
   const environmentFile = readDirectoryFromArgs(argv, '--env-file');
   const port = readPortFromArgs(argv);
@@ -97,10 +113,12 @@ async function main(): Promise<void> {
           userPoolsDirectory,
           localUserPoolRoot,
           ...(presetsDirectory === undefined ? {} : { presetsDirectory }),
+          ...(localEngineFile === undefined ? {} : { localEngineFile }),
           environmentFile,
           port,
         },
   );
+  endWithTheSignal(server);
   await server.start();
   console.log(`Walde API server listening on http://localhost:${port}`);
 }

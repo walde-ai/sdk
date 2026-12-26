@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -9,6 +8,7 @@ import { WaldeDevServer } from '../walde-dev-server';
 import { buildLocalApplicationEventEnvelope, buildLocalEventDeliveryRecord, localEventQueueArn, LOCAL_SITE_ID } from '../local-trigger-record';
 import { taskLambdaHash8 } from '@/sdk/infra/adapters/task-lambda-name';
 import { EVENT_ENVELOPE_VERSION, SITE_TARGET_PREFIX } from '@/sdk/domain/entities/walde-cloud-event';
+import { freePort } from './free-port';
 
 /** The SDK's public entry, by absolute path: a task file outside the package imports it from here. */
 const SDK_ENTRY = path.resolve(__dirname, '../../../../node.ts');
@@ -177,6 +177,20 @@ export class SubmitLead extends WaldeApi<{ email: string }, { published: boolean
     expect(lines.some((line) => line.startsWith(`[event] lead.created -> sync-crm/on-lead succeeded (`))).toBe(true);
   });
 
+  it('delivers an event to a job as to any other subscriber', async () => {
+    write('tasks/sync-crm.ts', SYNC_CRM
+      .replace(/__LOG__/g, path.join(root, 'ran/sync-crm.log'))
+      .replace(HEADER, `${HEADER}\nimport { WaldeRuntime } from '${SDK_ENTRY}';`)
+      .replace('  readonly inputSchema', "  readonly runtime = WaldeRuntime.job({ size: 'c1.medium', timeout: '1h' });\n  readonly inputSchema"));
+    await start().start();
+
+    const { status, document } = await emit('lead.created', JSON.stringify({ leadId: 'l-1' }));
+
+    expect(status).toBe(200);
+    expect(document).toMatchObject({ delivered: [{ task: 'sync-crm', outcome: { kind: 'succeeded' } }] });
+    expect(ran()).toEqual([expect.objectContaining({ leadId: 'l-1', triggerId: 'on-lead', delivery: 1, task: 'sync-crm' })]);
+  });
+
   it('relays an event a handler publishes in process to the subscribed tasks, and the publish succeeds whatever a subscriber does', async () => {
     await start().start();
 
@@ -322,18 +336,3 @@ describe('the record of a local event delivery', () => {
     expect(first.target).toBe('site:local-dev-site');
   });
 });
-
-async function freePort(): Promise<number> {
-  return await new Promise<number>((resolve, reject) => {
-    const probe = net.createServer();
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      if (address === null || typeof address === 'string') {
-        probe.close();
-        reject(new Error('Failed to allocate a port'));
-        return;
-      }
-      probe.close(() => resolve(address.port));
-    });
-  });
-}

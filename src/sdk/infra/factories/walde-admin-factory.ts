@@ -1,4 +1,7 @@
+import { HttpSiteAgentsRepository } from '@/sdk/infra/adapters/repositories/http-site-agents-repo';
 import { HttpSiteFeedsRepository } from '@/sdk/infra/adapters/repositories/http-site-feeds-repo';
+import { HttpSiteVersionsRepository } from '@/sdk/infra/adapters/repositories/http-site-versions-repo';
+import { makeCaseChain } from './case-chain-factory';
 import { HttpSiteFilesRepository } from '@/sdk/infra/adapters/repositories/http-site-files-repo';
 import { NodeSiteFileTransfer } from '@/sdk/infra/adapters/files/node-site-file-transfer';
 import { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
@@ -24,6 +27,7 @@ import { HttpSessionContextRepository } from '@/sdk/infra/adapters/repositories/
 import { HttpUsageRepository } from '@/sdk/infra/adapters/repositories/http-usage-repo';
 import { HttpBillingRepository } from '@/sdk/infra/adapters/repositories/http-billing-repo';
 import { HttpOpenItemsRepository } from '@/sdk/infra/adapters/repositories/http-open-items-repo';
+import { HttpInboxNotesRepository } from '@/sdk/infra/adapters/repositories/http-inbox-notes-repo';
 import { HttpGitHubRepository } from '@/sdk/infra/adapters/repositories/http-github-repo';
 import { HttpAutoTopUpRepository } from '@/sdk/infra/adapters/repositories/http-auto-top-up-repo';
 import { HttpBillingStandingRepository } from '@/sdk/infra/adapters/repositories/http-billing-standing-repo';
@@ -89,10 +93,14 @@ export class WaldeAdminFactory {
     const billingStandingRepo = new HttpBillingStandingRepository(apiClient);
     const githubRepo = new HttpGitHubRepository(apiClient);
     const openItemsRepo = new HttpOpenItemsRepository(apiClient);
+    const inboxNotesRepo = new HttpInboxNotesRepository(apiClient);
     const storeAdminRepo = new HttpStoreAdminRepository(apiClient);
     const chartAdminRepo = new HttpChartAdminRepository(apiClient);
     const siteFilesRepo = new HttpSiteFilesRepository(apiClient);
     const siteFeedsRepo = new HttpSiteFeedsRepository(apiClient);
+    const siteAgentsRepo = new HttpSiteAgentsRepository(apiClient);
+    const siteFileTransfer = new NodeSiteFileTransfer();
+    const caseChain = makeCaseChain({ apiClient, disk: siteFileTransfer });
     const ledgerAdminRepo = new HttpLedgerAdminRepository(apiClient);
     const siteEnvironmentRepo = new HttpSiteEnvironmentRepository(apiClient);
     const cloudApiDeploysRepo = new HttpCloudApiDeploysRepository(apiClient);
@@ -156,11 +164,15 @@ export class WaldeAdminFactory {
       billingStandingRepo,
       githubRepo,
       openItemsRepo,
+      inboxNotesRepo,
       storeAdminRepo,
       chartAdminRepo,
       siteFilesRepo,
       siteFeedsRepo,
-      siteFileTransfer: new NodeSiteFileTransfer(),
+      siteAgentsRepo,
+      siteFileTransfer,
+      caseChain,
+      siteVersionsRepo: new HttpSiteVersionsRepository(apiClient),
       ledgerAdminRepo,
       siteEnvironmentRepo,
       cloudApiDeploysRepo,

@@ -49,7 +49,7 @@ function groupBy<T>(items: readonly T[], keyOf: (item: T) => string): Map<string
  */
 export function planSharedLambdas(input: PlanSharedLambdasInput): PlannedSharedLambda[] {
   const sharing = input.tasks
-    .flatMap((task): SharingTask[] => (task.runtime.kind === 'dedicated'
+    .flatMap((task): SharingTask[] => (task.runtime.kind !== 'grouped' && task.runtime.kind !== 'pooled'
       ? []
       : [{ name: task.name, runtime: task.runtime, accessSet: accessSetOf(task) }]))
     .sort((left, right) => compare(left.name, right.name));

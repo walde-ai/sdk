@@ -119,6 +119,41 @@ export class SlowQuote extends WaldeApi<undefined, void> {
     });
   });
 
+  it('fires this.context.signal before the timeout, so a handler that listens still answers', async () => {
+    const sdkEntry = path.resolve(__dirname, '../../../../node.ts');
+    fs.writeFileSync(
+      path.join(rootDir, 'apis', 'polite-quote.ts'),
+      `import { WaldeApi, WaldeInput, WaldeRuntime } from '${sdkEntry}';
+export class PoliteQuote extends WaldeApi<undefined, { stopped: string }> {
+  readonly runtime = WaldeRuntime.dedicated({ timeout: '1s' });
+  readonly inputSchema = WaldeInput.none();
+  async handler(): Promise<{ stopped: string }> {
+    const { signal } = this.context;
+    await new Promise((resolve) => signal.addEventListener('abort', resolve, { once: true }));
+    return { stopped: signal.reason.name };
+  }
+}
+`,
+      'utf8',
+    );
+    const port = await getFreePort();
+    server = new WaldeDevServer({
+      apisDirectory: path.join(rootDir, 'apis'),
+      storesDirectory: path.join(rootDir, 'stores'),
+      localStoreRoot: path.join(rootDir, '.walde/stores'),
+      userPoolsDirectory: path.join(rootDir, 'user-pools'),
+      localUserPoolRoot: path.join(rootDir, '.walde/user-pools'),
+      environmentFile: path.join(rootDir, '.env.local'),
+      port,
+    });
+    await server.start();
+
+    const answer = await fetch(`http://127.0.0.1:${port}/_walde/api/polite-quote`);
+
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ payload: { stopped: 'TimeoutError' } });
+  });
+
   function writeApi(name: string, className: string, members: string[], body = 'return { ok: true };'): void {
     const sdkEntry = path.resolve(__dirname, '../../../../node.ts');
     fs.writeFileSync(path.join(rootDir, 'apis', `${name}.ts`), [
@@ -173,6 +208,39 @@ export class SlowQuote extends WaldeApi<undefined, void> {
     ]);
     const answer = await fetch(`http://127.0.0.1:${started.port}/_walde/api/list-orders`);
     expect(await answer.json()).toMatchObject({ payload: 'WaldeStoreAccessError' });
+  });
+
+  it('names the tasks that share containers, refuses two declarations of a pool, and runs neither in a container', async () => {
+    const sdkEntry = path.resolve(__dirname, '../../../../node.ts');
+    fs.mkdirSync(path.join(rootDir, 'tasks'), { recursive: true });
+    const writeTask = (name: string, className: string, runtime: string): void => fs.writeFileSync(path.join(rootDir, 'tasks', `${name}.ts`), [
+      `import { WaldeInput, WaldeRuntime, WaldeTask } from '${sdkEntry}';`,
+      `export class ${className} extends WaldeTask<undefined, void> {`,
+      '  readonly inputSchema = WaldeInput.none();',
+      '  readonly triggers = [];',
+      `  readonly runtime = ${runtime};`,
+      '  async handler(): Promise<void> {}',
+      '}',
+    ].join('\n'), 'utf8');
+    writeTask('draft-reply', 'DraftReply', "WaldeRuntime.containerPool('shared', { size: 'm1.medium' })");
+    writeTask('sort-message', 'SortMessage', "WaldeRuntime.containerPool('shared', { size: 'm1.medium' })");
+    const poolServer = async (): Promise<WaldeDevServer> => new WaldeDevServer({
+      tasksDirectories: [path.join(rootDir, 'tasks')],
+      storesDirectory: path.join(rootDir, 'stores'),
+      localStoreRoot: path.join(rootDir, '.walde/stores'),
+      userPoolsDirectory: path.join(rootDir, 'user-pools'),
+      localUserPoolRoot: path.join(rootDir, '.walde/user-pools'),
+      environmentFile: path.join(rootDir, '.env.local'),
+      port: await getFreePort(),
+    });
+    server = await poolServer();
+    await server.start();
+    const printed = vi.mocked(console.log).mock.calls.map((call) => String(call[0]));
+    expect(printed.filter((line) => line.startsWith('Local runtime:'))).toEqual(['Local runtime: shared (container pool) lets draft-reply, sort-message share containers once deployed']);
+    expect(printed.filter((line) => line.startsWith('Local task: draft-reply'))).toEqual([expect.stringContaining('has no trigger and runs only as a step of a workflow')]);
+
+    writeTask('sync-crm', 'SyncCrm', "WaldeRuntime.containerPool('shared', { size: 'm1.large' })");
+    await expect((await poolServer()).start()).rejects.toThrow('The runtime "shared" is declared twice with different settings');
   });
 
   it('refuses to start when two tasks declare one runtime with different settings, as the push does', async () => {

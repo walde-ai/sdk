@@ -54,6 +54,14 @@ describe('the access set of a task', () => {
     expect(canonicalAccessSet(accessSetOf({ ...task, connectors: ['b', 'a'] }))).toBe(`${text.slice(0, -1)},"connectors":["a","b"]}`);
   });
 
+  it('joins the grants of several tasks on the cases of the site, in the order of their capabilities', () => {
+    const cases = (...capabilities: string[]) => accessSetOf({ permissions: [{ kind: 'case', name: 'cases', capabilities }] });
+    expect(canonicalAccessSet(mergeAccessSets([cases('runs', 'write'), cases('delete', 'manage'), cases('read')]))).toBe(
+      '{"permissions":[{"kind":"case","name":"cases","capabilities":["read","write","manage","runs","delete"]}]}',
+    );
+    expect(() => cases('purge')).toThrow('does not know the capability "purge" of the grant kind "case"');
+  });
+
   it('refuses a grant kind or a capability it does not know, whose order it could not tell', () => {
     expect(() => accessSetOf({ permissions: [{ kind: 'queue', name: 'jobs', capabilities: ['read'] }] })).toThrow('does not know the grant kind "queue"');
     expect(() => accessSetOf({ permissions: [store('orders', 'drop')] })).toThrow('does not know the capability "drop" of the grant kind "store"');

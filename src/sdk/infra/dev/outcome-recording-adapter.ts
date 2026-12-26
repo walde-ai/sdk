@@ -1,6 +1,7 @@
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
 import type { DefaultTriggerSource } from '@/sdk/infra/runtime/default-invocation-adapter-registry';
 import type { IInvocationAdapter } from '@/sdk/domain/ports/in/invocation-adapter';
+import type { TaskHostContext } from '@/sdk/domain/ports/in/task-host-context';
 
 /**
  * Wraps a queued adapter — a schedule or an event one — for the local
@@ -29,8 +30,8 @@ export class OutcomeRecordingAdapter implements IInvocationAdapter<DefaultTrigge
     return this.inner.canHandle(rawEvent);
   }
 
-  decode(rawEvent: unknown): ReturnType<IInvocationAdapter<DefaultTriggerSource, unknown, unknown>['decode']> {
-    return this.inner.decode(rawEvent);
+  decode(rawEvent: unknown, host?: TaskHostContext): ReturnType<IInvocationAdapter<DefaultTriggerSource, unknown, unknown>['decode']> {
+    return this.inner.decode(rawEvent, host);
   }
 
   async complete(params: Parameters<IInvocationAdapter<DefaultTriggerSource, unknown, unknown>['complete']>[0]): Promise<unknown> {

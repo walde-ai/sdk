@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import { DeployBucketCredentials } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
+import type { CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { DeployBucketS3Uploader, UPLOAD_CONCURRENCY } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
+import type { CompiledWorkflow } from '@/sdk/domain/entities/workflow/compiled-workflow';
 import type { DeployManifest } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import { WaldeSystemError } from '@/sdk/domain/errors';
 
@@ -41,13 +43,13 @@ const CREDENTIALS: DeployBucketCredentials = {
 const GZIP_CREDENTIALS: DeployBucketCredentials = { ...CREDENTIALS, bundleEncodings: ['raw', 'gzip'] };
 
 function bundle(name: string, lambdaName: string): CloudTaskBundle {
-  return { name, lambdaName, hash: `sha256:${name}`, bundle: new TextEncoder().encode(`// ${name}`), sharedLambda: false, sourceFilePaths: [] };
+  return { name, lambdaName, hash: `sha256:${name}`, bundle: new TextEncoder().encode(`// ${name}`), sharedLambda: false, sourceFilePaths: [], builtinImports: [] };
 }
 
 /** A bundle whose bytes compress, as an esbuild output does. */
 function largeBundle(name: string): CloudTaskBundle {
   const code = `// ${name}\n${'module.exports.answer = function answer() { return 42; };\n'.repeat(200)}`;
-  return { name, lambdaName: `site-1-${name}`, hash: `sha256:${name}`, bundle: new TextEncoder().encode(code), sharedLambda: false, sourceFilePaths: [] };
+  return { name, lambdaName: `site-1-${name}`, hash: `sha256:${name}`, bundle: new TextEncoder().encode(code), sharedLambda: false, sourceFilePaths: [], builtinImports: [] };
 }
 
 function apiDescriptor(name: string) {
@@ -92,7 +94,7 @@ function manifestOf(puts: CapturedPut[]): DeployManifest {
 }
 
 describe('DeployBucketS3Uploader', () => {
-  it('writes the bundles unchanged and the manifest in the 2026-12-23 shape carrying the feeds and the file stores sorted by name, the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
+  it('writes the bundles unchanged and the current manifest carrying the case categories in the project\'s order, the step contracts, the connectors, the agents, the workflows, the feeds and the file stores sorted by name, the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
     const captured = capturingS3ClientFactory();
     const uploader = new DeployBucketS3Uploader(captured.factory as never);
     const leadSchema = {
@@ -111,6 +113,7 @@ describe('DeployBucketS3Uploader', () => {
       bundles: [bundle('contact-form', 'site-1-1a2b3c4d'), bundle('greet-api', 'site-1-5e6f7a8b')],
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(['contact-form']),
+      caseCategories: ['orders/new', 'orders', 'complaints'],
       charts: [{ name: 'italian-gaap', terminationProtection: true, properties: { version: '2026-12-19', jsonSchema: { type: 'object' }, complete: false } }],
       ledgers: [{ name: 'budget', chart: 'italian-gaap', terminationProtection: false }, { name: 'books', chart: 'italian-gaap', terminationProtection: true }],
       files: [
@@ -132,6 +135,7 @@ describe('DeployBucketS3Uploader', () => {
           exportComplete: false,
         },
       ],
+      connectors: [],
       userPools: [
         {
           name: 'users',
@@ -192,7 +196,10 @@ describe('DeployBucketS3Uploader', () => {
 
     const manifest = manifestOf(captured.puts);
     expect(manifest).toEqual({
-      apiVersion: '2026-12-23',
+      apiVersion: '2027-01-10',
+      agents: [],
+      workflows: [],
+      caseCategories: ['orders/new', 'orders', 'complaints'],
       runtimes: [
         { kind: 'dedicated', tasks: ['contact-form'], memoryMb: 512, timeoutSeconds: 30 },
         { kind: 'dedicated', tasks: ['greet-api'], memoryMb: 1024, timeoutSeconds: 20 },
@@ -217,6 +224,7 @@ describe('DeployBucketS3Uploader', () => {
           schema: leadSchema,
         },
       ],
+      connectors: [],
       userPools: [
         {
           name: 'users',
@@ -253,6 +261,8 @@ describe('DeployBucketS3Uploader', () => {
           ],
           environmentDelivery: 'site',
           triggers: [{ kind: 'http-api', routeName: 'contact-form' }],
+          connectors: [],
+          stepContract: null,
         },
         {
           name: 'greet-api',
@@ -267,6 +277,8 @@ describe('DeployBucketS3Uploader', () => {
           environment: [],
           environmentDelivery: 'declared',
           triggers: [{ kind: 'http-api', routeName: 'greet-api' }],
+          connectors: [],
+          stepContract: null,
         },
       ],
     });
@@ -276,23 +288,136 @@ describe('DeployBucketS3Uploader', () => {
     expect(captured.puts.every((put) => put.Bucket === 'site-1-deploy')).toBe(true);
   });
 
-  it('writes empty feeds, files, ledgers, charts, stores and userPools lists when the project declares none', async () => {
+  it('writes the hash of an agent step beside its name', async () => {
+    const captured = capturingS3ClientFactory();
+    const source = { source: 'step' as const, agent: 'support', profile: 'support-fast', model: 'openai/gpt', noteRecipient: { kind: 'root' as const }, step: { name: 'classify', conversation: { channel: 'whatsapp' as const, recipient: { kind: 'input' as const, field: 'ownerEmail' }, warmSeconds: 300 } } };
+    const upload = (bundles: CloudTaskBundle[]) => new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles, credentials: CREDENTIALS, tasksWithSiteEnvironment: new Set(), stores: [], userPools: [], caseCategories: [],
+      tasks: [{
+        name: 'walde-step-classify', kind: 'agent', triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, environment: [],
+        runtime: { kind: 'job', size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 }, agent: source, connectors: [{ connector: 'stripe', tool: 'refundPayment', limits: [] }],
+      }],
+    });
+    const stepBundle = { ...bundle('walde-step-classify', 'site-1-classify'), agentDefinitionHash: 'sha256:support' };
+    await upload([{ ...stepBundle, stepDefinitionHash: 'sha256:classify' }]);
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.agents).toEqual([{ name: 'support', definitionHash: 'sha256:support' }]);
+    expect(manifest.tasks[0].agent).toEqual({ ...source, step: { ...source.step, definitionHash: 'sha256:classify' } });
+    expect(manifest.tasks[0].connectors).toEqual([{ connector: 'stripe', tool: 'refundPayment', limits: [] }]);
+    await expect(upload([stepBundle])).rejects.toThrow('of an agent step has no definition hash');
+  });
+
+  it('writes each agent once with its definition hash, and what its task runs', async () => {
+    const captured = capturingS3ClientFactory();
+    const agentTask = (profile: string) => ({
+      name: `walde-chat-${profile}`, kind: 'agent' as const, triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, environment: [],
+      runtime: { kind: 'job' as const, size: 'c1.medium' as const, timeoutSeconds: 3600, diskGb: 20 },
+      agent: { source: 'chat' as const, agent: 'support', profile, model: 'openai/gpt', chat: { name: profile, description: 'Helps.', handle: profile } },
+      connectors: [],
+    });
+    const agentBundle = (profile: string) => ({ ...bundle(`walde-chat-${profile}`, `site-1-${profile}`), agentDefinitionHash: 'sha256:support' });
+    const upload = (bundles: CloudTaskBundle[]) => new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles, credentials: CREDENTIALS, tasksWithSiteEnvironment: new Set(), stores: [], userPools: [], caseCategories: ['support'], tasks: [agentTask('day'), agentTask('night')],
+    });
+    await upload([agentBundle('day'), agentBundle('night')]);
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.agents).toEqual([{ name: 'support', definitionHash: 'sha256:support' }]);
+    expect(manifest.caseCategories).toEqual(['support']);
+    expect(manifest.tasks[0]).toMatchObject({ kind: 'agent', environmentDelivery: 'declared', triggers: [], agent: agentTask('day').agent });
+    expect(manifest.runtimes[0]).toEqual({ kind: 'job', tasks: ['walde-chat-day'], size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 });
+    await expect(upload([bundle('walde-chat-day', 'site-1-day')])).rejects.toThrow('has no definition hash');
+  });
+
+  it('writes each connector with its instructions and tools beside the case categories, and a tool as a task without triggers', async () => {
+    const captured = capturingS3ClientFactory();
+    const connector = {
+      name: 'stripe', className: 'Stripe', filePath: '/project/stripe.ts', description: 'Refunds.', instructions: 'Look it up.\n', environment: [],
+      tools: [{
+        key: 'refundPayment', taskName: 'stripe-refund-payment', toolName: 'stripe__refundPayment', description: 'Refunds one.',
+        inputJsonSchema: { type: 'object' }, outputJsonSchema: { type: 'object', properties: {} }, oncePerStep: false, readOnly: false,
+        definitionHash: 'hash', runtime: DEFAULT_RUNTIME,
+      }],
+    };
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [bundle('stripe-refund-payment', 'site-1-5e6f7a8b')],
+      credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
+      stores: [],
+      userPools: [],
+      connectors: [connector],
+      caseCategories: ['refunds'],
+      tasks: [{ name: 'stripe-refund-payment', kind: 'connector-tool', triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, runtime: DEFAULT_RUNTIME }],
+    });
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.connectors).toEqual([{
+      name: 'stripe', description: 'Refunds.', instructions: 'Look it up.\n',
+      tools: [{
+        key: 'refundPayment', task: 'stripe-refund-payment', description: 'Refunds one.',
+        inputSchema: { type: 'object' }, outputSchema: { type: 'object', properties: {} }, oncePerStep: false, readOnly: false, definitionHash: 'hash',
+      }],
+    }]);
+    expect(manifest.caseCategories).toEqual(['refunds']);
+    expect(manifest.tasks[0]).toMatchObject({ kind: 'connector-tool', triggers: [], connectors: [], environmentDelivery: 'declared', stepContract: null });
+  });
+
+  it('writes the compiled workflows as they are, sorted by name, and a task of theirs without a trigger', async () => {
+    const captured = capturingS3ClientFactory();
+    const workflowNamed = (name: string): CompiledWorkflow => ({
+      apiVersion: '2026-12-26',
+      name,
+      upgradePolicy: 'PINNED',
+      defaultCategory: null,
+      stateSchema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] },
+      startStep: 'classify',
+      steps: [{
+        key: 'classify',
+        kind: 'task',
+        task: { name: 'classify' },
+        reads: [{ field: 'message', required: true, source: 'state' }],
+        writes: [],
+        forEach: null,
+        routes: [{ on: 'success', when: { kind: 'always' }, target: { kind: 'end' } }],
+      }],
+    });
+
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [bundle('classify', 'site-1-5e6f7a8b')],
+      credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
+      stores: [],
+      userPools: [],
+      tasks: [{ name: 'classify', kind: 'task', triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, runtime: DEFAULT_RUNTIME }],
+      workflows: [workflowNamed('triage'), workflowNamed('handle-request')],
+    });
+
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.workflows).toEqual([workflowNamed('handle-request'), workflowNamed('triage')]);
+    expect(manifest.tasks[0].triggers).toEqual([]);
+  });
+
+  it('writes empty case categories, agents, workflows, feeds, files, ledgers, charts, stores and userPools lists when the project declares none', async () => {
     const captured = capturingS3ClientFactory();
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles: [bundle('greet-api', 'site-1-5e6f7a8b')],
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
       stores: [],
       userPools: [],
       tasks: [{ name: 'greet-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'greet-api' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, runtime: DEFAULT_RUNTIME }],
     });
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2026-12-23');
+    expect(manifest.apiVersion).toBe('2027-01-10');
+    expect(manifest.agents).toEqual([]);
+    expect(manifest.workflows).toEqual([]);
+    expect(manifest.caseCategories).toEqual([]);
     expect(manifest.files).toEqual([]);
     expect(manifest.feeds).toEqual([]);
     expect(manifest.charts).toEqual([]);
     expect(manifest.ledgers).toEqual([]);
     expect(manifest.stores).toEqual([]);
+    expect(manifest.connectors).toEqual([]);
     expect(manifest.userPools).toEqual([]);
     expect(manifest.tasks).toEqual([
       {
@@ -305,7 +430,30 @@ describe('DeployBucketS3Uploader', () => {
         environment: [],
         environmentDelivery: 'declared',
         triggers: [{ kind: 'http-api', routeName: 'greet-api' }],
+        connectors: [],
+        stepContract: null,
       },
+    ]);
+  });
+
+  it('writes the step contract that the SDK of the project reports, one this SDK does not know included', async () => {
+    const captured = capturingS3ClientFactory();
+    const reporting = (name: string, stepContract: string | null | undefined): CloudTaskDescriptor => ({
+      ...apiDescriptor(name), ...(stepContract === undefined ? {} : { stepContract }),
+    });
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [bundle('with-output', 'site-1-1'), bundle('without', 'site-1-2'), bundle('from-an-older-sdk', 'site-1-3'), bundle('from-a-newer-sdk', 'site-1-4')],
+      credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
+      stores: [],
+      userPools: [],
+      tasks: [
+        reporting('with-output', '2026-12-23'), reporting('without', null), reporting('from-an-older-sdk', undefined), reporting('from-a-newer-sdk', '2027-06-01'),
+      ],
+      caseCategories: [],
+    });
+    expect(manifestOf(captured.puts).tasks.map(({ name, stepContract }) => [name, stepContract])).toEqual([
+      ['with-output', '2026-12-23'], ['without', null], ['from-an-older-sdk', null], ['from-a-newer-sdk', '2027-06-01'],
     ]);
   });
 
@@ -315,6 +463,7 @@ describe('DeployBucketS3Uploader', () => {
       bundles: [bundle('orphan-api', 'site-1-00000000')],
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
       stores: [],
       userPools: [],
       tasks: [],
@@ -331,6 +480,7 @@ describe('DeployBucketS3Uploader', () => {
       bundles,
       credentials: GZIP_CREDENTIALS,
       tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
       stores: [],
       userPools: [],
       tasks: [apiDescriptor('contact-form'), apiDescriptor('greet-api')],
@@ -358,6 +508,7 @@ describe('DeployBucketS3Uploader', () => {
       bundles,
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
       stores: [],
       userPools: [],
       tasks: [apiDescriptor('contact-form')],
@@ -377,6 +528,7 @@ describe('DeployBucketS3Uploader', () => {
       // is the order the uploader takes the bundles in.
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
       stores: [],
       userPools: [],
       tasks: names.map((name) => apiDescriptor(name)),
@@ -406,6 +558,7 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
       bundles: [bundle('sync-crm', 'site-1-3e4f5a6b')],
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
       stores: [],
       userPools: [],
       tasks: [{
@@ -422,7 +575,7 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
     });
 
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2026-12-23');
+    expect(manifest.apiVersion).toBe('2027-01-10');
     expect(manifest.tasks).toEqual([{
       name: 'sync-crm',
       kind: 'task',
@@ -436,6 +589,8 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
         { kind: 'schedule', id: 'poll', schedule, input },
         { kind: 'event', id: 'on-lead', name: 'lead.created' },
       ],
+      connectors: [],
+      stepContract: null,
     }]);
     expect(captured.puts.map((put) => put.Key)).toEqual(['lambdas/sync-crm/bundle.js', 'deploy-manifest.json']);
   });
@@ -453,6 +608,7 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
       bundles: [shared('get-order'), bundle('health', 'site-1-1a2b3c4d'), shared('list-orders')],
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(),
+      caseCategories: [],
       sharedLambdas: [lambda],
       stores: [],
       userPools: [],
@@ -472,5 +628,44 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
       ['health', 'site-1-1a2b3c4d', 'sha256:health', 'declared'],
       ['list-orders', 'site-1-5f1c9a2e', 'sha256:orders', 'declared'],
     ]);
+  });
+
+  it('writes a job as a runtime of its own kind, with a task that has no trigger', async () => {
+    const captured = capturingS3ClientFactory();
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [bundle('export-orders')],
+      credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
+      stores: [],
+      userPools: [],
+      caseCategories: [],
+      tasks: [{ ...apiDescriptor('export-orders'), kind: 'task', triggers: [], runtime: { kind: 'job', size: 'm1.large', timeoutSeconds: 7_200, diskGb: 50 } }],
+    });
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.runtimes).toEqual([{ kind: 'job', tasks: ['export-orders'], size: 'm1.large', timeoutSeconds: 7_200, diskGb: 50 }]);
+    expect(manifest.tasks).toMatchObject([{ name: 'export-orders', kind: 'task', triggers: [] }]);
+  });
+
+  it('writes one runtime for each group of a container pool, whose tasks keep their own bundles', async () => {
+    const captured = capturingS3ClientFactory();
+    const settings = { size: 'm1.medium' as const, timeoutSeconds: 3_600, diskGb: 20, runsPerContainer: 20, maxContainers: 5, minWarm: 0, idleTimeoutSeconds: 600 };
+    const runtime = { kind: 'container-pool' as const, name: 'shared', ...settings };
+    const group = (accessSetHash: string, tasks: string[]) => ({ pool: 'shared', ...settings, accessSetHash, accessSet: { permissions: [], secrets: [], connectors: [] }, tasks });
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [bundle('draft-reply'), bundle('sort-message'), bundle('sync-crm')],
+      credentials: CREDENTIALS,
+      tasksWithSiteEnvironment: new Set(),
+      containerPools: [group('a'.repeat(64), ['draft-reply', 'sort-message']), group('b'.repeat(64), ['sync-crm'])],
+      caseCategories: [],
+      stores: [],
+      userPools: [],
+      tasks: ['draft-reply', 'sort-message', 'sync-crm'].map((name) => ({ ...apiDescriptor(name), kind: 'task' as const, triggers: [], runtime })),
+    });
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.runtimes).toEqual([
+      { kind: 'container-pool', name: 'shared', accessSetHash: 'a'.repeat(64), tasks: ['draft-reply', 'sort-message'], ...settings },
+      { kind: 'container-pool', name: 'shared', accessSetHash: 'b'.repeat(64), tasks: ['sync-crm'], ...settings },
+    ]);
+    expect(captured.puts.map((put) => put.Key)).toEqual(expect.arrayContaining(['lambdas/draft-reply/bundle.js', 'lambdas/sort-message/bundle.js', 'lambdas/sync-crm/bundle.js']));
   });
 });

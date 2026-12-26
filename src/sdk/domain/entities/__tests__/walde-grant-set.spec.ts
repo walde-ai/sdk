@@ -3,6 +3,7 @@ import { z } from 'zod';
 
 
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { WaldeCases } from '../grant/case-grant';
 import { WaldeGrant } from '../grant/walde-grant';
 import { WaldeGrantSet } from '../grant/walde-grant-set';
 import { WaldeStore } from '../store';
@@ -161,5 +162,22 @@ describe('WaldeGrantSet.fromPermissions', () => {
     expect(set.covers(OrderStatus, 'publish')).toBe(true);
     expect(set.entries()).toEqual([{ kind: 'feed', name: 'order-status', capabilities: ['publish'] }]);
     expect(() => WaldeGrantSet.fromPermissions([OrderStatus.grant()], 'ShipOrder')).toThrow(WaldeConfigurationError);
+  });
+
+  it('joins the grants on the cases of the site into one entry, in the order of their capabilities', () => {
+    const grant = WaldeCases.grant().runs().read().read();
+    expect(grant.capabilities).toEqual(['read', 'runs']);
+    expect(Object.isFrozen(grant)).toBe(true);
+    const set = WaldeGrantSet.fromPermissions([grant, WaldeCases.grant().delete().manage().write()], 'SupportPage');
+    expect(set.entries()).toEqual([{ kind: 'case', name: 'cases', capabilities: ['read', 'write', 'manage', 'runs', 'delete'] }]);
+    expect(set.covers(WaldeCases, 'manage')).toBe(true);
+  });
+
+  it('refuses a grant on the cases without a capability, and one on a subclass, which is no other set of cases', () => {
+    expect(() => WaldeGrantSet.fromPermissions([WaldeCases.grant()], 'SupportPage')).toThrow(
+      'declares an empty grant: WaldeCases.grant() lists no capability; add .read(), .write(), .manage(), .runs(), .delete().',
+    );
+    class OrderCases extends WaldeCases {}
+    expect(WaldeGrantSet.fromPermissions([OrderCases.grant().read()], 'SupportPage').covers(OrderCases, 'read')).toBe(false);
   });
 });

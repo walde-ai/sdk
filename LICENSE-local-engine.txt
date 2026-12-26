@@ -1,0 +1,87 @@
+WALDE LOCAL ENGINE LICENCE
+Version 1, 25 December 2026
+
+Copyright (c) 2026 Accelerates Information Technology Limited ("we", "us").
+All rights reserved, except as this licence grants.
+
+1. What this licence covers
+
+This licence covers the files in the folder dist/local-engine/ of the npm
+package @walde.ai/sdk (the "Engine"). It does not cover the other files of that
+package, which are under the MIT License in the file LICENSE.
+
+The Engine contains open-source components of third parties. They stay under
+their own licences, which local-engine-notices.txt reproduces. Nothing in this
+licence limits the rights those licences give you.
+
+2. What you may do
+
+Subject to this licence, we grant you a free, non-exclusive, non-transferable
+and worldwide licence to:
+
+a) install and run the Engine, on any number of machines, to develop, test and
+   demonstrate projects that are made for the Walde platform, including in
+   automated tests and builds;
+b) make the copies this needs, including backups and the copies in caches,
+   container images and internal package mirrors.
+
+You may let your employees and contractors do the same on your behalf. You are
+responsible for their compliance with this licence.
+
+What you build with the Engine is yours. We claim no right in your projects, or
+in the data and files that the Engine writes when you run them.
+
+3. What you may not do
+
+Except where section 2, a licence of a third party or a law that cannot be
+excluded by agreement allows it, you may not:
+
+a) distribute, publish, sell, rent, lend or sublicense the Engine, on its own or
+   as part of another product. A project may name @walde.ai/sdk as a dependency,
+   so that its users obtain the package from the npm registry themselves;
+b) modify the Engine or make derivative works of it;
+c) use the Engine to run workflows or cases in production, or to offer them to
+   others as a service;
+d) use the Engine to build a product or service that competes with the Walde
+   platform;
+e) reverse engineer, decompile or disassemble the Engine;
+f) remove or change a copyright notice or a licence notice in the Engine.
+
+Reading the files to find a fault in your own project, or to report a security
+problem to us, is allowed.
+
+4. Ownership
+
+The Engine is licensed, not sold. We and our licensors keep every right that
+this licence does not expressly grant. It grants no right to use our names,
+logos or trademarks.
+
+5. End of the licence
+
+This licence ends automatically if you breach it and do not cure the breach
+within 30 days after you learn of it. When it ends, you stop using the Engine
+and delete your copies of it. Sections 4, 6 and 7 continue to apply.
+
+A later version of @walde.ai/sdk may contain the Engine under another licence.
+That does not change the licence of a version you already have.
+
+6. No warranty
+
+THE ENGINE IS PROVIDED "AS IS" AND FREE OF CHARGE. TO THE EXTENT THE LAW ALLOWS,
+WE GIVE NO WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. THE
+ENGINE IMITATES THE WALDE PLATFORM ON YOUR MACHINE, AND ITS BEHAVIOUR CAN DIFFER
+FROM THAT OF THE PLATFORM.
+
+7. Liability
+
+TO THE EXTENT THE LAW ALLOWS, WE ARE NOT LIABLE FOR ANY CLAIM, DAMAGE OR LOSS
+THAT ARISES FROM THE ENGINE, FROM ITS USE OR FROM THIS LICENCE. NOTHING IN THIS
+LICENCE EXCLUDES OR LIMITS A LIABILITY THAT CANNOT BE EXCLUDED OR LIMITED BY LAW,
+OR A RIGHT THAT YOU HAVE AS A CONSUMER AND THAT CANNOT BE WAIVED.
+
+8. Other terms
+
+This licence covers the use of the Engine on your side. The use of the Walde
+platform is under its own terms, https://walde.ai/terms. If a part of this
+licence cannot be enforced, the rest stays in force.

@@ -78,8 +78,13 @@ export { WaldeRawRequest } from './domain/entities/raw-request';
 // Where a task runs: `readonly runtime = WaldeRuntime.dedicated({ memory: 1024, timeout: '5m' })`.
 export { WaldeRuntime, RUNTIME_BRAND } from './domain/entities/task-runtime-declaration';
 export type {
+  WaldeContainerPoolOptions,
+  WaldeContainerPoolRuntime,
+  WaldeContainerSize,
   WaldeDedicatedRuntime,
   WaldeDedicatedRuntimeOptions,
+  WaldeJobRuntime,
+  WaldeJobRuntimeOptions,
   WaldeGroupedRuntime,
   WaldePooledRuntime,
   WaldeSharedRuntimeOptions,
@@ -94,6 +99,9 @@ export type {
   TaskTrigger,
   WaldeScheduleTrigger,
   WaldeEventTrigger,
+  WaldeWhatsAppTrigger,
+  WaldeConversationOptions,
+  WaldeConversationTrigger,
   WaldeScheduleValue,
 } from './domain/entities/task-trigger';
 export type {
@@ -138,6 +146,7 @@ export type {
   HttpApiTriggerSource,
   ScheduleTriggerSource,
   EventTriggerSource,
+  WorkflowStepTriggerSource,
   TaskInvocationEvent,
   TaskInvocation,
 } from './domain/entities/task-invocation';
@@ -151,6 +160,7 @@ export type {
   TaskContext,
   ApiTaskContext,
 } from './domain/entities/task-context';
+export type { NewTaskCaseFile, TaskCase, TaskCaseFile } from './domain/entities/task-case';
 export { InvocationAdapterRegistry } from './domain/entities/invocation-adapter-registry';
 export type {
   IInvocationAdapter,
@@ -188,7 +198,7 @@ export { WaldeCloudApiError } from './domain/errors/walde-cloud-api-error';
 export type { WaldeCloudApiErrorDetails } from './domain/errors/walde-cloud-api-error';
 export { UNCONFIRMED_DEPLOY_WARNING } from './domain/interactors/cloud/push-cloud-tasks';
 export type { WaldeCloudDeployErrorDetails, WaldeCloudDeployOutcome } from './domain/errors/walde-cloud-deploy-error';
-export type { CloudDeployTriggerSummaryRow, CloudSharedLambda } from './domain/entities/cloud-deploy-result';
+export type { CloudContainerPoolGroup, CloudDeployTriggerSummaryRow, CloudDeployWorkflowTriggerSummaryRow, CloudSharedLambda } from './domain/entities/cloud-deploy-result';
 export { renderCloudApiCustomPaths } from './domain/entities/cloud-api-custom-path';
 export type { CloudApiCustomPath } from './domain/entities/cloud-api-custom-path';
 
@@ -488,6 +498,91 @@ export { modelTextOf, toolOutcomeDocumentOf } from './domain/entities/tool-outco
 export type { ToolOutcome, ToolOutcomeDocument } from './domain/entities/tool-outcome';
 export type { IToolContextProvider } from './domain/ports/out/tool-context-provider';
 export { readToolsModule } from './domain/interactors/cloud/read-tools-module';
+// Agents: an agent and its profiles are classes extending `WaldeAgent` and
+// `WaldeAgentProfile` under dev/cloud/src/agents. `readAgentsModule` is what
+// the push's generated entry calls for the whole directory.
+export { WaldeAgent, isWaldeAgentClass } from './domain/entities/agent';
+export type { WaldeAgentClass } from './domain/entities/agent';
+export { WaldeAgentProfile, isWaldeAgentProfileClass } from './domain/entities/agent-profile';
+export type { WaldeAgentChat, WaldeAgentProfileClass } from './domain/entities/agent-profile';
+export type { AgentChatDefinition, AgentDefinition, AgentProfileDefinition, AgentSkill } from './domain/entities/agent-definition';
+export { AgentDefinitionReader, MAX_AGENT_INSTRUCTIONS_LENGTH } from './domain/entities/agent-definition-reader';
+export type { AgentSources, NamedSkillClass } from './domain/entities/agent-definition-reader';
+export { MAX_AGENT_GOAL_LENGTH, MAX_AGENT_MODEL_LENGTH, MAX_AGENT_STEP_INPUT_LENGTH, MAX_CHAT_DESCRIPTION_LENGTH, MAX_CHAT_NAME_LENGTH } from './domain/entities/agent-limits';
+export { AgentProfileDefinitionReader } from './domain/entities/agent-profile-definition-reader';
+export type { AgentProfileSources } from './domain/entities/agent-profile-definition-reader';
+export { composeAgent } from './domain/entities/composed-agent';
+export type { AgentStepTools, AgentToolSource, ComposedAgent, ComposedAgentTool } from './domain/entities/composed-agent';
+// Agent steps: a goal for an agent with the shape of its result, a class extending `WaldeAgentStep` under dev/cloud/src/steps.
+export { WaldeAgentStep, isWaldeAgentStepClass } from './domain/entities/agent-step';
+export type { WaldeAgentStepClass } from './domain/entities/agent-step';
+export type { AgentStepDefinition } from './domain/entities/agent-step-definition';
+export { AgentStepDefinitionReader } from './domain/entities/agent-step-definition-reader';
+export type { AgentStepSources } from './domain/entities/agent-step-definition-reader';
+export { readStepsModule } from './domain/interactors/cloud/read-steps-module';
+export { composeGoalMessage } from './domain/entities/goal-message';
+export { RESERVED_AGENT_HANDLE, agentDisplayNameOf, agentHandleOf } from './domain/entities/agent-handle';
+export { AGENT_TASK_KIND, RESERVED_TASK_NAME_PREFIXES, chatTaskNameOf, stepTaskNameOf } from './domain/entities/agent-task-name';
+export { readAgentsModule } from './domain/interactors/cloud/read-agents-module';
+// Workflows: a workflow is a class extending `WaldeWorkflow` under
+// dev/cloud/src/workflows, whose steps run the project's tasks.
+// `readWorkflowModule` is what the push's generated entry calls.
+export { readWorkflowModule } from './domain/interactors/cloud/read-workflow-module';
+export { WaldeStep } from './domain/entities/workflow/walde-step';
+export type {
+  WaldeForEachStep, WaldeStepClass, WaldeStepCollection, WaldeStepDeclaration, WaldeStepLoop, WaldeStepOptions, WaldeWait, WaldeWaitStep, WaldeWaitStepOptions, WaldeWorkflowStep,
+  WorkflowListCallback, WorkflowTimeCallback,
+} from './domain/entities/workflow/walde-step';
+// Callback steps: a class extending `WaldeCallbackStep` under
+// dev/cloud/src/steps asks another system, whose answer is its output.
+export { WaldeCallbackStep, isWaldeCallbackStepClass } from './domain/entities/workflow/walde-callback-step';
+export type { WaldeCallbackStepClass } from './domain/entities/workflow/walde-callback-step';
+export type { WaldeCompletionToken } from './domain/entities/workflow/completion-token';
+// Human steps: a class extending `WaldeHumanStep` under dev/cloud/src/steps
+// asks a Walde user on WhatsApp, whose reply is its output.
+export { WaldeHumanStep, isWaldeHumanStepClass } from './domain/entities/workflow/walde-human-step';
+export type { WaldeHumanQuestion, WaldeHumanRecipient, WaldeHumanReplyPart, WaldeHumanStepClass } from './domain/entities/workflow/walde-human-step';
+export { Retry } from './domain/entities/workflow/retry';
+export type { RetryPolicy } from './domain/entities/workflow/retry';
+export { WaldeTransition } from './domain/entities/workflow/walde-transition';
+export type { WaldeAnyStepOrigin, WaldeTransitionOrigin, WaldeTransitionRow, WaldeTransitionTargets } from './domain/entities/workflow/walde-transition';
+export type { WaldeCaseOpening } from './domain/entities/workflow/walde-case-opening';
+export { WaldeWorkflow } from './domain/entities/workflow/walde-workflow';
+export type { WaldeWorkflowClass, WaldeWorkflowTrigger, WorkflowUpgradePolicy } from './domain/entities/workflow/walde-workflow';
+export { WaldeWorkflowVersion } from './domain/entities/workflow/walde-workflow-version';
+export type { WaldeWorkflowVersionClass, WaldeWorkflowVersionState } from './domain/entities/workflow/walde-workflow-version';
+export type { WaldeWorkflowVersionChain, WaldeWorkflowVersionsFactory } from './domain/entities/workflow/workflow-version-chain';
+export type { WaldeConversationFile, WaldeConversationRequest } from './domain/entities/workflow/conversation-request';
+export type { WaldeWhatsAppFile, WaldeWhatsAppMessage } from './domain/entities/workflow/whatsapp-message';
+export type { WorkflowCondition, WorkflowConditionNode, WorkflowStateReference } from './domain/entities/workflow/workflow-condition';
+// Case categories: the paths a project files its cases under, one class
+// extending `WaldeCaseCategories` in dev/cloud/src/cases/categories.ts.
+// `readCaseCategoriesModule` is what the push's generated entry calls.
+export { readCaseCategoriesModule } from './domain/interactors/cloud/read-case-categories-module';
+export { WaldeCaseCategories } from './domain/entities/case/case-categories';
+export type { WaldeCaseCategoriesClass } from './domain/entities/case/case-categories';
+export type { WaldeCaseCategoriesRegistry, WaldeCaseCategory } from './domain/entities/case/case-categories-registry';
+// Cases in cloud code (#2074): a task declares `WaldeCases.grant()` in its
+// `permissions` and works through `this.cloud().cases()` and `.case(...)`.
+export { WaldeCases } from './domain/entities/grant/case-grant';
+export type { WaldeCaseCapability, WaldeCaseGrant } from './domain/entities/grant/case-grant';
+export type { WaldeCloudCase, WaldeCloudCaseRequester } from './domain/entities/grant/walde-cloud-case';
+export type { WaldeGrantedCase, WaldeGrantedCases } from './domain/entities/grant/walde-cloud-types';
+export type {
+  CaseChangeOptions,
+  CloudCaseFileParams,
+  CloudCaseListParams,
+  CloudStartExecutionOnNewCaseParams,
+  WaldeCaseResolvable,
+  WaldeCloudCaseOperations,
+  WaldeCloudCasesOperations,
+} from './domain/ports/in/cloud-case-operations';
+export type { CasePoolUser, CloudCaseUser, SignedInCaseUser } from './domain/entities/case/signed-in-case-user';
+export type { AttachedCaseFile, CaseReference, PostedCaseComment, StartedTaskExecution } from './domain/entities/case/task-case-operations';
+export { WaldeCaseAccessError } from './domain/errors/walde-case-access-error';
+// The Inbox of the hub: a tool by which an agent leaves notes there.
+export { WaldeInbox } from './domain/entities/inbox';
+export type { WaldeNoteRecipient, WaldePlatformTool } from './domain/entities/inbox';
 // Skills: a skill is a class extending `WaldeSkill` under dev/cloud/src/skills
 // with a `SKILL.md` in the folder beside it.
 export { WaldeSkill, isWaldeSkillClass } from './domain/entities/skill';
@@ -497,6 +592,29 @@ export { SkillDefinitionReader } from './domain/entities/skill-definition-reader
 export type { NamedToolClass, SkillSources } from './domain/entities/skill-definition-reader';
 export { MAX_SKILL_DESCRIPTION_LENGTH, MAX_SKILL_TEXT_LENGTH, parseSkillDocument } from './domain/entities/skill-document';
 export type { SkillDocument } from './domain/entities/skill-document';
+// Connectors: a connector is a class extending `WaldeConnector` under
+// dev/cloud/src/connectors with a `SKILL.md` in the folder beside it. An agent
+// or a step names the tools its runs may call with `use()`.
+export { WaldeConnector, isWaldeConnectorClass, isWaldeConnectorTool } from './domain/entities/connector';
+export type {
+  ConnectorRun,
+  ConnectorToolContext,
+  WaldeAnyConnectorTool,
+  WaldeConnectorClass,
+  WaldeConnectorTool,
+  WaldeConnectorToolDeclaration,
+} from './domain/entities/connector';
+export { ConnectorUse } from './domain/entities/connector-use';
+export { ChannelConnectorUse, WaldeChannelConnector, WaldeHub, WaldeTelegram, WaldeWhatsApp } from './domain/entities/channel-connectors';
+export type { AllowedMessage, ChannelMessageLimits, ConversationChannel, WaldeWhatsAppUseOptions } from './domain/entities/channel-connectors';
+export type { AllowedTool, ConnectorEntry, ConnectorToolKey, ConnectorToolLimits } from './domain/entities/connector-use';
+export { WaldeParam } from './domain/entities/param-limit';
+export type { BoundOperand, LimitOperand, ParamLimit, ParamLimits } from './domain/entities/param-limit';
+export type { ConnectorLimit } from './domain/entities/connector-limit-rules';
+export type { DeclaredLimit } from './domain/entities/declared-limit-rules';
+export type { ConnectorDefinition, ConnectorToolDefinition } from './domain/entities/connector-definition';
+export { ConnectorDefinitionReader } from './domain/entities/connector-definition-reader';
+export { connectorTaskNameOf, connectorToolLabelOf, connectorToolNameOf } from './domain/entities/connector-naming';
 // One side of a schema as JSON Schema, complete (`strict`) or with open parts (`lenient`).
 export { MAX_TOOL_JSON_SCHEMA_BYTES, exportJsonSchema } from './domain/entities/json-schema/export-json-schema';
 export type {
@@ -575,7 +693,8 @@ export type {
   UserPoolGroups,
   UserPoolAttributes,
 } from './domain/entities/user-pool-auth-types';
-export type { WaldeUser, WaldeUserPoolParam } from './domain/entities/auth/walde-user';
+export { WaldeUser } from './domain/entities/auth/walde-user';
+export type { WaldeAllUsers, WaldeRecipient, WaldeRootUser, WaldeUserByEmail, WaldeUserFromInput, WaldeUserPoolParam } from './domain/entities/auth/walde-user';
 export { WaldeAuth } from './domain/entities/auth-rule';
 export type {
   WaldeAuthRule,
@@ -727,6 +846,80 @@ export { SiteFeedsFuture, SiteFeedsListFuture } from './infra/futures/site-feeds
 export type { SiteFeed } from './domain/entities/site-feed';
 export type { ISiteFeedsRepository } from './domain/ports/out/site-feeds-repository';
 export { HttpSiteFeedsRepository } from './infra/adapters/repositories/http-site-feeds-repo';
+// The agents of a site that people can talk with.
+export type { ConversationAgentInfo, ConversationRunInfo } from './domain/entities/conversation-agent';
+export { SiteAgentsFuture, SiteAgentsListFuture, SiteAgentsOfferFuture } from './infra/futures/site-agents-future';
+export type { SiteAgent, SiteAgentsOffer } from './domain/entities/site-agent';
+export type { ISiteAgentsRepository } from './domain/ports/out/site-agents-repository';
+export { HttpSiteAgentsRepository } from './infra/adapters/repositories/http-site-agents-repo';
+// Cases (never mediated): the chains of `site({ id }).cases()` and `.case(...)`, their answers and their refusals.
+export { SiteCasesFuture } from './infra/futures/site-cases-future';
+export { SiteCaseFuture } from './infra/futures/site-case-future';
+export type { CaseChainDependencies } from './infra/futures/site-case-future';
+export { CaseExecutionFuture } from './infra/futures/case-execution-future';
+export { CaseOperationFuture } from './infra/futures/case-operation-future';
+export { WaldeCaseError, CASE_ERROR_REASONS, isWaldeCaseErrorReason } from './domain/errors/walde-case-error';
+export type { WaldeCaseErrorReason } from './domain/errors/walde-case-error';
+export { WaldeWorkflowError, WORKFLOW_ERROR_REASONS, isWaldeWorkflowErrorReason } from './domain/errors/walde-workflow-error';
+export type { WaldeWorkflowErrorReason, WaldeWorkflowIssue } from './domain/errors/walde-workflow-error';
+export type {
+  CaseAssignee,
+  CasePerson,
+  CaseRequester,
+  CaseResolution,
+  CaseStatus,
+  CaseUser,
+  WaldeCase,
+  WaldeCaseWorkflow,
+} from './domain/entities/case/walde-case';
+export type { CaseAuthor, CaseChannel, WaldeCaseEvent } from './domain/entities/case/walde-case-event';
+export type { CaseFileSource, DownloadedCaseFile, OpenedCaseFile, WaldeCaseFile } from './domain/entities/case/walde-case-file';
+export type {
+  CaseConnectorCallReference,
+  WaldeCaseConnectorCall,
+  WaldeCaseConnectorCallDetails,
+  WaldeCaseConnectorCallOutcome,
+  WaldeCaseConnectorCallText,
+} from './domain/entities/case/walde-case-connector-call';
+export type { WaldeCaseTranscriptEntry, WaldeCaseTranscriptPage } from './domain/entities/case/walde-case-transcript';
+export type {
+  CaseRunOperation,
+  WaldeCaseAttempt,
+  WaldeCaseCost,
+  WaldeCaseDroppedPost,
+  WaldeCaseExecution,
+  WaldeCaseQuestion,
+  WaldeCaseRequest,
+  WaldeCaseState,
+  WaldeCaseTransition,
+} from './domain/entities/case/walde-case-execution';
+export type { WaldeCaseEventPage, WaldeCasePage } from './domain/entities/case/walde-case-page';
+export type { CaseParams } from './domain/entities/case/case-address';
+export type { StartedExecution, StartExecutionOnNewCaseParams, StartExecutionParams } from './domain/entities/case/started-execution';
+export type { CustomerDeletionParams, StartedCustomerDeletion, WaldeCustomerDeletion } from './domain/entities/case/customer-deletion';
+export type {
+  CaseCommentParams,
+  CaseDetailChange,
+  CaseEventsParams,
+  CaseListParams,
+  CaseMoveParams,
+  CasePageParams,
+  CasePauseParams,
+  CasePayloadParams,
+  CaseTranscriptParams,
+  CaseResolutionParams,
+  CaseRestoreParams,
+  CaseRunParams,
+  CaseStatusParams,
+} from './domain/entities/case/case-operations';
+export type { BlockedExecution, BlockedExecutionsParams, CaseOfExecution, ReleaseBlockedParams, ReleasedExecution } from './domain/entities/case/blocked-execution';
+// The versions of the tasks and agents of a site, and the block of one.
+export { SiteCloudVersionsFuture } from './infra/futures/site-cloud-versions-future';
+export type { SiteVersion, SiteVersionBlock, SiteVersionBlockParams, SiteVersionListParams, SiteVersionRef } from './domain/entities/case/site-version';
+export type { SiteVersionsRepository } from './domain/ports/out/site-versions-repository';
+export { HttpSiteVersionsRepository } from './infra/adapters/repositories/http-site-versions-repo';
+export type { CaseAdminRepository } from './domain/ports/out/case-admin-repository';
+export { HttpCaseAdminRepository } from './infra/adapters/repositories/http-case-admin-repo';
 export {
   SiteChartsFuture,
   SiteChartFuture,
@@ -779,7 +972,7 @@ export { Estimate, EstimateEvent } from './domain/entities/estimate';
 export type { EstimateEnvelope, EstimateState, EstimateCadence, EstimateRiskLevel, EstimateInclusion, EstimateComment, EstimateEditPayload, EstimateCommentAddPayload, EstimateEventType, EstimateRequirementEntry, EstimateScopeModule, EstimateModuleRisk, EstimateLifecyclePhase, EstimateFinancialLine } from './domain/entities/estimate';
 export type { Share, ShareCreationResult, ShareResourceType, ShareAuthor } from './domain/entities/share';
 export { SharesFuture, CreateShareFuture, GetShareFuture, RevokeShareFuture } from './infra/futures/shares-future';
-export type { TenantProfile, UserProfile, SessionContext, ProfileOperationAuthor } from './domain/entities/profile';
+export type { TenantProfile, UserProfile, SessionContext, BusinessAgentEntry, ConversationWorkflowEntry, ProfileOperationAuthor } from './domain/entities/profile';
 export { TenantFuture, TenantUserFuture } from './infra/futures/tenant-future';
 export { TenantProfileFuture, GetTenantProfileFuture, SetTenantProfileFuture } from './infra/futures/tenant-profile-future';
 export { UserProfileFuture, GetUserProfileFuture, SetUserProfileFuture } from './infra/futures/user-profile-future';
@@ -1002,6 +1195,7 @@ export type {
   BillingInvoicesPage,
   BillingInvoicesInput,
 } from './domain/entities/billing';
+export { WaldeWorkflowRequestError } from './domain/errors/walde-workflow-request-error';
 export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './domain/errors/walde-billing-error';
 export type { WaldeBillingErrorReason } from './domain/errors/walde-billing-error';
 export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './infra/futures/billing-params';
@@ -1032,6 +1226,11 @@ export { HttpBillingStandingRepository } from './infra/adapters/repositories/htt
 
 // Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
 export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './domain/entities/open-item';
+
+// The Inbox — admin.inbox() and the pages of admin.chats({ limit, cursor, query }); never mediated
+export type { InboxNote, InboxNoteDetail, InboxNotesPage } from './domain/entities/inbox-note';
+export type { ChatsPage } from './domain/entities/chats-page';
+export type { ListPageInput } from './domain/entities/list-page';
 export { OpenItemsFuture, OpenItemsListFuture } from './infra/futures/open-items-future';
 export type { OpenItemsRepository } from './domain/ports/out/open-items-repository';
 export { HttpOpenItemsRepository } from './infra/adapters/repositories/http-open-items-repo';

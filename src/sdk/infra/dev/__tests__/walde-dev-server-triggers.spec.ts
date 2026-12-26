@@ -1,5 +1,4 @@
 import * as fs from 'fs';
-import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -10,6 +9,7 @@ import { buildLocalScheduleTickRecord, LOCAL_SITE_ID, localScheduleQueueArn } fr
 import { taskLambdaHash8 } from '@/sdk/infra/adapters/task-lambda-name';
 import { triggerOutcomeDocumentOf, triggerRunExitCodeOf } from '@/sdk/domain/entities/trigger-run';
 import { EVENT_ENVELOPE_VERSION, SCHEDULE_TICK_OP } from '@/sdk/domain/entities/walde-cloud-event';
+import { freePort } from './free-port';
 
 /** The SDK's public entry, by absolute path: a task file outside the package imports it from here. */
 const SDK_ENTRY = path.resolve(__dirname, '../../../../node.ts');
@@ -217,6 +217,34 @@ export class __CLASS__ extends WaldeTask<undefined, void, ScheduleTriggerSource>
     expect(lines).toContain('Local trigger run: import-prices/nightly (schedule): failed: Task timed out after 1 second; the handler may still be running');
   });
 
+  it('runs a job in its own process, with its timeout, and mounts none without a trigger', async () => {
+    const job = (input: { readonly triggers: string; readonly body: string }): string => `
+import { WaldeRuntime } from '${SDK_ENTRY}';
+export class __CLASS__ extends WaldeTask<undefined, void, ScheduleTriggerSource> {
+  readonly runtime = WaldeRuntime.job({ size: 'c1.medium', timeout: '1s' });
+  readonly inputSchema = WaldeInput.none();
+  readonly triggers = [${input.triggers}];
+  async handler(): Promise<void> {
+    ${input.body}
+  }
+}`;
+    const nightly = `WaldeTrigger.schedule('nightly', WaldeSchedule.daily().at('02:00').inTimeZone('Europe/Rome'))`;
+    writeTask('export-orders', 'ExportOrders', job({
+      triggers: nightly,
+      body: `fs.mkdirSync(path.dirname('__LOG__'), { recursive: true }); fs.appendFileSync('__LOG__', String(this.context.event.source.delivery));`,
+    }));
+    writeTask('endless-export', 'EndlessExport', job({ triggers: nightly, body: 'await new Promise(() => undefined);' }));
+    writeTask('resize-images', 'ResizeImages', job({ triggers: '', body: '' }));
+    await start().start();
+
+    expect(lines).toContain('Local trigger: export-orders/nightly  schedule  every day at 02:00 Europe/Rome  (run: walde task run export-orders --trigger nightly)');
+    expect(lines.filter((line) => line.startsWith('Local job: '))).toEqual([expect.stringContaining('Local job: resize-images has no trigger and runs only as a step of a workflow')]);
+    expect((await post('export-orders', 'nightly')).document.outcome).toEqual({ kind: 'succeeded', durationMs: expect.any(Number) });
+    expect(fs.readFileSync(path.join(root, 'ran/export-orders.log'), 'utf8')).toBe('1');
+    expect((await post('endless-export', 'nightly')).document.outcome).toMatchObject({ kind: 'failed', message: 'Task timed out after 1 second; the handler may still be running' });
+    expect((await post('resize-images', 'nightly')).status).toBe(404);
+  });
+
   it('refuses to start when a task declares a runtime the push refuses, with the push\'s message', async () => {
     writeTask('import-prices', 'ImportPrices', `
 import { WaldeRuntime } from '${SDK_ENTRY}';
@@ -281,18 +309,3 @@ describe('the outcome document of a trigger run', () => {
     expect(triggerRunExitCodeOf({ kind: 'forbidden', message: 'no' })).toBe(1);
   });
 });
-
-async function freePort(): Promise<number> {
-  return await new Promise<number>((resolve, reject) => {
-    const probe = net.createServer();
-    probe.listen(0, '127.0.0.1', () => {
-      const address = probe.address();
-      if (address === null || typeof address === 'string') {
-        probe.close();
-        reject(new Error('Failed to allocate a port'));
-        return;
-      }
-      probe.close(() => resolve(address.port));
-    });
-  });
-}

@@ -1,6 +1,7 @@
 import type { CloudLambdaNames } from '@/sdk/domain/entities/shared-lambda';
 import type { CloudApiDeployResult } from '@/sdk/domain/entities/cloud-api-deploy-result';
 import { WaldeError } from '@/sdk/domain/errors';
+import type { CheckAgentBundles } from '@/sdk/domain/interactors/cloud/check-agent-bundles';
 import type { IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
@@ -46,6 +47,7 @@ export class PushCloudApis {
     deployOutcome: AwaitCloudDeployOutcome,
     descriptorReader: ReadCloudDescriptor,
     undeclaredReadsFinder: FindUndeclaredEnvironmentReads,
+    agentBundlesChecker: Pick<CheckAgentBundles, 'execute'>,
     lambdaNamesOf: (siteId: string) => CloudLambdaNames,
     siteEnvironmentRepo?: SiteEnvironmentRepository,
   ) {
@@ -57,6 +59,7 @@ export class PushCloudApis {
       deployOutcome,
       descriptorReader,
       undeclaredReadsFinder,
+      agentBundlesChecker,
       lambdaNamesOf,
       siteEnvironmentRepo,
     );

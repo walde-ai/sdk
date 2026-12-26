@@ -1,10 +1,15 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { STEP_CONTRACT_VERSION } from '@/sdk/contracts/workflow-step/v1/step-contract-version';
 import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
+import type { CloudDescriptorRunInput, CloudDescriptorRunOutput } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { EsbuildCloudDescriptorRunner } from '@/sdk/infra/adapters/esbuild-cloud-descriptor-runner';
+
+// Every run bundles a project and starts a process, which takes several seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const SDK_PACKAGE_ROOT = path.resolve(__dirname, '../../../../..');
 const TEMP_ROOTS: string[] = [];
@@ -52,8 +57,8 @@ function scaffoldCloudPackage(files: Record<string, string>): ScaffoldedCloudPac
 
 /**
  * Replaces the SDK of the package with one as old as the published 0.10.0:
- * the built SDK without the readers of tools, skills and feeds, and with task
- * descriptors that carry no runtime.
+ * the built SDK without the readers of the directories that came later, and
+ * with task descriptors that carry no runtime.
  */
 function installOlderSdk(cloud: ScaffoldedCloudPackage): void {
   const packageDir = cloud.file('node_modules/@walde.ai/sdk');
@@ -61,7 +66,7 @@ function installOlderSdk(cloud: ScaffoldedCloudPackage): void {
   fs.mkdirSync(packageDir);
   fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify({ name: '@walde.ai/sdk', main: './index.js', exports: { '.': './index.js', './node': './index.js' } }), 'utf-8');
   fs.writeFileSync(path.join(packageDir, 'index.js'), [
-    `const { readToolsModule, readSkillsModule, readFeedsModule, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+    `const { readToolsModule, readSkillsModule, readFeedsModule, readAgentsModule, readStepsModule, readConnectorModule, readWorkflowModule, readCaseCategoriesModule, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
     'module.exports = { ...sdk, readTaskDescriptor: (...args) => { const { runtime, ...task } = sdk.readTaskDescriptor(...args); return task; } };',
     '',
   ].join('\n'), 'utf-8');
@@ -81,6 +86,24 @@ function runnerWithTimeout(timeoutMs: number): EsbuildCloudDescriptorRunner {
     temporaryRootDirectory: createTemporaryRoot(),
   });
 }
+
+/** A project depends on zod itself; the scaffold borrows the SDK's copy. */
+function linkZod(rootDir: string): void {
+  fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), path.join(rootDir, 'node_modules/zod'), 'dir');
+}
+
+const CONNECTOR = [
+  "import { WaldeConnector, WaldeEnv } from '@walde.ai/sdk';",
+  "import { z } from 'zod';",
+  'export class Stripe extends WaldeConnector {',
+  '  readonly environment = { STRIPE_SECRET_KEY: WaldeEnv.secret() };',
+  '  readonly tools = {',
+  "    refundPayment: this.tool({ description: 'Refunds one.', inputSchema: z.object({ id: z.string() }), outputSchema: z.object({ refundId: z.string() }),",
+  '      handler: async (input: { id: string }) => ({ refundId: `${this.env().STRIPE_SECRET_KEY.length}-${input.id}` }) }),',
+  "    listPrices: this.tool({ description: 'Lists prices.', inputSchema: z.object({}), outputSchema: z.object({}), handler: async () => ({}) }),",
+  '  };',
+  '}',
+].join('\n');
 
 /** What a task that declares no runtime runs in. */
 const DEFAULT_RUNTIME = { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 };
@@ -160,6 +183,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
     expect(built).toContain('readUserPoolModule');
     expect(built).toContain('readChartModule');
     expect(built).toContain('readLedgerModule');
+    expect(built).toContain('readWorkflowModule');
     expect(built).toContain('readApiPermissions');
     expect(built).toContain('WaldeStore');
     expect(built).toContain('WaldeUserPool');
@@ -198,6 +222,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
         auth: { mode: 'public', branches: [] },
         environment: [],
         runtime: DEFAULT_RUNTIME,
+        stepContract: null,
       },
     ]);
     expect(output.taskFiles).toEqual({ 'contact-form': cloud.file('src/tasks/contact-form.ts') });
@@ -290,6 +315,629 @@ describe('EsbuildCloudDescriptorRunner', () => {
     }]);
   });
 
+  it('reads a connector with its SKILL.md, and each of its tools as a task', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/connectors/stripe.ts': CONNECTOR,
+      'src/connectors/stripe/SKILL.md': '---\nname: stripe\ndescription: Refunds payments.\n---\nLook it up.\n',
+    });
+    linkZod(cloud.rootDir);
+    const filePath = cloud.file('src/connectors/stripe.ts');
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], storesDirectoryPath: cloud.storesDir, connectorFilePaths: [filePath],
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.connectors).toEqual([expect.objectContaining({
+      name: 'stripe', className: 'Stripe', filePath, description: 'Refunds payments.', instructions: 'Look it up.\n',
+      tools: [
+        expect.objectContaining({ key: 'listPrices', taskName: 'stripe-list-prices', runtime: DEFAULT_RUNTIME }),
+        expect.objectContaining({ key: 'refundPayment', taskName: 'stripe-refund-payment', definitionHash: expect.stringMatching(/^[0-9a-f]{64}$/) }),
+      ],
+    })]);
+    expect(output.tasks).toEqual(['stripe-list-prices', 'stripe-refund-payment'].map((name) => expect.objectContaining({
+      name, kind: 'connector-tool', triggers: [], permissions: [], environment: [{ name: 'STRIPE_SECRET_KEY', kind: 'secret', required: true }],
+    })));
+    expect(output.taskFiles).toEqual({ 'stripe-list-prices': filePath, 'stripe-refund-payment': filePath });
+  });
+
+  it('names the connectors that an agent uses, and refuses a class whose file is not one of them', async () => {
+    const agent = [
+      "import { WaldeAgent } from '@walde.ai/sdk';",
+      "import { Stripe } from '../connectors/stripe';",
+      "export class Support extends WaldeAgent { readonly instructions = 'You help.'; readonly connectors = [Stripe.use().allow('listPrices')]; }",
+    ].join('\n');
+    const cloud = scaffoldCloudPackage({
+      'src/connectors/stripe.ts': CONNECTOR,
+      'src/connectors/stripe/SKILL.md': '---\nname: stripe\ndescription: Refunds payments.\n---\nLook it up.\n',
+      'src/agents/support.ts': agent,
+    });
+    linkZod(cloud.rootDir);
+    const input = { taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], storesDirectoryPath: cloud.storesDir, agentFilePaths: [cloud.file('src/agents/support.ts')] };
+
+    const output = await runnerWithTimeout(20_000).run({ ...input, connectorFilePaths: [cloud.file('src/connectors/stripe.ts')] });
+    expect(output.failures).toEqual([]);
+    expect(output.agents).toMatchObject([{ name: 'support', connectors: [{ connector: 'stripe', tool: 'listPrices', limits: [] }] }]);
+
+    const without = await runnerWithTimeout(20_000).run(input);
+    expect(without.failures.map(({ message }) => message)).toEqual(['The agent "support" uses the class Stripe, which no file of connectors/ exports.']);
+  });
+
+  it('reads the limits of an agent, and refuses one on a value that the schema of the tool changes', async () => {
+    const agentWith = (limits: string): string => [
+      "import { WaldeAgent, WaldeParam } from '@walde.ai/sdk';",
+      "import { Words } from '../connectors/words';",
+      `export class Support extends WaldeAgent { readonly instructions = 'You help.'; readonly connectors = [Words.use().allow('define', ${limits})]; }`,
+    ].join('\n');
+    const outputWith = async (limits: string): Promise<CloudDescriptorRunOutput> => {
+      const cloud = scaffoldCloudPackage({
+        'src/connectors/words.ts': [
+          "import { WaldeConnector } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          'export class Words extends WaldeConnector {',
+          "  readonly tools = { define: this.tool({ description: 'Defines a word.', outputSchema: z.object({}), handler: async () => ({}),",
+          '    inputSchema: z.object({ word: z.string().toLowerCase(), language: z.string(), count: z.number() }) }) };',
+          '}',
+        ].join('\n'),
+        'src/connectors/words/SKILL.md': '---\nname: words\ndescription: Defines words.\n---\nLook it up.\n',
+        'src/agents/support.ts': agentWith(limits),
+      });
+      linkZod(cloud.rootDir);
+      return await runnerWithTimeout(20_000).run({
+        taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], storesDirectoryPath: cloud.storesDir,
+        connectorFilePaths: [cloud.file('src/connectors/words.ts')], agentFilePaths: [cloud.file('src/agents/support.ts')],
+      });
+    };
+
+    const output = await outputWith("{ language: WaldeParam.fixed('en'), count: WaldeParam.range({ min: 1, max: 3 }) }");
+    expect(output.failures).toEqual([]);
+    expect(output.agents).toMatchObject([{
+      connectors: [{
+        connector: 'words',
+        tool: 'define',
+        limits: [
+          { parameter: 'count', form: 'range', operands: { min: { kind: 'literal', value: 1 }, max: { kind: 'literal', value: 3 } } },
+          { parameter: 'language', form: 'fixed', operands: { value: { kind: 'literal', value: 'en' } } },
+        ],
+      }],
+    }]);
+
+    const refused = await outputWith("{ word: WaldeParam.fixed('a') }");
+    expect(refused.failures.map(({ message }) => message)).toEqual([
+      'The parameter "word" of words.define cannot be limited, because its schema changes the value (overwrite). Remove the change from the schema and do it in the handler.',
+    ]);
+  });
+
+  it('reports a connector without instructions, and two connectors whose tools give one task name', async () => {
+    const skill = (name: string): string => `---\nname: ${name}\ndescription: d\n---\nText.\n`;
+    const cloud = scaffoldCloudPackage({
+      'src/connectors/github.ts': CONNECTOR.replace('class Stripe', 'class Github'),
+      'src/connectors/stripe.ts': CONNECTOR,
+      'src/connectors/stripe/SKILL.md': skill('stripe'),
+      'src/connectors/stripe-list.ts': CONNECTOR.replace('class Stripe', 'class StripeList').replace('listPrices', 'prices'),
+      'src/connectors/stripe-list/SKILL.md': skill('stripe-list'),
+    });
+    linkZod(cloud.rootDir);
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], storesDirectoryPath: cloud.storesDir,
+      connectorFilePaths: ['github', 'stripe', 'stripe-list'].map((name) => cloud.file(`src/connectors/${name}.ts`)),
+    });
+    expect(output.failures.map((failure) => failure.message)).toEqual([
+      'The connector "github" has no instructions. Write them in connectors/github/SKILL.md.',
+      expect.stringContaining('both declare the task "stripe-list-prices"'),
+    ]);
+  });
+
+  describe('workflows', () => {
+    const stepTask = (className: string, output: string): string => [
+      "import { WaldeTask } from '@walde.ai/sdk';",
+      "import { z } from 'zod';",
+      `export class ${className} extends WaldeTask<{ message: string }, unknown> {`,
+      '  readonly inputSchema = z.object({ message: z.string() });',
+      `  readonly outputSchema = z.object(${output});`,
+      '  async handler(): Promise<unknown> { return {}; }',
+      '}',
+    ].join('\n');
+
+    const workflow = (body: readonly string[]): string => [
+      "import { WaldeStep, WaldeTransition, WaldeWorkflow } from '@walde.ai/sdk';",
+      "import { z } from 'zod';",
+      "import { Classify as ReadRequest, NotifyOwner } from '../steps';",
+      "import { Helper } from '../domain/helper';",
+      'const StateSchema = z.object({ message: z.string(), category: z.string().optional() });',
+      'type State = z.infer<typeof StateSchema>;',
+      'export class HandleRequestWorkflow extends WaldeWorkflow<State> {',
+      '  static readonly stateSchema = StateSchema;',
+      ...body,
+      '}',
+    ].join('\n');
+
+    /** With `versions`, the workflow has a versions file and imports the two classes from the module `imported`. */
+    const scaffoldWorkflow = (body: readonly string[], versioned?: { readonly versions: string; readonly imported: string }): ScaffoldedCloudPackage => {
+      const cloud = scaffoldCloudPackage({
+        'src/tasks/classify.ts': stepTask('Classify', '{ category: z.string() }'),
+        'src/apis/notify-owner.ts': stepTask('NotifyOwner', '{}').replace(/WaldeTask/g, 'WaldeApi'),
+        'src/domain/helper.ts': stepTask('Helper', '{}'),
+        'src/steps.ts': "export { Classify } from './tasks/classify';\nexport { NotifyOwner } from './apis/notify-owner';\n",
+        'src/workflows/handle-request.ts': versioned === undefined
+          ? workflow(body)
+          : `import { FlowV1, FlowV2 } from '${versioned.imported}';\n${workflow(body).replace('  static readonly stateSchema = StateSchema;\n', '')}`,
+        ...(versioned === undefined ? {} : { 'src/workflows/handle-request.versions.ts': versioned.versions }),
+      });
+      fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), cloud.file('node_modules/zod'), 'dir');
+      return cloud;
+    };
+
+    const run = async (cloud: ScaffoldedCloudPackage, files: Pick<CloudDescriptorRunInput, 'workflowVersionsFilePaths'> = {}) => await runnerWithTimeout(20_000).run({
+      ...files,
+      taskFilePaths: [
+        { filePath: cloud.file('src/tasks/classify.ts'), sourceKind: 'tasks' },
+        { filePath: cloud.file('src/apis/notify-owner.ts'), sourceKind: 'apis' },
+      ],
+      storeFilePaths: [],
+      userPoolFilePaths: [],
+      workflowFilePaths: [cloud.file('src/workflows/handle-request.ts')],
+      storesDirectoryPath: cloud.storesDir,
+    });
+
+    it('reads a workflow after the tasks, and names the task of each step by the identity of its class', async () => {
+      const cloud = scaffoldWorkflow([
+        '  readonly steps = { classify: WaldeStep.of(ReadRequest), first: WaldeStep.of(NotifyOwner), second: WaldeStep.of(NotifyOwner), helper: WaldeStep.of(Helper) };',
+        '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+        '    return [',
+        '      WaldeTransition.start(steps.classify),',
+        "      WaldeTransition.from(steps.classify).to(steps.first).when((s) => s.category.equals('order')),",
+        '      WaldeTransition.from(steps.classify).to(steps.second),',
+        '      WaldeTransition.from(steps.first, steps.second, steps.helper).toEnd(),',
+        '    ];',
+        '  }',
+      ]);
+      const output = await run(cloud);
+
+      const message = { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] };
+      const notify = {
+        kind: 'task',
+        task: 'notify-owner',
+        input: { kind: 'object', schema: message, isComplete: true },
+        output: { kind: 'object', schema: { type: 'object', properties: {}, additionalProperties: false }, isComplete: true },
+      };
+      const onSuccess = { on: 'success', isForAny: false };
+      expect(output.failures).toEqual([]);
+      expect(output.workflows).toEqual([{
+        name: 'handle-request',
+        filePath: cloud.file('src/workflows/handle-request.ts'),
+        upgradePolicy: 'PINNED',
+        defaultCategory: null,
+        stateSchema: { type: 'object', properties: { message: { type: 'string' }, category: { type: 'string' } }, required: ['message'], additionalProperties: false },
+        steps: [
+          {
+            key: 'classify',
+            kind: 'task',
+            task: 'classify',
+            input: { kind: 'object', schema: message, isComplete: true },
+            output: { kind: 'object', schema: { type: 'object', properties: { category: { type: 'string' } }, required: ['category'], additionalProperties: false }, isComplete: true },
+          },
+          { key: 'first', ...notify },
+          { key: 'second', ...notify },
+          { key: 'helper', kind: 'unknown-class', className: 'Helper' },
+        ],
+        starts: ['classify'],
+        rows: [
+          { ...onSuccess, from: ['classify'], target: { kind: 'step', key: 'first' }, condition: { kind: 'recorded', node: { kind: 'compare', path: ['category'], operator: 'eq', value: 'order' } } },
+          { ...onSuccess, from: ['classify'], target: { kind: 'step', key: 'second' }, condition: { kind: 'recorded', node: { kind: 'always' } } },
+          { ...onSuccess, from: ['first', 'second', 'helper'], target: { kind: 'end' }, condition: { kind: 'recorded', node: { kind: 'always' } } },
+        ],
+        triggers: [],
+        opening: {},
+      }]);
+    });
+
+    it('reads how the attempts of a step go and what follows a failure, also a number that JSON does not hold', async () => {
+      const cloud = scaffoldWorkflow([
+        "  readonly steps = { classify: WaldeStep.of(ReadRequest).timeout('2m').retry(Retry.exponential(3, '5s')), notify: WaldeStep.of(NotifyOwner).retry(Retry.exponential(NaN, '1 minute' as '1m')) };",
+        '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+        '    return [',
+        '      WaldeTransition.start(steps.classify),',
+        '      WaldeTransition.from(steps.classify, steps.notify).toEnd(),',
+        '      WaldeTransition.from(steps.classify).onTimeout().to(steps.notify),',
+        '      WaldeTransition.fromAny().onFailure().to(steps.notify),',
+        '    ];',
+        '  }',
+      ]);
+      const file = cloud.file('src/workflows/handle-request.ts');
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('import { WaldeStep,', 'import { Retry, WaldeStep,'));
+      const output = await run(cloud);
+
+      expect(output.failures).toEqual([]);
+      expect(output.workflows![0].steps).toMatchObject([
+        { key: 'classify', timeout: { value: 120, given: '"2m"' }, retry: { kind: 'exponential', retries: { value: 3, given: '3' }, firstDelay: { value: 5, given: '"5s"' } } },
+        { key: 'notify', retry: { kind: 'exponential', retries: { value: null, given: 'NaN' }, firstDelay: { value: null, given: '"1 minute"' } } },
+      ]);
+      expect(output.workflows![0].steps[1]).not.toHaveProperty('timeout');
+      expect(output.workflows![0].rows.map(({ from, isForAny, on }) => ({ from, isForAny, on }))).toEqual([
+        { from: ['classify', 'notify'], isForAny: false, on: 'success' },
+        { from: ['classify'], isForAny: false, on: 'timeout' },
+        { from: [], isForAny: true, on: 'failure' },
+      ]);
+    });
+
+    it('reads what starts a workflow, and which fields introduce its case', async () => {
+      const cloud = scaffoldWorkflow([
+        '  readonly triggers = [',
+        "    WaldeTrigger.event('received', WaldeEvent.define({ name: 'request.received', payload: z.object({ message: z.string() }) })),",
+        "    WaldeTrigger.schedule('daily', WaldeSchedule.daily().at('08:00').inTimeZone('Europe/Rome').withInput({ message: 'Check' })),",
+        '  ];',
+        '  readonly opening = { intent: (s: any) => s.message, title: (s: any) => s.category ?? s.message };',
+        '  readonly steps = { classify: WaldeStep.of(ReadRequest) };',
+        '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+        '    return [WaldeTransition.start(steps.classify), WaldeTransition.from(steps.classify).toEnd()];',
+        '  }',
+      ]);
+      const file = cloud.file('src/workflows/handle-request.ts');
+      fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('import { WaldeStep,', 'import { WaldeEvent, WaldeSchedule, WaldeTrigger, WaldeStep,'));
+      const output = await run(cloud);
+
+      expect(output.failures).toEqual([]);
+      expect(output.workflows![0].triggers).toEqual([
+        {
+          kind: 'event', id: 'received', name: 'request.received',
+          payload: { kind: 'object', schema: { type: 'object', properties: { message: { type: 'string' } }, required: ['message'], additionalProperties: false }, isComplete: true },
+        },
+        {
+          kind: 'schedule', id: 'daily', schedule: { type: 'daily', at: '08:00', timeZone: 'Europe/Rome' },
+          input: { message: 'Check' }, state: { message: 'Check' }, issues: null,
+        },
+      ]);
+      expect(output.workflows![0].opening).toEqual({ intent: { kind: 'field', path: ['message'] }, title: { kind: 'fallback', path: ['category'] } });
+    });
+
+    it('finds the class of an agent step and that of the categories in one workflow', async () => {
+      const cloud = scaffoldCloudPackage({
+        'src/agents/support.ts': "import { WaldeAgent } from '@walde.ai/sdk';\nexport class Support extends WaldeAgent { readonly instructions = 'You help.'; }\n",
+        'src/agents/support-mail.ts': [
+          "import { WaldeAgentProfile, WaldeRuntime } from '@walde.ai/sdk';",
+          "import { Support } from './support';",
+          'export class SupportMail extends WaldeAgentProfile {',
+          '  readonly agent = Support;',
+          "  readonly model = 'anthropic/claude-opus-5-5';",
+          "  readonly runtime = WaldeRuntime.job({ size: 'c1.medium' });",
+          '}',
+        ].join('\n'),
+        'src/steps/classify-mail.ts': [
+          "import { WaldeAgentStep } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          "import { SupportMail } from '../agents/support-mail';",
+          'export class ClassifyMail extends WaldeAgentStep<{ message: string }, { category: string }> {',
+          '  readonly inputSchema = z.object({ message: z.string() });',
+          '  readonly outputSchema = z.object({ category: z.string() });',
+          '  readonly agent = SupportMail;',
+          "  readonly goal = 'Classify the mail.';",
+          '}',
+        ].join('\n'),
+        'src/cases/categories.ts': [
+          "import { WaldeCaseCategories } from '@walde.ai/sdk';",
+          "export class RequestCategories extends WaldeCaseCategories { readonly paths = ['orders'] as const; }",
+        ].join('\n'),
+        'src/tasks/classify.ts': stepTask('Classify', '{}'),
+        'src/workflows/handle-mail.ts': [
+          "import { WaldeStep, WaldeTransition, WaldeWorkflow } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          "import { RequestCategories } from '../cases/categories';",
+          "import { ClassifyMail } from '../steps/classify-mail';",
+          "import { Classify } from '../tasks/classify';",
+          'const StateSchema = z.object({ message: z.string(), category: z.string().optional() });',
+          'type State = z.infer<typeof StateSchema>;',
+          'export class HandleMailWorkflow extends WaldeWorkflow<State> {',
+          '  static readonly stateSchema = StateSchema;',
+          '  static readonly categories = RequestCategories;',
+          "  static readonly defaultCategory = 'orders';",
+          '  readonly steps = { agent: WaldeStep.of(ClassifyMail), task: WaldeStep.of(Classify) };',
+          '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+          '    return [WaldeTransition.start(steps.agent), WaldeTransition.from(steps.agent).to(steps.task), WaldeTransition.from(steps.task).toEnd()];',
+          '  }',
+          '}',
+        ].join('\n'),
+      });
+      linkZod(cloud.rootDir);
+      const output = await runnerWithTimeout(20_000).run({
+        taskFilePaths: [{ filePath: cloud.file('src/tasks/classify.ts'), sourceKind: 'tasks' }],
+        storeFilePaths: [],
+        userPoolFilePaths: [],
+        agentFilePaths: ['src/agents/support.ts', 'src/agents/support-mail.ts'].map(cloud.file),
+        stepFilePaths: [cloud.file('src/steps/classify-mail.ts')],
+        caseCategoriesFilePaths: [cloud.file('src/cases/categories.ts')],
+        workflowFilePaths: [cloud.file('src/workflows/handle-mail.ts')],
+        storesDirectoryPath: cloud.storesDir,
+      });
+
+      expect(output.failures).toEqual([]);
+      expect(output.workflows).toMatchObject([{
+        name: 'handle-mail',
+        defaultCategory: 'orders',
+        steps: [{ key: 'agent', kind: 'agent', task: 'walde-step-classify-mail' }, { key: 'task', kind: 'task', task: 'classify' }],
+      }]);
+    });
+
+    it('answers a callback step as a task, and its place in a workflow with the schema of its answer', async () => {
+      const step = (className: string, members: string): string => [
+        "import { WaldeCallbackStep, type WaldeCompletionToken } from '@walde.ai/sdk';",
+        "import { z } from 'zod';",
+        `export class ${className} extends WaldeCallbackStep<{ message: string }, { category: string }> {`,
+        '  readonly inputSchema = z.object({ message: z.string() });',
+        `  ${members}`,
+        '  async send(_input: { message: string }, _token: WaldeCompletionToken): Promise<void> {}',
+        '}',
+      ].join('\n');
+      const cloud = scaffoldCloudPackage({
+        'src/steps/ask-person.ts': step('AskPerson', "readonly outputSchema = z.object({ category: z.string().default('other') });"),
+        'src/steps/ask-late.ts': step('AskLate', 'readonly outputSchema = z.object({ category: z.date() });'),
+        'src/steps/classify.ts': step('Classify', 'readonly outputSchema = z.object({ category: z.string() });'),
+        'src/tasks/classify.ts': stepTask('Classify', '{ category: z.string() }'),
+        'src/workflows/handle-mail.ts': [
+          "import { WaldeStep, WaldeTransition, WaldeWorkflow } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          "import { AskPerson } from '../steps/ask-person';",
+          'const StateSchema = z.object({ message: z.string(), category: z.string().optional() });',
+          'type State = z.infer<typeof StateSchema>;',
+          'export class HandleMailWorkflow extends WaldeWorkflow<State> {',
+          '  static readonly stateSchema = StateSchema;',
+          "  readonly steps = { ask: WaldeStep.of(AskPerson).timeout('7d') };",
+          '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+          '    return [WaldeTransition.start(steps.ask), WaldeTransition.from(steps.ask).toEnd()];',
+          '  }',
+          '}',
+        ].join('\n'),
+      });
+      linkZod(cloud.rootDir);
+      const run = async (stepFiles: readonly string[], taskFiles: readonly string[] = []) => await runnerWithTimeout(20_000).run({
+        taskFilePaths: taskFiles.map((file) => ({ filePath: cloud.file(file), sourceKind: 'tasks' })),
+        storeFilePaths: [],
+        userPoolFilePaths: [],
+        stepFilePaths: stepFiles.map(cloud.file),
+        workflowFilePaths: [cloud.file('src/workflows/handle-mail.ts')],
+        storesDirectoryPath: cloud.storesDir,
+      });
+
+      const output = await run(['src/steps/ask-person.ts']);
+      expect(output.failures).toEqual([]);
+      expect(output.tasks).toMatchObject([{ name: 'ask-person', kind: 'callback', triggers: [], stepContract: STEP_CONTRACT_VERSION }]);
+      expect(output.taskFiles).toEqual({ 'ask-person': cloud.file('src/steps/ask-person.ts') });
+      expect(output.workflows).toMatchObject([{
+        steps: [{ key: 'ask', kind: 'callback', task: 'ask-person', callback: { outputSchema: { type: 'object', properties: { category: { type: 'string', default: 'other' } } } } }],
+      }]);
+
+      const refused = await run(['src/steps/ask-person.ts', 'src/steps/ask-late.ts', 'src/steps/classify.ts'], ['src/tasks/classify.ts']);
+      expect(refused.failures).toEqual([
+        { file: cloud.file('src/steps/ask-late.ts'), message: expect.stringContaining('ask-late.ts: The outputSchema of the callback step "ask-late" cannot be written as JSON Schema: Date') },
+        { file: cloud.file('src/tasks/classify.ts'), message: expect.stringContaining('both declare the task "classify"; a task name is the name of its file and belongs to one file.') },
+      ]);
+    });
+
+    it('answers a human step as a task, and what it asks in the workflow that places it', async () => {
+      const cloud = scaffoldCloudPackage({
+        'src/steps/approve-refund.ts': [
+          "import { WaldeHumanStep, WaldeUser, type WaldeHumanQuestion } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          'export class ApproveRefund extends WaldeHumanStep<{ message: string }, { decision: string }> {',
+          '  readonly inputSchema = z.object({ message: z.string() });',
+          "  readonly outputSchema = z.object({ decision: z.enum(['approve', 'reject']) });",
+          "  readonly channels = ['whatsapp'] as const;",
+          "  readonly choices = { approve: 'Approve', reject: 'Reject' };",
+          "  readonly reply = { decision: 'answer' } as const;",
+          '  async ask({ message }: { message: string }): Promise<WaldeHumanQuestion> {',
+          "    return { to: WaldeUser.email('anna@pizzeria.example'), text: message };",
+          '  }',
+          '}',
+        ].join('\n'),
+        'src/workflows/handle-mail.ts': [
+          "import { WaldeStep, WaldeTransition, WaldeWorkflow } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          "import { ApproveRefund } from '../steps/approve-refund';",
+          'const StateSchema = z.object({ message: z.string(), decision: z.string().optional() });',
+          'type State = z.infer<typeof StateSchema>;',
+          'export class HandleMailWorkflow extends WaldeWorkflow<State> {',
+          '  static readonly stateSchema = StateSchema;',
+          "  readonly steps = { approve: WaldeStep.of(ApproveRefund).timeout('2d') };",
+          '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+          '    return [WaldeTransition.start(steps.approve), WaldeTransition.from(steps.approve).toEnd()];',
+          '  }',
+          '}',
+        ].join('\n'),
+      });
+      linkZod(cloud.rootDir);
+      const output = await runnerWithTimeout(20_000).run({
+        taskFilePaths: [],
+        storeFilePaths: [],
+        userPoolFilePaths: [],
+        stepFilePaths: [cloud.file('src/steps/approve-refund.ts')],
+        workflowFilePaths: [cloud.file('src/workflows/handle-mail.ts')],
+        storesDirectoryPath: cloud.storesDir,
+      });
+
+      expect(output.tasks).toMatchObject([{ name: 'approve-refund', kind: 'human', triggers: [], stepContract: STEP_CONTRACT_VERSION }]);
+      expect(output.taskFiles).toEqual({ 'approve-refund': cloud.file('src/steps/approve-refund.ts') });
+      expect(output.failures).toEqual([]);
+      expect(output.workflows).toMatchObject([{
+        steps: [{
+          ...{ key: 'approve', kind: 'human', task: 'approve-refund' },
+          human: { channels: ['whatsapp'], choices: [{ key: 'approve', label: 'Approve' }, { key: 'reject', label: 'Reject' }], reply: { decision: 'answer' } },
+        }],
+      }]);
+    });
+
+    it('describes the reason of each escalation, also one that JSON does not hold', async () => {
+      const cloud = scaffoldWorkflow([
+        '  readonly steps = { classify: WaldeStep.of(ReadRequest) };',
+        '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+        '    const from = WaldeTransition.from(steps.classify) as any;',
+        '    return [',
+        '      WaldeTransition.start(steps.classify),',
+        '      from.toEscalate(),',
+        '      from.toEscalate((s: State) => s.message),',
+        "      from.toEscalate('A person must take over'),",
+        '    ];',
+        '  }',
+      ]);
+      const output = await run(cloud);
+
+      expect(output.failures).toEqual([]);
+      expect(output.workflows[0]?.rows.map(({ target }) => target)).toEqual([
+        { kind: 'escalate', reason: { kind: 'missing' } },
+        { kind: 'escalate', reason: { kind: 'not-text', type: 'function' } },
+        { kind: 'escalate', reason: { kind: 'text', text: 'A person must take over' } },
+      ]);
+    });
+
+    describe('with version classes', () => {
+      const versionsFile = (...names: readonly string[]): string => [
+        "import { WaldeWorkflowVersion } from '@walde.ai/sdk';",
+        "import { z } from 'zod';",
+        'const Old = z.object({ message: z.string() });',
+        "const New = z.object({ message: z.string(), category: z.string().default('other') });",
+        "class FlowV2 extends WaldeWorkflowVersion { static readonly version = '2'; static readonly stateSchema = New; }",
+        "class FlowV1 extends WaldeWorkflowVersion { static readonly version = '1'; static readonly stateSchema = Old;",
+        "  static upgrade(state: z.infer<typeof Old>): z.infer<typeof New> { return { ...state, category: 'other' }; } }",
+        `export { ${names.join(', ')} };`,
+      ].join('\n');
+      const scaffoldVersions = (versions: string, imported: string): ScaffoldedCloudPackage => scaffoldWorkflow([
+        '  static readonly versions = WaldeWorkflow.versions(FlowV2, FlowV1);',
+        '  readonly steps = { classify: WaldeStep.of(ReadRequest) };',
+        '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+        '    return [WaldeTransition.start(steps.classify), WaldeTransition.from(steps.classify).toEnd()];',
+        '  }',
+      ], { versions, imported });
+      const versionsFilesOf = (cloud: ScaffoldedCloudPackage) => ({ workflowVersionsFilePaths: [cloud.file('src/workflows/handle-request.versions.ts')] });
+
+      it('reads the chain from the workflow and its versions file', async () => {
+        const cloud = scaffoldVersions(versionsFile('FlowV1', 'FlowV2'), './handle-request.versions');
+        const output = await run(cloud, versionsFilesOf(cloud));
+
+        expect(output.failures).toEqual([]);
+        expect(output.workflows).toMatchObject([{
+          stateSchema: { properties: { category: { default: 'other' } } },
+          versions: [{ version: '2', exportName: 'FlowV2', renamedSteps: {} }, { version: '1', exportName: 'FlowV1', stateSchema: { properties: { message: { type: 'string' } } }, renamedSteps: {} }],
+        }]);
+      });
+
+      it.each([
+        ['also when the versions file has a class of that name', versionsFilesOf],
+        ['also when the project has no versions file', () => ({})],
+      ])('refuses a class that the workflow takes from another file, %s', async (_case, filesOf) => {
+        const cloud = scaffoldVersions(versionsFile('FlowV1', 'FlowV2'), '../domain/helper');
+        fs.writeFileSync(cloud.file('src/domain/helper.ts'), versionsFile('FlowV1', 'FlowV2'), 'utf-8');
+        const file = cloud.file('src/workflows/handle-request.ts');
+
+        expect((await run(cloud, filesOf(cloud))).failures).toEqual([{
+          file,
+          message: `The workflow file "${file}" uses the version class "FlowV2", which "handle-request.versions.ts" does not export.`,
+        }]);
+      });
+    });
+
+    it('reports a workflow file that breaks a rule, and one that throws when it loads', async () => {
+      const cloud = scaffoldWorkflow([
+        '  readonly steps = { classify: WaldeStep.of(ReadRequest) };',
+        "  transitions(): never { throw new Error('No table yet'); }",
+      ]);
+      const filePath = cloud.file('src/workflows/handle-request.ts');
+      const broken = await run(cloud);
+      fs.writeFileSync(filePath, "throw new Error('Not today.');\nexport {};\n", 'utf-8');
+      const throwing = await run(cloud);
+
+      expect(broken.workflows).toEqual([]);
+      expect(broken.failures).toEqual([{ file: filePath, message: `The workflow file "${filePath}" could not be compiled: No table yet.` }]);
+      expect(throwing.failures).toEqual([{ file: filePath, message: `The workflow file "${filePath}" could not be compiled: Not today.` }]);
+    });
+  });
+
+  describe('case categories', () => {
+    const CATEGORIES = [
+      "import { WaldeCaseCategories } from '@walde.ai/sdk';",
+      'export class RequestCategories extends WaldeCaseCategories {',
+      "  readonly paths = ['orders/new', 'orders'] as const;",
+      '}',
+    ].join('\n');
+
+    const run = async (cloud: ScaffoldedCloudPackage, files: { categories: readonly string[]; workflows?: readonly string[] }) => await runnerWithTimeout(20_000).run({
+      taskFilePaths: [{ filePath: cloud.file('src/tasks/daily-digest.ts'), sourceKind: 'tasks' }],
+      storeFilePaths: [],
+      userPoolFilePaths: [],
+      caseCategoriesFilePaths: files.categories.map(cloud.file),
+      workflowFilePaths: (files.workflows ?? []).map(cloud.file),
+      storesDirectoryPath: cloud.storesDir,
+    });
+
+    it('answers the paths in the order of the project, and none without a file', async () => {
+      const cloud = scaffoldCloudPackage({ 'src/tasks/daily-digest.ts': PLAIN_TASK, 'src/cases/categories.ts': CATEGORIES });
+
+      expect(await run(cloud, { categories: ['src/cases/categories.ts'] })).toMatchObject({ caseCategories: ['orders/new', 'orders'], failures: [] });
+      expect(await run(cloud, { categories: [] })).toMatchObject({ caseCategories: [], failures: [] });
+    });
+
+    it('loads the file after the tasks and before the workflows', async () => {
+      const cloud = scaffoldCloudPackage({
+        'src/tasks/daily-digest.ts': `${PLAIN_TASK}(globalThis as any).loaded = 'task';\n`,
+        'src/cases/categories.ts': `${CATEGORIES}\n(globalThis as any).loaded += ', categories';\n`,
+        'src/workflows/order.ts': "throw new Error((globalThis as any).loaded);\nexport {};\n",
+      });
+      const output = await run(cloud, { categories: ['src/cases/categories.ts'], workflows: ['src/workflows/order.ts'] });
+
+      expect(output.failures).toEqual([
+        { file: cloud.file('src/workflows/order.ts'), message: expect.stringContaining('could not be compiled: task, categories.') },
+      ]);
+    });
+
+    it('knows the class of the file by identity when a workflow names it, also through an index', async () => {
+      const workflowIn = (name: string, source: string): string => [
+        "import { WaldeStep, WaldeTransition, WaldeWorkflow } from '@walde.ai/sdk';",
+        "import { z } from 'zod';",
+        source,
+        `export class ${name}Workflow extends WaldeWorkflow<{ message: string }> {`,
+        '  static readonly stateSchema = z.object({ message: z.string() });',
+        '  static readonly categories = RequestCategories;',
+        "  static readonly defaultCategory = 'orders/new';",
+        '  readonly steps = {};',
+        '  transitions(): readonly WaldeTransition<{ message: string }>[] { return []; }',
+        '}',
+        '',
+      ].join('\n');
+      const cloud = scaffoldCloudPackage({
+        'src/tasks/daily-digest.ts': PLAIN_TASK,
+        'src/cases/categories.ts': CATEGORIES,
+        'src/cases/index.ts': "export { RequestCategories } from './categories';\n",
+        'src/workflows/order.ts': workflowIn('Order', "import { RequestCategories } from '../cases/categories';"),
+        'src/workflows/refund.ts': workflowIn('Refund', "import { RequestCategories } from '../cases';"),
+        'src/workflows/return.ts': workflowIn('Return', CATEGORIES.replace('export class', 'class')),
+      });
+      fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), cloud.file('node_modules/zod'), 'dir');
+      const output = await run(cloud, { categories: ['src/cases/categories.ts'], workflows: ['src/workflows/order.ts', 'src/workflows/refund.ts', 'src/workflows/return.ts'] });
+
+      expect(output.workflows.map(({ name, defaultCategory }) => [name, defaultCategory])).toEqual([['order', 'orders/new'], ['refund', 'orders/new']]);
+      expect(output.failures).toEqual([{
+        file: cloud.file('src/workflows/return.ts'),
+        message: `The workflow file "${cloud.file('src/workflows/return.ts')}" declares categories that are not the class exported by dev/cloud/src/cases/categories.ts.`,
+      }]);
+    });
+
+    it('reports a file that breaks a rule, one that throws when it loads, and one of another name', async () => {
+      const cloud = scaffoldCloudPackage({
+        'src/tasks/daily-digest.ts': PLAIN_TASK,
+        'src/cases/categories.ts': CATEGORIES.replace("'orders/new'", "'Orders'"),
+        'src/cases/category.ts': "throw new Error('Not today.');\nexport {};\n",
+      });
+      const [categories, category] = ['src/cases/categories.ts', 'src/cases/category.ts'].map(cloud.file);
+      const broken = await run(cloud, { categories: ['src/cases/categories.ts', 'src/cases/category.ts'] });
+      fs.writeFileSync(categories, "throw new Error('Not today.');\nexport {};\n", 'utf-8');
+      const throwing = await run(cloud, { categories: ['src/cases/categories.ts'] });
+
+      expect(broken.caseCategories).toEqual([]);
+      expect(broken.failures).toEqual([
+        { file: categories, message: expect.stringContaining(`The case categories file "${categories}" declares the invalid path "Orders";`) },
+        { file: category, message: `The file "${category}" is not read; dev/cloud/src/cases holds only categories.ts.` },
+      ]);
+      expect(throwing.failures).toEqual([{ file: categories, message: `The case categories file "${categories}" could not be read: Not today.` }]);
+    });
+  });
+
   it('leaves out the tools, skills and feeds directories when the SDK of the project has no reader for them', async () => {
     // Neither helper compiles into the bundle: a top-level await is no CommonJS.
     const helper = 'await Promise.resolve();\nexport const helper = 1;\n';
@@ -330,6 +978,315 @@ describe('EsbuildCloudDescriptorRunner', () => {
       storesDirectoryPath: cloud.storesDir,
       userPoolFilePaths: [],
     })).rejects.toThrow(/declares a feed, and the @walde\.ai\/sdk installed in dev\/cloud does not support feeds/);
+  });
+
+  describe.each([
+    { directory: 'agents', input: 'agentFilePaths', base: 'WaldeAgent', refusal: 'declares an agent, and the @walde.ai/sdk installed in dev/cloud does not support agents. Update the package and push again.' },
+    { directory: 'agents', input: 'agentFilePaths', base: 'WaldeAgentProfile', refusal: 'declares an agent, and the @walde.ai/sdk installed in dev/cloud does not support agents. Update the package and push again.' },
+    { directory: 'steps', input: 'stepFilePaths', base: 'WaldeAgentStep', refusal: 'declares an agent step, and the @walde.ai/sdk installed in dev/cloud does not support agent steps. Update the package and push again.' },
+    { directory: 'steps', input: 'stepFilePaths', base: 'WaldeCallbackStep', refusal: 'declares a callback step, and the @walde.ai/sdk installed in dev/cloud does not support callback steps. Update the package and push again.' },
+    { directory: 'connectors', input: 'connectorFilePaths', base: 'WaldeConnector', refusal: 'declares a connector, and the @walde.ai/sdk installed in dev/cloud does not support connectors. Update the package and push again.' },
+    { directory: 'workflows', input: 'workflowFilePaths', base: 'WaldeWorkflow', refusal: 'declares a workflow, and the @walde.ai/sdk installed in dev/cloud does not support workflows. Update the package and push again.' },
+    { directory: 'cases', input: 'caseCategoriesFilePaths', base: 'WaldeCaseCategories', refusal: 'declares case categories, and the @walde.ai/sdk installed in dev/cloud does not support case categories. Update the package and push again.' },
+  ] as const)('the $directory directory with an SDK that has no reader for $base', ({ directory, input, base, refusal }) => {
+    const runWith = async (source: string | null): Promise<{ file: string; run: Promise<CloudDescriptorRunOutput> }> => {
+      const cloud = scaffoldCloudPackage({
+        'src/tasks/status-api.ts': DEFAULT_SILENT_API,
+        ...(source === null ? {} : { [`src/${directory}/first.ts`]: source }),
+      });
+      installOlderSdk(cloud);
+      const file = cloud.file(`src/${directory}/first.ts`);
+      return {
+        file,
+        run: runnerWithTimeout(20_000).run({
+          taskFilePaths: [{ filePath: cloud.file('src/tasks/status-api.ts'), sourceKind: 'tasks' }],
+          storeFilePaths: [],
+          storesDirectoryPath: cloud.storesDir,
+          userPoolFilePaths: [],
+          [input]: source === null ? [] : [file],
+        }),
+      };
+    };
+
+    it('leaves out a helper of the project, unread', async () => {
+      const output = await (await runWith('await Promise.resolve();\nexport const helper = 1;\n')).run;
+
+      expect(output.failures).toEqual([]);
+      expect(output.unreadDirectories).toEqual([directory]);
+      expect(output.tasks.map(({ name }) => name)).toEqual(['status-api']);
+    });
+
+    it('refuses a declaration', async () => {
+      const { file, run } = await runWith(`import { ${base} } from '@walde.ai/sdk';\nexport class First extends ${base} {}\n`);
+
+      await expect(run).rejects.toThrow(`The file "${file}" ${refusal}`);
+    });
+
+    it('reports nothing without files', async () => {
+      const output = await (await runWith(null)).run;
+
+      expect(output.failures).toEqual([]);
+      expect(output.unreadDirectories).toEqual([]);
+    });
+  });
+
+  it('leaves the workflows directory unread when all it holds is a versions file', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/workflows/order.versions.ts': "import { WaldeWorkflowVersion } from '@walde.ai/sdk';\nexport class First extends WaldeWorkflowVersion {}\n",
+    });
+    installOlderSdk(cloud);
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], workflowVersionsFilePaths: [cloud.file('src/workflows/order.versions.ts')], storesDirectoryPath: cloud.storesDir, userPoolFilePaths: [],
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.unreadDirectories).toEqual(['workflows']);
+  });
+
+  describe('with the SDK of release 2, which has agents and connectors and no steps', () => {
+    const { exports: exported } = JSON.parse(fs.readFileSync(path.join(SDK_PACKAGE_ROOT, 'src/__fixtures__/published-sdks/release-2.json'), 'utf-8')) as { exports: string };
+    const ADVICE = ' The @walde.ai/sdk installed in dev/cloud is older than this CLI. If the file uses something newer, update @walde.ai/sdk in the project and push it again.';
+
+    /** The built SDK with what release 2 exports, and with its answer for the flags of a connector's tool. */
+    const scaffold = (files: Record<string, string>): ScaffoldedCloudPackage => {
+      const cloud = scaffoldCloudPackage({ 'src/connectors/stripe/SKILL.md': '---\nname: stripe\ndescription: Refunds payments.\n---\nLook it up.\n', ...files });
+      installOlderSdk(cloud);
+      fs.writeFileSync(cloud.file('node_modules/@walde.ai/sdk/index.js'), [
+        `const sdk = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+        `const release2 = Object.fromEntries(${JSON.stringify(exported.split(' '))}.map((name) => [name, sdk[name]]));`,
+        'module.exports = { ...release2, readConnectorModule: (...args) => {',
+        '  const descriptor = sdk.readConnectorModule(...args);',
+        '  return { ...descriptor, tools: descriptor.tools.map((tool) => ({ ...tool, oncePerStep: false, readOnly: false })) };',
+        '} };',
+        '',
+      ].join('\n'), 'utf-8');
+      linkZod(cloud.rootDir);
+      return cloud;
+    };
+    const run = async (cloud: ScaffoldedCloudPackage, input: Partial<CloudDescriptorRunInput>): Promise<CloudDescriptorRunOutput> => await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], storesDirectoryPath: cloud.storesDir, ...input,
+    });
+
+    it('reads a connector whose tools declare neither flag', async () => {
+      const cloud = scaffold({ 'src/connectors/stripe.ts': CONNECTOR });
+      const output = await run(cloud, { connectorFilePaths: [cloud.file('src/connectors/stripe.ts')] });
+
+      expect(output.failures).toEqual([]);
+      expect(output.connectors).toHaveLength(1);
+    });
+
+    it.each(['oncePerStep', 'readOnly'])('refuses a tool with %s, which the reader would answer as false', async (flag) => {
+      const cloud = scaffold({ 'src/connectors/stripe.ts': CONNECTOR.replace("description: 'Lists prices.',", `description: 'Lists prices.', ${flag}: true,`) });
+      const file = cloud.file('src/connectors/stripe.ts');
+      const output = await run(cloud, { connectorFilePaths: [file] });
+
+      expect(output.failures).toEqual([{ file, message: `The @walde.ai/sdk installed in dev/cloud is too old to read "${file}". Update the package and push again.` }]);
+      expect(output.connectors).toEqual([]);
+    });
+
+    it('adds what to do to the refusal of an agent with a note tool', async () => {
+      const cloud = scaffold({ 'src/agents/support.ts': [
+        "import { WaldeAgent, WaldeInbox, WaldeUser } from '@walde.ai/sdk';",
+        "export class Support extends WaldeAgent { readonly instructions = 'You help.'; readonly tools = [WaldeInbox.note({ to: WaldeUser.root() })]; }",
+      ].join('\n') });
+      const output = await run(cloud, { agentFilePaths: [cloud.file('src/agents/support.ts')] });
+
+      expect(output.failures).toHaveLength(1);
+      expect(output.failures[0].message).toBe(`${cloud.file('src/agents/support.ts')}: agent "support" cannot be created: Cannot read properties of undefined (reading 'note').${ADVICE}`);
+    });
+  });
+
+  it('refuses a callback step with an SDK that reads steps and has none of that kind, and says to update it', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/steps/ask-person.ts': "import { WaldeCallbackStep } from '@walde.ai/sdk';\nexport class AskPerson extends WaldeCallbackStep {}\n",
+    });
+    installOlderSdk(cloud);
+    fs.writeFileSync(cloud.file('node_modules/@walde.ai/sdk/index.js'), [
+      `const { WaldeCallbackStep, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+      'module.exports = sdk;',
+      '',
+    ].join('\n'), 'utf-8');
+    const file = cloud.file('src/steps/ask-person.ts');
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], stepFilePaths: [file], storesDirectoryPath: cloud.storesDir, userPoolFilePaths: [],
+    });
+
+    expect(output.unreadDirectories).toEqual([]);
+    expect(output.failures).toEqual([{ file, message: expect.stringContaining('The @walde.ai/sdk installed in dev/cloud is older than this CLI.') }]);
+  });
+
+  describe('a loop, with an SDK that reads workflows and callback steps and knows no loops', () => {
+    /** Its `WaldeStep` has no `forEach`, and its reader says nothing of a loop. */
+    const OLDER_SDK = [
+      `const { WaldeStep, readWorkflowModule, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+      'module.exports = {',
+      '  ...sdk,',
+      '  WaldeStep: { of: (task) => WaldeStep.of(task) },',
+      '  readWorkflowModule: (...args) => { const source = readWorkflowModule(...args); return { ...source, steps: source.steps.map(({ loop, ...step }) => step) }; },',
+      '};',
+      '',
+    ].join('\n');
+    const runWith = async (stepOf: string, imports: readonly string[] = []) => {
+      const cloud = scaffoldCloudPackage({
+        'src/tasks/classify.ts': [
+          "import { WaldeTask } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          'export class Classify extends WaldeTask<unknown, unknown> {',
+          '  readonly inputSchema = z.object({});',
+          '  readonly outputSchema = z.object({});',
+          '  async handler(): Promise<unknown> { return {}; }',
+          '}',
+        ].join('\n'),
+        'src/workflows/handle-mail.ts': [
+          "import { WaldeStep, WaldeTransition, WaldeWorkflow } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          "import { Classify } from '../tasks/classify';",
+          ...imports,
+          'const StateSchema = z.object({ mails: z.array(z.object({ id: z.string() })) });',
+          'export class HandleMailWorkflow extends WaldeWorkflow<z.infer<typeof StateSchema>> {',
+          '  static readonly stateSchema = StateSchema;',
+          `  readonly steps = { classify: ${stepOf} };`,
+          '  transitions(steps: typeof this.steps) { return [WaldeTransition.start(steps.classify), WaldeTransition.from(steps.classify).toEnd()]; }',
+          '}',
+        ].join('\n'),
+      });
+      linkZod(cloud.rootDir);
+      installOlderSdk(cloud);
+      fs.writeFileSync(cloud.file('node_modules/@walde.ai/sdk/index.js'), OLDER_SDK, 'utf-8');
+      const file = cloud.file('src/workflows/handle-mail.ts');
+      const output = await runnerWithTimeout(20_000).run({
+        taskFilePaths: [{ filePath: cloud.file('src/tasks/classify.ts'), sourceKind: 'tasks' }],
+        storeFilePaths: [], userPoolFilePaths: [], workflowFilePaths: [file], storesDirectoryPath: cloud.storesDir,
+      });
+      return { file, output };
+    };
+
+    it('is refused with the advice to update the SDK', async () => {
+      const { file, output } = await runWith('WaldeStep.forEach((s) => s.mails, Classify)');
+
+      expect(output.workflows).toEqual([]);
+      expect(output.failures).toEqual([{ file, message: expect.stringMatching(/forEach is not a function.*The @walde\.ai\/sdk installed in dev\/cloud is older than this CLI\. .*update @walde\.ai\/sdk in the project/) }]);
+    });
+
+    it('never becomes a step that runs once, when a newer copy of the SDK built it', async () => {
+      const { file, output } = await runWith('Newer.forEach((s) => s.mails, Classify)', [`import { WaldeStep as Newer } from ${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))};`]);
+
+      expect(output.workflows).toEqual([]);
+      expect(output.failures).toEqual([{ file, message: `The @walde.ai/sdk installed in dev/cloud is too old to read "${file}". Update the package and push again.` }]);
+    });
+
+    it('does not keep a workflow without one from the push', async () => {
+      const { output } = await runWith('WaldeStep.of(Classify)');
+
+      expect(output.failures).toEqual([]);
+      expect(output.workflows).toMatchObject([{ name: 'handle-mail', steps: [{ key: 'classify' }] }]);
+    });
+  });
+
+  it('reads a workflow that an agent starts for a person who asks for it', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/workflows/reserve.ts': [
+        "import { WaldeStep, WaldeTransition, WaldeTrigger, WaldeWorkflow } from '@walde.ai/sdk';",
+        "import { z } from 'zod';",
+        'const StateSchema = z.object({ people: z.number() });',
+        'type State = z.infer<typeof StateSchema>;',
+        'export class ReserveWorkflow extends WaldeWorkflow<State> {',
+        '  static readonly stateSchema = StateSchema;',
+        "  readonly triggers = [WaldeTrigger.conversation('reserve-by-chat', {",
+        "    title: 'Table reservation', description: 'Reserves a table.', input: z.object({ people: z.number() }), timeZone: 'Europe/Rome', confirm: true,",
+        '  })];',
+        "  readonly steps = { pause: WaldeStep.wait('1d') };",
+        '  transitions(steps: typeof this.steps): readonly WaldeTransition<State>[] {',
+        '    return [WaldeTransition.start(steps.pause), WaldeTransition.from(steps.pause).toEnd()];',
+        '  }',
+        '}',
+      ].join('\n'),
+    });
+    linkZod(cloud.rootDir);
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], workflowFilePaths: [cloud.file('src/workflows/reserve.ts')], storesDirectoryPath: cloud.storesDir,
+    });
+
+    expect(output.failures).toEqual([]);
+    expect(output.workflows).toMatchObject([{ triggers: [{ id: 'reserve-by-chat', kind: 'conversation', title: 'Table reservation', timeZone: 'Europe/Rome', confirm: true }] }]);
+  });
+
+  it('says to update an SDK that knows loops and no WhatsApp commands, when a workflow has one', async () => {
+    const cloud = scaffoldCloudPackage({
+      'src/workflows/handle-mail.ts': [
+        "import { WaldeTrigger, WaldeWorkflow } from '@walde.ai/sdk';",
+        "import { z } from 'zod';",
+        'export class HandleMailWorkflow extends WaldeWorkflow<unknown> {',
+        '  static readonly stateSchema = z.object({});',
+        "  readonly triggers = [WaldeTrigger.whatsapp('order')];",
+        '  readonly steps = {};',
+        '  transitions() { return []; }',
+        '}',
+      ].join('\n'),
+    });
+    linkZod(cloud.rootDir);
+    installOlderSdk(cloud);
+    fs.writeFileSync(cloud.file('node_modules/@walde.ai/sdk/index.js'), [
+      `const { WaldeTrigger: { whatsapp, ...WaldeTrigger }, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+      'module.exports = { ...sdk, WaldeTrigger };',
+      '',
+    ].join('\n'), 'utf-8');
+    const file = cloud.file('src/workflows/handle-mail.ts');
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], workflowFilePaths: [file], storesDirectoryPath: cloud.storesDir,
+    });
+
+    expect(output.workflows).toEqual([]);
+    expect(output.failures).toEqual([{ file, message: expect.stringMatching(/whatsapp is not a function.*The @walde\.ai\/sdk installed in dev\/cloud is older than this CLI\. /) }]);
+  });
+
+  describe('a step that waits, with an SDK that knows loops and no waits', () => {
+    const runWith = async (step: string) => {
+      const cloud = scaffoldCloudPackage({
+        'src/workflows/remind.ts': [
+          "import { WaldeStep, WaldeTransition, WaldeWorkflow } from '@walde.ai/sdk';",
+          "import { z } from 'zod';",
+          'export class RemindWorkflow extends WaldeWorkflow<unknown> {',
+          '  static readonly stateSchema = z.object({});',
+          `  readonly steps = { pause: ${step} };`,
+          '  transitions(steps: typeof this.steps) { return [WaldeTransition.start(steps.pause), WaldeTransition.from(steps.pause).toEnd()]; }',
+          '}',
+        ].join('\n'),
+      });
+      linkZod(cloud.rootDir);
+      installOlderSdk(cloud);
+      fs.writeFileSync(cloud.file('node_modules/@walde.ai/sdk/index.js'), [
+        `const { WaldeStep, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+        'module.exports = { ...sdk, WaldeStep: { of: (task) => WaldeStep.of(task), forEach: (...args) => WaldeStep.forEach(...args) } };',
+        '',
+      ].join('\n'), 'utf-8');
+      const file = cloud.file('src/workflows/remind.ts');
+      const output = await runnerWithTimeout(20_000).run({
+        taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], workflowFilePaths: [file], storesDirectoryPath: cloud.storesDir,
+      });
+      return { file, output };
+    };
+
+    it.each(["wait('2d')", 'waitUntil((s) => s.pickupAt)'])('is refused as WaldeStep.%s with the advice to update the SDK', async (call) => {
+      const { file, output } = await runWith(`WaldeStep.${call}`);
+
+      expect(output.workflows).toEqual([]);
+      expect(output.failures).toEqual([{ file, message: expect.stringMatching(/wait(Until)? is not a function.*The @walde\.ai\/sdk installed in dev\/cloud is older than this CLI\. .*update @walde\.ai\/sdk in the project/) }]);
+    });
+  });
+
+  it('says to update an SDK that lacks a function the push calls, as 0.5.0 does', async () => {
+    const cloud = scaffoldCloudPackage({ 'src/stores/leads.ts': DEFAULT_STORE });
+    installOlderSdk(cloud);
+    fs.appendFileSync(cloud.file('node_modules/@walde.ai/sdk/index.js'), 'delete module.exports.claimCloudName;\ndelete module.exports.readStoreModuleWithClass;\n');
+    const file = cloud.file('src/stores/leads.ts');
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [file], storesDirectoryPath: cloud.storesDir, userPoolFilePaths: [],
+    });
+
+    expect(output.failures).toEqual([
+      { file, message: `The @walde.ai/sdk installed in dev/cloud is too old to read "${file}". Update the package and push again.` },
+    ]);
   });
 
   it('reads a chart module of src/charts and a task that grants it', async () => {
@@ -459,7 +1416,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
     expect(output.failures).toHaveLength(1);
     expect(output.failures[0].message).toContain('breaks rule 4');
     expect(output.tasks[0].permissions).toEqual([{ kind: 'files', name: 'contract-scans', capabilities: ['read', 'write'] }]);
-  }, 30_000);
+  });
 
   it('reports a ledger whose chart class is not exported by a file of src/charts', async () => {
     const cloud = scaffoldCloudPackage({
@@ -513,7 +1470,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
 
     expect(output.failures).toEqual([]);
     expect(output.tasks).toEqual([
-      { name: 'daily-digest', kind: 'task', triggers: [], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
+      { name: 'daily-digest', kind: 'task', triggers: [], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME, stepContract: null },
     ]);
   });
 
@@ -545,6 +1502,12 @@ describe('EsbuildCloudDescriptorRunner', () => {
       charts: [],
       tools: [],
       skills: [],
+      connectors: [],
+      agents: [],
+      agentProfiles: [],
+      agentSteps: [],
+      workflows: [],
+      caseCategories: [],
       ledgers: [],
       files: [],
       unreadDirectories: [],
@@ -569,7 +1532,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
       userPoolFilePaths: [],
     });
     expect(output.tasks).toEqual([
-      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
+      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME, stepContract: null },
     ]);
     expect(output.stores).toEqual([]);
   });
@@ -632,7 +1595,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
     });
     expect(output.failures).toEqual([]);
     expect(output.tasks).toEqual([
-      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
+      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME, stepContract: null },
     ]);
     expect(output.taskFiles).toEqual({ 'status-api': cloud.file('src/apis/status-api.ts') });
   });
@@ -649,7 +1612,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
     });
     expect(output.failures).toEqual([]);
     expect(output.tasks).toEqual([
-      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME },
+      { name: 'status-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'status-api' }], permissions: [], auth: { mode: 'public', branches: [] }, environment: [], runtime: DEFAULT_RUNTIME, stepContract: null },
     ]);
   });
 
@@ -1006,6 +1969,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
         auth: { mode: 'required', branches: [{ pool: 'users', rule: 'signed-in', values: [] }] },
         environment: [],
         runtime: DEFAULT_RUNTIME,
+        stepContract: null,
       },
       {
         name: 'open-endpoint',
@@ -1015,6 +1979,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
         auth: { mode: 'public', branches: [] },
         environment: [],
         runtime: DEFAULT_RUNTIME,
+        stepContract: null,
       },
     ]);
     expect(output.failures).toHaveLength(1);

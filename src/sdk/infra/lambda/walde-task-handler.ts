@@ -1,6 +1,7 @@
 import { declaresRawRequest } from '@/sdk/domain/entities/raw-request';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import type { BaseTriggerSource } from '@/sdk/domain/entities/task-invocation';
+import type { TaskHostContext } from '@/sdk/domain/ports/in/task-host-context';
 import type { ITaskContextProvider } from '@/sdk/domain/ports/out/task-context-provider';
 import type { ITaskCallerGate } from '@/sdk/domain/ports/out/task-caller-gate';
 import type { WaldeUserPoolClass } from '@/sdk/domain/entities/user-pool';
@@ -11,6 +12,8 @@ import { SqsDeadLetterForwarder } from '@/sdk/infra/adapters/sqs-dead-letter-for
 import { DefaultInvocationAdapterRegistryFactory } from '@/sdk/infra/runtime/default-invocation-adapter-registry';
 import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
 import type { TaskLogSite } from '@/sdk/infra/runtime/json-task-logger';
+import { nodeTaskCaseFactory } from '@/sdk/infra/runtime/case/node-task-case-factory';
+import type { TaskCaseFactory } from '@/sdk/infra/runtime/case/task-case-run';
 import { nodeDeclaredEnvironmentProvider } from '@/sdk/infra/runtime/node-declared-environment-provider';
 import { nodeTaskContextProvider } from '@/sdk/infra/runtime/node-task-context-provider';
 import { TaskRuntime } from '@/sdk/infra/runtime/task-runtime';
@@ -28,6 +31,7 @@ export interface TaskHandlerDependencies<TSource extends BaseTriggerSource<strin
   readonly callerGate?: ITaskCallerGate;
   readonly loggerFactory?: TaskLoggerFactory;
   readonly cloudFactory?: TaskCloudFactory;
+  readonly caseFactory?: TaskCaseFactory;
   /**
    * Where a record the task will not run goes, for the schedule and event
    * triggers: the default forwards to the dead-letter queue through SQS; a
@@ -63,12 +67,15 @@ export interface TaskHandlerOptions<TSource extends BaseTriggerSource<string, un
  * 1, so one invocation is one message, one outcome and one acknowledgment.
  * An SQS event with any other count is a configuration error of the
  * deployment, thrown so no record of it is acknowledged.
+ *
+ * The second argument is Lambda's context, or what the runner of a container
+ * gives in its place.
  */
 export class WaldeTaskHandler<TSource extends BaseTriggerSource<string, unknown> = BaseTriggerSource<string, unknown>> {
   constructor(private readonly runtime: TaskRuntime<unknown, unknown, TSource>) {}
 
-  async handle(rawEvent: unknown): Promise<unknown> {
-    return await this.runtime.handle(isSqsEvent(rawEvent) ? unwrapSqsEvent(rawEvent) : rawEvent);
+  async handle(rawEvent: unknown, host?: TaskHostContext): Promise<unknown> {
+    return await this.runtime.handle(isSqsEvent(rawEvent) ? unwrapSqsEvent(rawEvent) : rawEvent, host);
   }
 }
 
@@ -82,8 +89,9 @@ function loggerWithSite(site: TaskLogSite): TaskLoggerFactory {
  * the call with the Task's name and the kind the push read; the defaults are
  * the production ones — the HTTP, schedule and event adapters (the last two
  * forwarding dead letters through SQS), the Node context provider, the
- * caller gate over the project's user pools, the JSON logger, and
- * `MakeWaldeCloud()` as the outbound surface.
+ * caller gate over the project's user pools, the JSON logger,
+ * `MakeWaldeCloud()` as the outbound surface, and the files of a case over
+ * HTTP.
  */
 export function createTaskHandler<TSource extends BaseTriggerSource<string, unknown> = BaseTriggerSource<string, unknown>>(
   task: WaldeTask<unknown, unknown, TSource> | RuntimeTaskInstance,
@@ -96,6 +104,7 @@ export function createTaskHandler<TSource extends BaseTriggerSource<string, unkn
         // The default registry serves the production trigger kinds; a caller
         // that names another source supplies its own adapters.
         ?? (new DefaultInvocationAdapterRegistryFactory().create({
+          taskName: options.taskName,
           deadLetterForwarder: options.deadLetterForwarder ?? new SqsDeadLetterForwarder(),
           httpApi: { exposeErrorDetails: options.exposeErrorDetails === true, rawRequest: declaresRawRequest(task) },
         }) as unknown as InvocationAdapterRegistry<TSource>),
@@ -104,6 +113,7 @@ export function createTaskHandler<TSource extends BaseTriggerSource<string, unkn
       callerGate: options.callerGate ?? new ApiCallerGate(options.userPools),
       loggerFactory: options.loggerFactory ?? loggerWithSite(taskLogSiteFromEnvironment()),
       cloudFactory: options.cloudFactory ?? (() => MakeWaldeCloud()),
+      caseFactory: options.caseFactory ?? nodeTaskCaseFactory,
     },
     { taskName: options.taskName, defaultTaskKind: options.defaultTaskKind },
   );

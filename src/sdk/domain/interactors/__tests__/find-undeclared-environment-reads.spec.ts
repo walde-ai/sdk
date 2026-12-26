@@ -10,7 +10,7 @@ const DECLARERS: EnvironmentDeclarer[] = [
 ];
 
 /** Runs the finder over the files given; every task named is built from all of them, unless `bundleText` says what its output holds. */
-async function find(files: Record<string, string>, options: { tasks?: string[]; bundleText?: string; sharedLambda?: boolean } = {}) {
+async function find(files: Record<string, string>, options: { tasks?: string[]; bundleText?: string; sharedLambda?: boolean; workflowTasks?: string[]; jobTasks?: string[] } = {}) {
   const readFile = vi.fn(async (filePath: string): Promise<string> => {
     const name = filePath.slice('/project/'.length);
     if (files[name] === undefined) {
@@ -27,6 +27,8 @@ async function find(files: Record<string, string>, options: { tasks?: string[]; 
     })),
     declarers: DECLARERS,
     projectRootPath: '/project',
+    workflowTasks: new Set(options.workflowTasks),
+    jobTasks: new Set(options.jobTasks),
   });
   return { reads, readFile };
 }
@@ -76,10 +78,10 @@ describe('FindUndeclaredEnvironmentReads', () => {
     );
 
     expect(reads).toEqual([
-      { taskName: 'get-plan', kind: 'secret', name: 'GOOGLE_SECRET', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 3, sharedRuntime: false },
-      { taskName: 'get-rates', kind: 'variable', name: 'ECB_URL', computed: false, filePath: 'dev/cloud/src/apis/a.ts', line: 1, sharedRuntime: false },
-      { taskName: 'get-rates', kind: 'secret', name: 'EODHD_API_TOKEN', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 2, sharedRuntime: false },
-      { taskName: 'get-rates', kind: 'secret', name: 'GOOGLE_SECRET', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 3, sharedRuntime: false },
+      { taskName: 'get-plan', kind: 'secret', name: 'GOOGLE_SECRET', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 3, sharedRuntime: false, runByWorkflow: false, runsAsJob: false },
+      { taskName: 'get-rates', kind: 'variable', name: 'ECB_URL', computed: false, filePath: 'dev/cloud/src/apis/a.ts', line: 1, sharedRuntime: false, runByWorkflow: false, runsAsJob: false },
+      { taskName: 'get-rates', kind: 'secret', name: 'EODHD_API_TOKEN', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 2, sharedRuntime: false, runByWorkflow: false, runsAsJob: false },
+      { taskName: 'get-rates', kind: 'secret', name: 'GOOGLE_SECRET', computed: false, filePath: 'dev/cloud/src/lib/rates.ts', line: 3, sharedRuntime: false, runByWorkflow: false, runsAsJob: false },
     ]);
     expect(readFile).toHaveBeenCalledTimes(2);
   });
@@ -87,6 +89,16 @@ describe('FindUndeclaredEnvironmentReads', () => {
   it('marks a read of a task that shares a Lambda', async () => {
     const { reads } = await find({ 'a.ts': "MakeWaldeCloud().secret('EODHD_API_TOKEN');" }, { sharedLambda: true });
     expect(reads.map((read) => read.sharedRuntime)).toEqual([true]);
+  });
+
+  it('marks the reads of a task that a workflow runs', async () => {
+    const { reads } = await find({ 'a.ts': "MakeWaldeCloud().secret('EODHD_API_TOKEN');" }, { tasks: ['get-rates', 'classify'], workflowTasks: ['classify'] });
+    expect(reads.map((read) => [read.taskName, read.runByWorkflow])).toEqual([['classify', true], ['get-rates', false]]);
+  });
+
+  it('marks the reads of a job', async () => {
+    const { reads } = await find({ 'a.ts': "MakeWaldeCloud().secret('EODHD_API_TOKEN');" }, { tasks: ['get-rates', 'nightly'], jobTasks: ['nightly'] });
+    expect(reads.map((read) => [read.taskName, read.runsAsJob])).toEqual([['get-rates', false], ['nightly', true]]);
   });
 
   it('drops a literal read esbuild removed from the bundle', async () => {

@@ -141,6 +141,14 @@ describe('SharedTaskHandler', () => {
     expect((await call(handler, event('POST /get-order'))).status).toBe(200);
   });
 
+  it('answers a module that throws a value without a text', async () => {
+    const handler = handlerOf(entry('broken', async () => { throw Object.create(null); }));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect((await call(handler, event('POST /broken'))).status).toBe(500);
+    }
+    expect(lines[1]).toMatchObject({ message: 'Task failed', errorMessage: 'the task threw a value that has no text' });
+  });
+
   it('treats a class whose constructor throws like a module that throws', async () => {
     const handler = handlerOf(entry('broken', async () => { throw new TypeError('x is not a constructor'); }));
     expect((await call(handler, event('POST /broken'))).status).toBe(500);

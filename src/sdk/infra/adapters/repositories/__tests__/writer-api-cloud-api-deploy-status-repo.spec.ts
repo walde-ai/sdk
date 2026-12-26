@@ -41,7 +41,7 @@ const HANDLER_NOT_FOUND = new WaldeValidationError('Cloud code deploy not found'
 });
 
 describe('WriterApiCloudApiDeployStatusRepo', () => {
-  it('maps the task versions, and leaves them out for a platform that sends none', async () => {
+  it('maps the task and workflow versions, and leaves them out for a platform that sends none', async () => {
     const read = async (extra: Record<string, unknown>) => await new WriterApiCloudApiDeployStatusRepo({
       get: vi.fn(async () => ({ deploy: { deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', ...extra } })),
       post: vi.fn(),
@@ -50,7 +50,9 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
     } as unknown as BackendCommunication).read(INPUT);
 
     expect(await read({ publishedTaskVersions: ['a@2'], keptTaskVersions: [] })).toMatchObject({ publishedTaskVersions: ['a@2'], keptTaskVersions: [] });
+    expect(await read({ publishedWorkflows: ['handle-request@1'] })).toMatchObject({ publishedWorkflows: ['handle-request@1'] });
     const older = await read({});
+    expect(older).not.toHaveProperty('publishedWorkflows');
     expect(older).not.toHaveProperty('publishedTaskVersions');
     expect(older).not.toHaveProperty('keptTaskVersions');
   });
@@ -73,7 +75,8 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
     const changes = {
       tasksDeployed: 4, tasksDeleted: 0, storesCreated: 1, storesUpdated: 0, storesDeleted: 0,
       fileStoresCreated: 2, fileStoresUpdated: 0, fileStoresDeleted: 1,
-      feedsCreated: 1, feedsDeleted: 2,
+      connectorsCreated: 1, connectorsUpdated: 2, connectorsDeleted: 3,
+      feedsCreated: 1, feedsDeleted: 2, agentsDeployed: 3, agentsDeleted: 1, workflowsPublished: 2, workflowsRetired: 1, caseCategoriesAdded: 4, caseCategoriesRemoved: 3,
       userPoolsCreated: 0, userPoolsUpdated: 1, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 1, authorizersDeleted: 0,
     };
     const backend: BackendCommunication = {
@@ -91,16 +94,17 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
   });
 
   it.each([[[]], [['This account can run 6 vCPU at the same time and this project can use 16.']]])(
-    'maps the container warnings of a completed deploy: %j',
-    async (containerWarnings) => {
+    'maps the warnings of a completed deploy: %j',
+    async (warnings) => {
+      const both = { containerWarnings: warnings, workflowWarnings: warnings.map((warning) => `${warning} Workflow.`) };
       const backend: BackendCommunication = {
-        get: vi.fn(async () => ({ deploy: { deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', containerWarnings } })),
+        get: vi.fn(async () => ({ deploy: { deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', ...both } })),
         post: vi.fn(),
         put: vi.fn(),
         delete: vi.fn(),
       };
 
-      await expect(new WriterApiCloudApiDeployStatusRepo(backend).read(INPUT)).resolves.toMatchObject({ containerWarnings });
+      await expect(new WriterApiCloudApiDeployStatusRepo(backend).read(INPUT)).resolves.toMatchObject(both);
     },
   );
 
@@ -120,7 +124,8 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
     expect(status.changes).toEqual({
       tasksDeployed: 2, tasksDeleted: 0, storesCreated: 3, storesUpdated: 0, storesDeleted: 0,
       fileStoresCreated: 0, fileStoresUpdated: 0, fileStoresDeleted: 0,
-      feedsCreated: 0, feedsDeleted: 0,
+      connectorsCreated: 0, connectorsUpdated: 0, connectorsDeleted: 0,
+      feedsCreated: 0, feedsDeleted: 0, agentsDeployed: 0, agentsDeleted: 0, workflowsPublished: 0, workflowsRetired: 0, caseCategoriesAdded: 0, caseCategoriesRemoved: 0,
       userPoolsCreated: 0, userPoolsUpdated: 0, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 0, authorizersDeleted: 0,
     });
   });

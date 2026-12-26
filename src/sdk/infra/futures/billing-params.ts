@@ -3,6 +3,7 @@ import type {
   BillingQuoteKind,
 } from '@/sdk/domain/entities/billing';
 import { WaldeValidationError } from '@/sdk/domain/errors';
+import { mintUlid } from '@/sdk/infra/ulid';
 
 /** The largest `limit` the invoice list accepts. */
 export const BILLING_INVOICES_MAX_LIMIT = 50;
@@ -11,7 +12,6 @@ export const BILLING_INVOICES_MAX_LIMIT = 50;
 export const BILLING_REQUEST_ID_PATTERN = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
 
 const QUOTE_KINDS: readonly BillingQuoteKind[] = ['subscribe', 'change', 'credits'];
-const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 
 /** A credit quantity: a positive integer, else `WaldeValidationError`. */
 export function validateBillingQuantity(quantity: unknown): number {
@@ -90,22 +90,10 @@ export function validatePaymentMethodChoice(choice: unknown): BillingPaymentMeth
 }
 
 /**
- * Mints the `requestId` of a charge: a ULID (48 bits of time, 80 random
- * bits). A caller mints one per dialog or command and sends it with every
- * retry of the same charge, so a repeated call charges once.
+ * Mints the `requestId` of a charge, a ULID. A caller mints one per dialog or
+ * command and sends it with every retry of the same charge, so a repeated
+ * call charges once.
  */
 export function mintBillingRequestId(now: () => number = Date.now): string {
-  let time = Math.max(0, Math.floor(now()));
-  let timePart = '';
-  for (let index = 0; index < 10; index++) {
-    timePart = CROCKFORD[time % 32] + timePart;
-    time = Math.floor(time / 32);
-  }
-  const random = new Uint8Array(16);
-  globalThis.crypto.getRandomValues(random);
-  let randomPart = '';
-  for (let index = 0; index < 16; index++) {
-    randomPart += CROCKFORD[(random[index] ?? 0) % 32];
-  }
-  return timePart + randomPart;
+  return mintUlid(now);
 }

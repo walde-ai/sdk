@@ -113,6 +113,7 @@ describe('session context boot read', () => {
       tenantDescription: 'A retailer.',
       openerEmail: 'marco@example.com',
       user: { firstName: 'Marco', lastName: 'Rossi', language: 'it', description: '' },
+      businessAgents: [{ name: 'Support', project: 'Shop', address: '@support', description: 'Answers questions about orders.' }],
     }));
     const repo: SessionContextRepository = { get };
 
@@ -122,5 +123,6 @@ describe('session context boot read', () => {
     const result = await future.get().resolve();
     expect(result.unwrap().tenantDescription).toBe('A retailer.');
     expect(result.unwrap().user.language).toBe('it');
+    expect(result.unwrap().businessAgents).toEqual([{ name: 'Support', project: 'Shop', address: '@support', description: 'Answers questions about orders.' }]);
   });
 });

@@ -11,9 +11,92 @@ export { WaldeTask } from './sdk/domain/entities/task';
 export { WaldeApi } from './sdk/domain/entities/api';
 // Tools: the class an agent's function extends, browser-safe as a task is.
 export { WaldeTool } from './sdk/domain/entities/tool';
+export { WaldeInbox } from './sdk/domain/entities/inbox';
+export type { WaldeNoteRecipient, WaldePlatformTool } from './sdk/domain/entities/inbox';
 export { WaldeSkill } from './sdk/domain/entities/skill';
 export type { WaldeSkillFile } from './sdk/domain/entities/skill';
+// Connectors: the class whose tools reach an external service, browser-safe as a task is.
+export { WaldeConnector } from './sdk/domain/entities/connector';
+export { ConnectorUse } from './sdk/domain/entities/connector-use';
+export { ChannelConnectorUse, WaldeChannelConnector, WaldeHub, WaldeTelegram, WaldeWhatsApp } from './sdk/domain/entities/channel-connectors';
+export type { AllowedMessage, ChannelMessageLimits, ConversationChannel, WaldeWhatsAppUseOptions } from './sdk/domain/entities/channel-connectors';
+export type { ConnectorEntry, ConnectorToolKey, ConnectorToolLimits } from './sdk/domain/entities/connector-use';
+// What a call of a connector's tool may contain, for the second argument of `allow`.
+export { WaldeParam } from './sdk/domain/entities/param-limit';
+export type { BoundOperand, LimitOperand, ParamLimit, ParamLimits } from './sdk/domain/entities/param-limit';
+export type { ConnectorRun, ConnectorToolContext, WaldeConnectorTool, WaldeConnectorToolDeclaration } from './sdk/domain/entities/connector';
+export { WaldeAgent } from './sdk/domain/entities/agent';
+export { WaldeAgentProfile } from './sdk/domain/entities/agent-profile';
+export type { WaldeAgentChat } from './sdk/domain/entities/agent-profile';
+export { WaldeAgentStep } from './sdk/domain/entities/agent-step';
+// The first message of a step's run, which Walde's container writes and `walde agent check` shows.
+export { MAX_AGENT_STEP_INPUT_LENGTH } from './sdk/domain/entities/agent-limits';
+export { composeGoalMessage } from './sdk/domain/entities/goal-message';
 export type { WaldeRunPerson, WaldeToolContext, WaldeToolRun } from './sdk/domain/entities/tool-context';
+// Workflows: the classes a workflow is written with, browser-safe as a task is.
+export { WaldeStep } from './sdk/domain/entities/workflow/walde-step';
+export type {
+  WaldeForEachStep, WaldeStepClass, WaldeStepCollection, WaldeStepDeclaration, WaldeStepLoop, WaldeStepOptions, WaldeWait, WaldeWaitStep, WaldeWaitStepOptions, WaldeWorkflowStep,
+  WorkflowListCallback, WorkflowTimeCallback,
+} from './sdk/domain/entities/workflow/walde-step';
+export { WaldeCallbackStep } from './sdk/domain/entities/workflow/walde-callback-step';
+export type { WaldeCompletionToken } from './sdk/domain/entities/workflow/completion-token';
+export { WaldeHumanStep } from './sdk/domain/entities/workflow/walde-human-step';
+export type { WaldeHumanQuestion, WaldeHumanRecipient, WaldeHumanReplyPart } from './sdk/domain/entities/workflow/walde-human-step';
+export { Retry } from './sdk/domain/entities/workflow/retry';
+export type { RetryPolicy } from './sdk/domain/entities/workflow/retry';
+export { WaldeTransition } from './sdk/domain/entities/workflow/walde-transition';
+export type { WaldeAnyStepOrigin, WaldeTransitionOrigin, WaldeTransitionRow, WaldeTransitionTargets } from './sdk/domain/entities/workflow/walde-transition';
+export { WaldeWorkflow } from './sdk/domain/entities/workflow/walde-workflow';
+export type { WaldeWorkflowClass, WorkflowUpgradePolicy } from './sdk/domain/entities/workflow/walde-workflow';
+export { WaldeWorkflowVersion } from './sdk/domain/entities/workflow/walde-workflow-version';
+export type { WaldeWorkflowVersionClass, WaldeWorkflowVersionState } from './sdk/domain/entities/workflow/walde-workflow-version';
+export type { WaldeWorkflowVersionChain, WaldeWorkflowVersionsFactory } from './sdk/domain/entities/workflow/workflow-version-chain';
+export type { WaldeConversationFile, WaldeConversationRequest } from './sdk/domain/entities/workflow/conversation-request';
+export type { WaldeWhatsAppFile, WaldeWhatsAppMessage } from './sdk/domain/entities/workflow/whatsapp-message';
+export type { WorkflowCondition, WorkflowConditionNode, WorkflowStateReference } from './sdk/domain/entities/workflow/workflow-condition';
+// Case categories: the class a project declares them with, browser-safe as a workflow is.
+export { WaldeCaseCategories } from './sdk/domain/entities/case/case-categories';
+export type { WaldeCaseCategoriesClass } from './sdk/domain/entities/case/case-categories';
+export type { WaldeCaseCategoriesRegistry, WaldeCaseCategory } from './sdk/domain/entities/case/case-categories-registry';
+// Cases in cloud code (#2074): a task declares `WaldeCases.grant()` in its
+// `permissions` and works through `this.cloud().cases()` and `.case(...)`.
+export { WaldeCases } from './sdk/domain/entities/grant/case-grant';
+export type { WaldeCaseCapability, WaldeCaseGrant } from './sdk/domain/entities/grant/case-grant';
+export type { WaldeCloudCase, WaldeCloudCaseRequester } from './sdk/domain/entities/grant/walde-cloud-case';
+export type { WaldeGrantedCase, WaldeGrantedCases } from './sdk/domain/entities/grant/walde-cloud-types';
+export type {
+  CaseChangeOptions,
+  CloudCaseFileParams,
+  CloudCaseListParams,
+  CloudStartExecutionOnNewCaseParams,
+  WaldeCaseResolvable,
+  WaldeCloudCaseOperations,
+  WaldeCloudCasesOperations,
+} from './sdk/domain/ports/in/cloud-case-operations';
+export type { CasePoolUser, CloudCaseUser, SignedInCaseUser } from './sdk/domain/entities/case/signed-in-case-user';
+export type { AttachedCaseFile, CaseReference, PostedCaseComment, StartedTaskExecution } from './sdk/domain/entities/case/task-case-operations';
+export { WaldeCaseAccessError } from './sdk/domain/errors/walde-case-access-error';
+export { WaldeCaseError, CASE_ERROR_REASONS, isWaldeCaseErrorReason } from './sdk/domain/errors/walde-case-error';
+export type { WaldeCaseErrorReason } from './sdk/domain/errors/walde-case-error';
+export { WaldeWorkflowError, WORKFLOW_ERROR_REASONS, isWaldeWorkflowErrorReason } from './sdk/domain/errors/walde-workflow-error';
+export type { WaldeWorkflowErrorReason, WaldeWorkflowIssue } from './sdk/domain/errors/walde-workflow-error';
+export type { CaseAssignee, CaseRequester, CaseResolution, CaseStatus, CaseUser, WaldeCase } from './sdk/domain/entities/case/walde-case';
+export type { CaseAuthor, CaseChannel, WaldeCaseEvent } from './sdk/domain/entities/case/walde-case-event';
+export type { OpenedCaseFile, WaldeCaseFile } from './sdk/domain/entities/case/walde-case-file';
+export type { WaldeCaseEventPage, WaldeCasePage } from './sdk/domain/entities/case/walde-case-page';
+export type { CaseParams } from './sdk/domain/entities/case/case-address';
+export type { StartExecutionParams } from './sdk/domain/entities/case/started-execution';
+export type {
+  CaseCommentParams,
+  CaseDetailChange,
+  CaseEventsParams,
+  CasePageParams,
+  CasePauseParams,
+  CaseResolutionParams,
+  CaseRunParams,
+  CaseStatusParams,
+} from './sdk/domain/entities/case/case-operations';
 // The grant typing surface a UI compilation may name when it mirrors a
 // handler's `this.cloud()` client type (types only; `cloud()` itself refuses
 // at run time in a browser bundle).
@@ -40,7 +123,8 @@ export type {
   UserPoolGroups,
   UserPoolAttributes,
 } from './sdk/domain/entities/user-pool-auth-types';
-export type { WaldeUser, WaldeUserPoolParam } from './sdk/domain/entities/auth/walde-user';
+export { WaldeUser } from './sdk/domain/entities/auth/walde-user';
+export type { WaldeAllUsers, WaldeRecipient, WaldeRootUser, WaldeUserByEmail, WaldeUserFromInput, WaldeUserPoolParam } from './sdk/domain/entities/auth/walde-user';
 export { WaldeAuth } from './sdk/domain/entities/auth-rule';
 export type {
   WaldeAuthRule,
@@ -282,8 +366,13 @@ export type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from '
 // Where a task runs: `readonly runtime = WaldeRuntime.dedicated({ memory: 1024, timeout: '5m' })`.
 export { WaldeRuntime, RUNTIME_BRAND } from './sdk/domain/entities/task-runtime-declaration';
 export type {
+  WaldeContainerPoolOptions,
+  WaldeContainerPoolRuntime,
+  WaldeContainerSize,
   WaldeDedicatedRuntime,
   WaldeDedicatedRuntimeOptions,
+  WaldeJobRuntime,
+  WaldeJobRuntimeOptions,
   WaldeGroupedRuntime,
   WaldePooledRuntime,
   WaldeSharedRuntimeOptions,
@@ -298,6 +387,9 @@ export type {
   TaskTrigger,
   WaldeScheduleTrigger,
   WaldeEventTrigger,
+  WaldeWhatsAppTrigger,
+  WaldeConversationOptions,
+  WaldeConversationTrigger,
   WaldeScheduleValue,
 } from './sdk/domain/entities/task-trigger';
 export type {
@@ -325,6 +417,7 @@ export type {
   HttpApiTriggerSource,
   ScheduleTriggerSource,
   EventTriggerSource,
+  WorkflowStepTriggerSource,
   TaskInvocationEvent,
   TaskInvocation,
 } from './sdk/domain/entities/task-invocation';
@@ -338,6 +431,7 @@ export type {
   TaskContext,
   ApiTaskContext,
 } from './sdk/domain/entities/task-context';
+export type { NewTaskCaseFile, TaskCase, TaskCaseFile } from './sdk/domain/entities/task-case';
 export { WaldeEnv } from './sdk/domain/entities/environment';
 export type {
   EnvironmentEntryKind,
@@ -472,7 +566,7 @@ export type {
 } from './sdk/domain/entities/knowledge-base';
 
 // WebSocket session types for hub chat
-export type { ChatNewData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatAttachmentStatusData, ChatCostEstimateData, BackgroundTaskAgent, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ContextItem, OpeningDisplay } from '@walde.ai/ws-protocol';
+export type { ChatNewData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatAttachmentStatusData, ChatCostEstimateData, BackgroundTaskAgent, BriefUpdatedData, BriefTodosData, ChatWorkflowRequestData, ChatWorkflowRequestState, ChatWorkflowRequestValue, EstimateUpdatedData, UiNavData, ContextItem, OpeningDisplay } from '@walde.ai/ws-protocol';
 export type { IWaldeWSSession } from './sdk/domain/ports/in/walde-ws-session';
 
 // Google sign-in of a federated user pool
@@ -533,6 +627,7 @@ export type {
   BillingInvoicesPage,
   BillingInvoicesInput,
 } from './sdk/domain/entities/billing';
+export { WaldeWorkflowRequestError } from './sdk/domain/errors/walde-workflow-request-error';
 export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
 export type { WaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
 export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './sdk/infra/futures/billing-params';
@@ -551,6 +646,11 @@ export type {
 
 // Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
 export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './sdk/domain/entities/open-item';
+
+// The Inbox — admin.inbox() and the pages of admin.chats({ limit, cursor, query }); never mediated
+export type { InboxNote, InboxNoteDetail, InboxNotesPage } from './sdk/domain/entities/inbox-note';
+export type { ChatsPage } from './sdk/domain/entities/chats-page';
+export type { ListPageInput } from './sdk/domain/entities/list-page';
 
 // GitHub — the result types and the error of admin.github() and project({ id }).github() (spec issues/2026-12-18-github-integration, spec-02); the chain rides the browser-admin entry
 export type {

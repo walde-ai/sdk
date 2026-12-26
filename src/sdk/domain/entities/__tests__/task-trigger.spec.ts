@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 
 import { SCHEDULE_BRAND, TRIGGER_BRAND, TRIGGER_PAYLOAD, WaldeTrigger } from '../task-trigger';
 import { WaldeSchedule } from '../schedule';
@@ -57,9 +58,9 @@ describe('WaldeTrigger: the phantom payload and the brands', () => {
     expect(TRIGGER_PAYLOAD in trigger).toBe(false);
   });
 
-  it('keeps the builder frozen with its three factories', () => {
+  it('keeps the builder frozen with its four factories', () => {
     expect(Object.isFrozen(WaldeTrigger)).toBe(true);
-    expect(Object.keys(WaldeTrigger)).toEqual(['httpApi', 'schedule', 'event']);
+    expect(Object.keys(WaldeTrigger)).toEqual(['httpApi', 'schedule', 'event', 'whatsapp', 'conversation']);
   });
 });
 
@@ -124,5 +125,26 @@ describe('WaldeTrigger.event', () => {
   it('answers a new frozen trigger on every call', () => {
     expect(WaldeTrigger.event('on-lead', definition)).not.toBe(WaldeTrigger.event('on-lead', definition));
     expect(WaldeTrigger.event('on-lead', definition)).toEqual(WaldeTrigger.event('on-lead', definition));
+  });
+});
+
+describe('WaldeTrigger.whatsapp', () => {
+  it('builds a frozen trigger whose id is the command, and writes nothing under the phantom payload', () => {
+    const trigger = WaldeTrigger.whatsapp('order');
+
+    expect(trigger).toEqual({ [TRIGGER_BRAND]: true, kind: 'whatsapp', id: 'order' });
+    expect(Object.isFrozen(trigger)).toBe(true);
+    expect(TRIGGER_PAYLOAD in trigger).toBe(false);
+  });
+});
+
+describe('WaldeTrigger.conversation', () => {
+  it('builds a frozen trigger with its id and its options, and writes nothing under the phantom payload', () => {
+    const options = { title: 'Pizza order', description: 'Orders pizzas.', input: z.object({}), timeZone: 'Europe/Rome', confirm: true };
+    const trigger = WaldeTrigger.conversation('order-by-chat', options);
+
+    expect(trigger).toEqual({ [TRIGGER_BRAND]: true, kind: 'conversation', id: 'order-by-chat', options });
+    expect(Object.isFrozen(trigger)).toBe(true);
+    expect(TRIGGER_PAYLOAD in trigger).toBe(false);
   });
 });

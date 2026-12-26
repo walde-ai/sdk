@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { WaldeRawRequest } from '../raw-request';
-import { WaldeInput } from '../task-input';
+import { WaldeTask } from '../task';
+import { NO_INPUT_BRAND, WaldeInput, isNoInputSchema } from '../task-input';
 
 /**
  * `WaldeInput` is the zero-dependency way a Task declares its input schema.
@@ -28,6 +29,25 @@ describe('WaldeInput.none', () => {
 
     expect(Object.isFrozen(schema)).toBe(true);
     expect(Object.isFrozen(WaldeInput.none())).toBe(true);
+  });
+});
+
+describe('NO_INPUT_BRAND', () => {
+  it('marks the schema of WaldeInput.none(), whichever copy of the SDK built it', () => {
+    expect(NO_INPUT_BRAND).toBe(Symbol.for('walde.task.input.none'));
+    expect(isNoInputSchema(WaldeInput.none())).toBe(true);
+    expect(isNoInputSchema({ [Symbol.for('walde.task.input.none')]: true })).toBe(true);
+  });
+
+  it.each([
+    ['WaldeInput.unknown()', WaldeInput.unknown()],
+    ['WaldeInput.rawRequest()', WaldeInput.rawRequest()],
+    ['a schema of its own', { safeParse: () => ({ success: true }) }],
+    ['undefined', undefined],
+    ['null', null],
+    ['text', 'none'],
+  ])('does not mark %s', (_label, schema) => {
+    expect(isNoInputSchema(schema)).toBe(false);
   });
 });
 
@@ -72,5 +92,21 @@ describe('WaldeInput.rawRequest', () => {
 
   it('returns a frozen schema', () => {
     expect(Object.isFrozen(WaldeInput.rawRequest())).toBe(true);
+  });
+});
+
+describe('WaldeTask', () => {
+  class StepOnly extends WaldeTask {
+    readonly inputSchema = WaldeInput.none();
+
+    async handler(): Promise<void> {}
+  }
+
+  it('has no trigger and no output schema unless it declares them', () => {
+    const task = new StepOnly();
+
+    expect(task.triggers).toEqual([]);
+    expect(Object.isFrozen(task.triggers)).toBe(true);
+    expect(task.outputSchema).toBeUndefined();
   });
 });

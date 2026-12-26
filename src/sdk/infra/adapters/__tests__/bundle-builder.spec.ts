@@ -1,9 +1,7 @@
 import { createHash } from 'crypto';
-import { createRequire } from 'module';
 import * as fs from 'fs';
 import { createRequire } from 'module';
 import * as os from 'os';
-import { createRequire } from 'module';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -62,6 +60,18 @@ function apiSource(name: string, answer = 'ok'): string {
     '}',
   ].join('\n');
 }
+
+const CONNECTOR = [
+  "import { WaldeConnector } from '@walde.ai/sdk';",
+  "import { z } from 'zod';",
+  'const schemas = { inputSchema: z.object({ id: z.string() }), outputSchema: z.object({ answer: z.string() }) };',
+  'export class Stripe extends WaldeConnector {',
+  '  readonly tools = {',
+  "    listPrices: this.tool({ description: 'Lists.', ...schemas, handler: async (input) => ({ answer: input.id }) }),",
+  "    refundPayment: this.tool({ description: 'Refunds.', ...schemas, handler: async (input) => ({ answer: `refund ${input.id}` }) }),",
+  '  };',
+  '}',
+].join('\n');
 
 function apiTask(cloud: { file(rel: string): string }, name: string): BundleTaskInput {
   return { name, kind: 'api', filePath: cloud.file(`src/apis/${name}.ts`) };
@@ -216,6 +226,56 @@ describe('BundleBuilder', () => {
     }
   }, BUILD_TIMEOUT_MS);
 
+  describe("the tools of a connector", () => {
+    const tool = (cloud: { file(rel: string): string }, name: string, key: string, definitionHash: string): BundleTaskInput => ({
+      name, kind: 'connector-tool', filePath: cloud.file('src/connectors/stripe.ts'), connectorTool: { connector: 'stripe', key, definitionHash },
+    });
+    const scaffold = () => {
+      const cloud = scaffoldCloud({
+        'src/connectors/stripe.ts': CONNECTOR,
+        'src/user-pools/users.ts': "import { WaldeUserPool } from '@walde.ai/sdk';\nexport class UsersUserPool extends WaldeUserPool { static readonly marker = 'the-pool-marker'; }",
+      });
+      fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), path.join(cloud.rootDir, 'node_modules/zod'), 'dir');
+      return cloud;
+    };
+    const callOf = (task: string) => ({
+      source: 'walde.connector-call', apiVersion: '2026-12-24', task, callId: 'c', callKey: 'k', acceptedAt: '2026-12-24T10:00:00.000Z',
+      run: { id: 'r', agent: 'a', profile: 'p' }, arguments: '{"id":"pi_1"}', limitedParameters: [],
+    });
+    const invoke = async (cloud: { file(rel: string): string }, bundle: Uint8Array, task: string): Promise<unknown> => {
+      const bundlePath = cloud.file(`${task}.cjs`);
+      fs.writeFileSync(bundlePath, bundle);
+      vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      const { handler } = createRequire(bundlePath)(bundlePath) as { handler(event: unknown): Promise<unknown> };
+      const answer = await handler(callOf(task));
+      vi.mocked(console.log).mockRestore();
+      return answer;
+    };
+
+    it('wraps one tool per bundle, holds the hash of its definition, and leaves the user pools out', async () => {
+      const cloud = scaffold();
+      const build = async (hash: string) => (await new BundleBuilder().build({
+        siteId: 'site-1', tasks: [tool(cloud, 'stripe-list-prices', 'listPrices', hash)], userPoolFilePaths: [cloud.file('src/user-pools/users.ts')],
+      }))[0];
+      const first = await build('hash-of-one-skill');
+      expect(text(first.bundle)).toContain('hash-of-one-skill');
+      expect(text(first.bundle)).not.toContain('the-pool-marker');
+      expect((await build('hash-of-another')).hash).not.toBe(first.hash);
+      expect((await build('hash-of-one-skill')).hash).toBe(first.hash);
+      expect(await invoke(cloud, first.bundle, 'stripe-list-prices')).toMatchObject({ outcome: { kind: 'succeeded', output: '{"answer":"pi_1"}' } });
+    }, BUILD_TIMEOUT_MS);
+
+    it('holds the tools of one connector in a shared Lambda', async () => {
+      const cloud = scaffold();
+      const bundles = await new BundleBuilder().build({
+        siteId: 'site-1', userPoolFilePaths: [],
+        tasks: [tool(cloud, 'stripe-list-prices', 'listPrices', 'h1'), tool(cloud, 'stripe-refund-payment', 'refundPayment', 'h2')],
+        sharedLambdas: [{ lambdaName: 'site-1-0a1b2c3d', tasks: ['stripe-list-prices', 'stripe-refund-payment'] }],
+      });
+      expect(await invoke(cloud, bundles[0].bundle, 'stripe-refund-payment')).toMatchObject({ outcome: { kind: 'succeeded', output: '{"answer":"refund pi_1"}' } });
+    }, BUILD_TIMEOUT_MS);
+  });
+
   it('makes no esbuild call and answers no bundle for an empty task list', async () => {
     const result = await new BundleBuilder().build({ siteId: 'site-1', tasks: [], userPoolFilePaths: [] });
     expect(result).toEqual([]);
@@ -271,6 +331,55 @@ describe('BundleBuilder', () => {
     ]);
     // The SDK's own code is in the bundle, linked from outside a node_modules directory.
     expect(text(bundles[0].bundle)).toContain('createTaskHandler');
+  }, BUILD_TIMEOUT_MS);
+
+  it('names the files that import a module that starts programs, with the package that holds them', async () => {
+    const cloud = scaffoldCloud({
+      'node_modules/@img/sharp/package.json': JSON.stringify({ name: '@img/sharp', main: 'index.js' }),
+      'node_modules/@img/sharp/index.js': "const { Worker } = require('worker_threads'); exports.sharp = () => Worker;",
+      'src/lib/convert.ts': "import { spawn } from 'node:child_process';\nimport { readFileSync } from 'fs';\nexport function convert() { return [spawn, readFileSync]; }",
+      'src/lib/unused.ts': "import { fork } from 'cluster';\nexport function neverCalled() { return fork; }",
+      'src/apis/get-plan.ts': apiSource('get-plan'),
+      'src/apis/convert-image.ts': [
+        "import { sharp } from '@img/sharp';",
+        "import { convert } from '../lib/convert';",
+        "import { neverCalled } from '../lib/unused';",
+        apiSource('convert-image').replace('return {', 'return { sharp, convert,'),
+      ].join('\n'),
+    });
+    const root = fs.realpathSync(cloud.rootDir);
+    const bundles = await new BundleBuilder().build({
+      siteId: 'site-1',
+      tasks: [apiTask(cloud, 'convert-image'), apiTask(cloud, 'get-plan')],
+      userPoolFilePaths: [],
+    });
+    const own = bundles.map(({ builtinImports }) => builtinImports.filter(({ filePath }) => filePath.startsWith(root)).map((found) => ({ ...found, filePath: path.relative(root, found.filePath) })));
+    expect(own).toEqual([[
+      { module: 'worker_threads', filePath: 'node_modules/@img/sharp/index.js', packageName: '@img/sharp' },
+      { module: 'child_process', filePath: 'src/lib/convert.ts', packageName: '' },
+    ], []]);
+    // What every bundle holds is the SDK's and the AWS packages', which the push leaves out.
+    const others = bundles[1].builtinImports.map(({ packageName }) => packageName);
+    expect(others.filter((name) => !/^(@walde\.ai\/sdk$|@aws-sdk\/|@smithy\/)/.test(name))).toEqual([]);
+  }, BUILD_TIMEOUT_MS);
+
+  it('hands the context of Lambda to the task of a dedicated and of a shared Lambda (#2053)', async () => {
+    const readsTime = (name: string): string => apiSource(name).replace('answer: "ok"', 'answer: this.context.signal.aborted ? "stopped" : "running"');
+    const cloud = scaffoldCloud({ 'src/apis/get-plan.ts': readsTime('get-plan'), 'src/apis/get-rates.ts': readsTime('get-rates') });
+    const tasks = ['get-plan', 'get-rates'].map((name) => ({ ...apiTask(cloud, name), routeName: name }));
+    const build = async (sharedLambdas: { lambdaName: string; tasks: string[] }[]): Promise<Uint8Array> =>
+      (await new BundleBuilder().build({ siteId: 'site-1', tasks, userPoolFilePaths: [], sharedLambdas }))[0].bundle;
+    const context = { functionName: 'f', awsRequestId: 'r', logGroupName: 'g', logStreamName: 's', getRemainingTimeInMillis: () => 0 };
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+
+    for (const [index, bundle] of [await build([]), await build([{ lambdaName: 'site-1-5f1c9a2e', tasks: ['get-plan', 'get-rates'] }])].entries()) {
+      const file = path.join(cloud.rootDir, `loaded-${index}.cjs`);
+      fs.writeFileSync(file, bundle);
+      const { handler } = createRequire(file)(file) as { handler(event: unknown, context: unknown): Promise<{ body: string }> };
+      const answer = await handler({ routeKey: 'GET /get-plan', requestContext: { http: { method: 'GET', path: '/get-plan' } } }, context);
+      expect(JSON.parse(answer.body)).toMatchObject({ payload: { answer: 'stopped' } });
+    }
+    vi.mocked(console.log).mockRestore();
   }, BUILD_TIMEOUT_MS);
 
   it('builds the bytes esbuild builds without a metafile, so hashes do not change', async () => {
@@ -432,6 +541,57 @@ describe('BundleBuilder', () => {
       expect(await subscribe('stock')).toEqual({ isAuthorized: true, ttlOverride: 0 });
       expect(await subscribe('announcements')).toEqual({ isAuthorized: true, ttlOverride: 0 });
       expect(await subscribe('elsewhere')).toEqual({ isAuthorized: false, ttlOverride: 0 });
+    }, BUILD_TIMEOUT_MS);
+  });
+
+  describe('the upgrade function of a workflow', () => {
+    const VERSIONS = [
+      "import { WaldeWorkflowVersion } from '@walde.ai/sdk';",
+      "import { z } from 'zod';",
+      'const Old = z.object({ message: z.string() });',
+      'const New = z.object({ message: z.string(), count: z.number() });',
+      "class FlowV2 extends WaldeWorkflowVersion { static readonly version = '2'; static readonly stateSchema = New; }",
+      "export class FlowV1 extends WaldeWorkflowVersion { static readonly version = '1'; static readonly stateSchema = Old;",
+      '  static upgrade(state: z.infer<typeof Old>): z.infer<typeof New> { return { ...state, count: 1 }; } }',
+      'export { FlowV2 as Newest };',
+    ].join('\n');
+    const workflow = "import { WaldeWorkflow } from '@walde.ai/sdk';\nimport { GetCart } from '../apis/get-cart';\nexport class OrdersWorkflow extends WaldeWorkflow<unknown> { task = GetCart; }\n";
+
+    const build = async (answer: string) => {
+      const cloud = scaffoldCloud({
+        'src/apis/get-cart.ts': apiSource('get-cart', answer), 'src/workflows/orders.ts': workflow, 'src/workflows/orders.versions.ts': VERSIONS,
+      });
+      fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), cloud.file('node_modules/zod'), 'dir');
+      const bundles = await new BundleBuilder().build({
+        siteId: 'site-1',
+        tasks: [apiTask(cloud, 'get-cart')],
+        userPoolFilePaths: [],
+        workflowUpgrades: [{ taskName: 'orders.upgrade', workflow: 'orders', versionsFilePath: cloud.file('src/workflows/orders.versions.ts'), exportNames: ['Newest', 'FlowV1'] }],
+      });
+      return { cloud, bundles };
+    };
+
+    it('holds the versions file and none of the tasks, so a changed task leaves its hash alone', async () => {
+      const [{ cloud, bundles }, changed] = [await build('ok'), await build('changed')];
+      const [task, upgrade] = bundles;
+
+      expect(bundles.map(({ name }) => name)).toEqual(['get-cart', 'orders.upgrade']);
+      expect([upgrade.lambdaName, upgrade.sharedLambda]).toEqual([`site-1-${createHash('sha256').update('orders.upgrade').digest('hex').slice(0, 8)}`, false]);
+      const root = fs.realpathSync(cloud.file('src'));
+      expect(upgrade.sourceFilePaths.filter((file) => file.startsWith(root)).map((file) => path.relative(root, file))).toEqual(['workflows/orders.versions.ts']);
+      expect(changed.bundles[0].hash).not.toBe(task.hash);
+      expect(changed.bundles[1].hash).toBe(upgrade.hash);
+    }, BUILD_TIMEOUT_MS);
+
+    it('answers the engine with the classes in the order of the chain', async () => {
+      const { cloud, bundles } = await build('ok');
+      const bundlePath = cloud.file('orders.upgrade.cjs');
+      fs.writeFileSync(bundlePath, bundles[1].bundle);
+      const { handler } = createRequire(bundlePath)(bundlePath) as { handler: (event: unknown, context: unknown) => Promise<unknown> };
+
+      expect(await handler({
+        waldeInvocation: 'workflow-upgrade', apiVersion: '2026-12-24', workflow: 'orders', fromClass: '1', toClass: '2', state: { message: 'hi' },
+      }, { awsRequestId: 'request-1' })).toEqual({ apiVersion: '2026-12-24', status: 'upgraded', state: { message: 'hi', count: 1 } });
     }, BUILD_TIMEOUT_MS);
   });
 });

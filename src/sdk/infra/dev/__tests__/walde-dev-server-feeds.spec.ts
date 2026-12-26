@@ -1,5 +1,4 @@
 import * as fs from 'node:fs';
-import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
@@ -14,6 +13,7 @@ import type { FrontendFeed } from '@/sdk/infra/futures/frontend-feed';
 import type { WaldeFuture } from '@/sdk/infra/futures/walde-future';
 import { MakeWalde } from '@/sdk/make-walde';
 import { WaldeDevServer } from '../walde-dev-server';
+import { freePort } from './free-port';
 
 const SDK_ENTRY = path.resolve(__dirname, '../../../../node.ts');
 
@@ -72,16 +72,6 @@ export class ShipOrder extends WaldeApi<{ orderId: string }, unknown> {
     return published.isOk() ? published.unwrap() : { error: published.unwrapErr().message };
   }
 }`;
-
-async function freePort(): Promise<number> {
-  return await new Promise((resolve) => {
-    const probe = net.createServer();
-    probe.listen(0, () => {
-      const { port } = probe.address() as net.AddressInfo;
-      probe.close(() => resolve(port));
-    });
-  });
-}
 
 /**
  * Feeds under `walde dev` (spec issues/2026-12-22-walde-reactivity, parts 1
@@ -315,6 +305,11 @@ describe('WaldeDevServer: the local feeds', () => {
     it('refuses a task under the name of the gate', async () => {
       write('tasks/walde-feed-gate.ts', SHIP_ORDER);
       await expect(start()).rejects.toThrow('the task name "walde-feed-gate" is reserved to the platform.');
+    });
+
+    it('refuses a task under a name of the tasks of agents', async () => {
+      write('tasks/walde-chat-support.ts', SHIP_ORDER);
+      await expect(start()).rejects.toThrow('task names that start with "walde-chat-" or "walde-step-" are reserved to the platform.');
     });
   });
 

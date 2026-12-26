@@ -1,6 +1,7 @@
 import { WaldeConfigurationError } from '@/sdk/domain/errors/walde-configuration-error';
 import type { WaldeApiUser, WaldeAuthRule } from './auth-rule';
 import { FEED_MAX_PARAMS_BYTES } from './feed-address';
+import { FEED_GATE_TASK_NAME } from './feed-gate';
 import { WaldeFeedGrant } from './feed-grant';
 import { createHandlerCloud } from './grant/handler-cloud-binding';
 import type { WaldeGrantedCloud } from './grant/walde-cloud-types';
@@ -137,7 +138,7 @@ export abstract class WaldeFeed {
     this: { readonly permissions: TGrants },
   ): WaldeGrantedCloud<TGrants[number]> {
     const grants = WaldeGrantSet.fromPermissions(this.permissions, this.constructor.name);
-    return createHandlerCloud(grants) as unknown as WaldeGrantedCloud<TGrants[number]>;
+    return createHandlerCloud(grants, FEED_GATE_TASK_NAME) as unknown as WaldeGrantedCloud<TGrants[number]>;
   }
 
   /**

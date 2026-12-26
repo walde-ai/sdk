@@ -31,6 +31,8 @@ export {
 export type { FilesWorkspaceParams, FileStoresWorkspaceParams } from './sdk/infra/futures/files-workspace-future';
 export type { ScaffoldedFiles } from './sdk/domain/interactors/workspace/scaffold-files';
 export { renderFilesRegistries } from './sdk/domain/interactors/workspace/render-files-registries';
+export { CaseCategoriesWorkspaceFuture, SyncCaseCategoriesRegistryFuture } from './sdk/infra/futures/case-categories-workspace-future';
+export type { CaseCategoriesWorkspaceParams } from './sdk/infra/futures/case-categories-workspace-future';
 export { FeedsWorkspaceFuture, SyncFeedsRegistriesFuture } from './sdk/infra/futures/feeds-workspace-future';
 export type { FeedsWorkspaceParams } from './sdk/infra/futures/feeds-workspace-future';
 export { renderFeedsRegistries } from './sdk/domain/interactors/workspace/render-feeds-registries';
@@ -61,7 +63,7 @@ export type { LocalTriggersParams } from './sdk/infra/futures/local-triggers-fut
 export { LocalTriggerHttpClient, LOCAL_DEV_SERVER_PORT, LOCAL_TRIGGERS_ROUTE_PREFIX } from './sdk/infra/adapters/local-trigger-http-client';
 export type { LocalRouteRequest, LocalRouteResponse, LocalRouteRefusalMapping } from './sdk/infra/adapters/local-trigger-http-client';
 export type { LocalTriggerRunRequest, ILocalTriggerRunner } from './sdk/domain/ports/out/local-trigger-runner';
-export type { TriggerRunDocument, TriggerOutcomeDocument, LocalEventDelivery, LocalEventDispatchDocument } from './sdk/domain/entities/trigger-run';
+export type { TriggerRunDocument, TriggerOutcomeDocument, LocalEventDelivery, LocalEventDispatchDocument, LocalEventStartedRun } from './sdk/domain/entities/trigger-run';
 export { triggerRunExitCodeOf, triggerOutcomeDocumentOf } from './sdk/domain/entities/trigger-run';
 // The local event bus of `walde dev` (spec issues/2026-12-15-scheduled-event-triggers, part 3).
 export { LocalEventsFuture, LocalEventEmitFuture } from './sdk/infra/futures/local-events-future';
@@ -81,9 +83,24 @@ export { ToolWorkspaceFuture, ScaffoldToolFuture } from './sdk/infra/futures/too
 export type { ToolWorkspaceParams } from './sdk/infra/futures/tool-workspace-future';
 export type { ScaffoldedTool } from './sdk/domain/interactors/workspace/scaffold-tool';
 export { readSkillsModule } from './sdk/infra/adapters/read-skills-module';
+// What the push's generated entry calls for every connector file, with `FileSkillDocumentReader` for its `SKILL.md`.
+export { connectorTaskDescriptorsOf, readConnectorModule } from './sdk/domain/interactors/cloud/read-connector-module';
+export { FileSkillDocumentReader } from './sdk/infra/adapters/file-skill-document-reader';
 export { SkillWorkspaceFuture, ScaffoldSkillFuture } from './sdk/infra/futures/skill-workspace-future';
 export type { SkillWorkspaceParams } from './sdk/infra/futures/skill-workspace-future';
 export type { ScaffoldedSkill } from './sdk/domain/interactors/workspace/scaffold-skill';
+// Agents: the scaffolds behind `walde agent create` and `walde agent profile create`, and the check behind `walde agent check`.
+export { AgentWorkspaceFuture, AgentProfileWorkspaceFuture, ScaffoldAgentFuture, ScaffoldAgentProfileFuture } from './sdk/infra/futures/agent-workspace-future';
+export type { AgentWorkspaceParams, AgentProfileWorkspaceParams } from './sdk/infra/futures/agent-workspace-future';
+export type { ScaffoldedAgent } from './sdk/domain/interactors/workspace/scaffold-agent';
+export type { ScaffoldedAgentProfile } from './sdk/domain/interactors/workspace/scaffold-agent-profile';
+export { AgentsWorkspaceFuture, CheckAgentsFuture } from './sdk/infra/futures/agents-workspace-future';
+export type { AgentsWorkspaceParams, CheckAgentsOptions } from './sdk/infra/futures/agents-workspace-future';
+export type { CheckedAgents } from './sdk/domain/interactors/workspace/check-agents';
+export { LocalWorkflowsFuture } from './sdk/infra/futures/local-workflows-future';
+export type { LocalAnswerFile, LocalAnswerGiven, LocalAnswerParams, LocalSkipParams, LocalTriggerStartParams, LocalWaitSkipped, LocalWorkflowsParams } from './sdk/infra/futures/local-workflows-future';
+export { LocalWorkflowsHttpClient } from './sdk/infra/adapters/local-workflows-http-client';
+export type { LocalDevProject } from './sdk/infra/adapters/local-workflows-http-client';
 export { LocalToolsFuture, LocalToolRunFuture } from './sdk/infra/futures/local-tools-future';
 export type { LocalToolsParams } from './sdk/infra/futures/local-tools-future';
 export { LocalToolsHttpClient, LOCAL_TOOLS_ROUTE_PREFIX } from './sdk/infra/adapters/local-tools-http-client';
@@ -211,7 +228,8 @@ export { serializeResult, deserializeResult } from './sdk/domain/entities/serial
 export type { FutureMediator } from './sdk/domain/ports/out/future-mediator';
 export type { MediableFuture } from './sdk/domain/ports/in/mediable-future';
 export type { ChatSessionSummary } from './sdk/domain/entities/chat-session-summary';
-export type { ChatSessionDetail } from './sdk/domain/entities/chat-session-detail';
+export type { ChatSessionDetail, ChatWorkflowRequest } from './sdk/domain/entities/chat-session-detail';
+export type { WorkflowRequestAnswer, WorkflowRequestAnswerOutcome } from './sdk/domain/entities/workflow-request-answer';
 
 // The task runtime (node-only: asynchronous local storage, the standard
 // output, and `MakeWaldeCloud` as the outbound surface). `createTaskHandler`
@@ -226,10 +244,33 @@ export { SharedTaskHandler, createSharedTaskHandler } from './sdk/infra/lambda/s
 export type { SharedTaskEntry, SharedTaskHandlerOptions } from './sdk/infra/lambda/shared-task-handler';
 export { HttpRouteSelector } from './sdk/infra/runtime/http-route-selector';
 export type { ISharedInvocationSelector, SharedInvocation } from './sdk/domain/ports/in/shared-invocation-selector';
+// The task of a connector's tool, which its bundle wraps, and the internal
+// contract between the platform and its Lambda.
+export { ConnectorToolTask } from './sdk/infra/runtime/connector-tool-task';
+export type { ConnectorToolTaskParams } from './sdk/infra/runtime/connector-tool-task';
+export { ConnectorCallInvocationAdapter } from './sdk/infra/runtime/connector-call-invocation-adapter';
+export { ConnectorCallSelector } from './sdk/infra/runtime/connector-call-selector';
+export {
+  CONNECTOR_CALL_API_VERSION,
+  CONNECTOR_CALL_SOURCE,
+  MAX_CONNECTOR_CALL_MESSAGE_LENGTH,
+  MAX_CONNECTOR_CALL_OUTPUT_BYTES,
+} from './sdk/infra/runtime/connector-call-contract';
+export type {
+  ConnectorCallAnswer,
+  ConnectorCallInvocation,
+  ConnectorCallIssue,
+  ConnectorCallMisconfiguredReason,
+  ConnectorCallOutcome,
+} from './sdk/infra/runtime/connector-call-contract';
 // The entry of the bundle that admits the listeners of a site's feeds; the
 // push generates the call.
 export { FeedGateHandler, createFeedGateHandler } from './sdk/infra/runtime/feed-gate-handler';
 export type { FeedGateAnswer, FeedGateSources } from './sdk/infra/runtime/feed-gate-handler';
+
+// The entry of the bundle of a workflow's upgrade function, which the push generates.
+export { WorkflowUpgradeHandler, createWorkflowUpgradeHandler } from './sdk/infra/runtime/workflow-upgrade-handler';
+export type { WorkflowUpgradeSources } from './sdk/infra/runtime/workflow-upgrade-handler';
 export { TaskRuntime } from './sdk/infra/runtime/task-runtime';
 export type {
   RuntimeTaskInstance,
@@ -238,6 +279,9 @@ export type {
   TaskLoggerFactory,
   TaskCloudFactory,
 } from './sdk/infra/runtime/task-runtime';
+// The case a task posts to, one for each invocation.
+export type { TaskCaseFactory, TaskCaseRequest, TaskCaseRun } from './sdk/infra/runtime/case/task-case-run';
+export type { StepCaseFilesAccess } from './sdk/domain/ports/out/step-case-files';
 export { HttpApiInvocationAdapter } from './sdk/infra/runtime/http-api-invocation-adapter';
 export type { HttpApiCompletionMeta, LambdaProxyResult } from './sdk/infra/runtime/http-api-invocation-adapter';
 export { JsonTaskLogger } from './sdk/infra/runtime/json-task-logger';
@@ -247,6 +291,19 @@ export { DefaultInvocationAdapterRegistryFactory } from './sdk/infra/runtime/def
 export type { DefaultTriggerSource } from './sdk/infra/runtime/default-invocation-adapter-registry';
 export { ScheduleInvocationAdapter } from './sdk/infra/runtime/schedule-invocation-adapter';
 export { EventInvocationAdapter } from './sdk/infra/runtime/event-invocation-adapter';
+export { TriggeredRunInvocationAdapter } from './sdk/infra/runtime/triggered-run-invocation-adapter';
+export type { TriggerInvocationV1, TriggerResultV1 } from './sdk/contracts/triggered-run/v1/trigger-invocation-v1';
+// A task as a step of a workflow: the adapter, the selector of a shared
+// Lambda, the two messages, and what a host passes beside the event.
+export { WorkflowStepInvocationAdapter } from './sdk/infra/runtime/workflow-step-invocation-adapter';
+export { WorkflowStepSelector } from './sdk/infra/runtime/workflow-step-selector';
+export { HttpStepPayloadTransport } from './sdk/infra/adapters/http-step-payload-transport';
+export { STEP_CONTRACT_VERSION } from './sdk/contracts/workflow-step/v1/step-contract-version';
+export { MAX_INLINE_STEP_PAYLOAD_BYTES, MAX_STEP_OUTPUT_BYTES } from './sdk/domain/entities/step-limits';
+export type { StepInvocationV1, StepOutputUploadV1 } from './sdk/contracts/workflow-step/v1/step-invocation-v1';
+export type { StepResultV1 } from './sdk/contracts/workflow-step/v1/step-result-v1';
+export type { IStepPayloadTransport, StepOutputUpload, StoredStepInput } from './sdk/domain/ports/out/step-payload-transport';
+export type { TaskHostContext } from './sdk/domain/ports/in/task-host-context';
 export type { QueuedCompletionMeta, QueuedTriggerKind } from './sdk/infra/runtime/queued-invocation';
 export { SqsDeadLetterForwarder } from './sdk/infra/adapters/sqs-dead-letter-forwarder';
 export type { SqsClientFactory } from './sdk/infra/adapters/sqs-dead-letter-forwarder';
@@ -255,30 +312,54 @@ export { DEAD_LETTER_ATTRIBUTES, DEAD_LETTER_MESSAGE_MAX_CHARACTERS } from './sd
 export {
   createTaskContext,
   invokeTask,
+  invokeConnectorTool,
   handleTask,
   simulateSchedule,
   simulateRawRequest,
   simulateEvent,
+  simulateWorkflowStep,
   RecordingTaskLogger,
   RecordingDeadLetterForwarder,
   createQueuedInvocationAdapters,
 } from './sdk/infra/runtime/task-testing';
+export { RecordingTaskCase } from './sdk/infra/runtime/case/recording-task-case';
+export type { RecordingTaskCaseParams } from './sdk/infra/runtime/case/recording-task-case';
+export type { CollectedCasePosts, DroppedStepPost, StepPost } from './sdk/domain/entities/case/step-post';
 export type {
   CreateTaskContextParams,
   RecordingTaskContext,
+  SimulatedRun,
   RecordedTaskLogEntry,
   InvokeTaskParams,
+  InvokeConnectorToolParams,
+  ConnectorToolInvocationOutcome,
+  ConnectorToolOutput,
   AnyInvocationAdapters,
   QueuedInvocationAdapters,
   SimulateScheduleParams,
   SimulateRawRequestParams,
   SimulateEventParams,
+  SimulateWorkflowStepParams,
 } from './sdk/infra/runtime/task-testing';
 // The runtime of a tool: the one place that runs one, whoever calls it, and
 // the helpers that run one in a test.
 export { ToolRuntime } from './sdk/infra/runtime/tool-runtime';
 export type { ToolRuntimeParams } from './sdk/infra/runtime/tool-runtime';
 export { NodeToolContextProvider, nodeToolContextProvider } from './sdk/infra/runtime/node-tool-context-provider';
+// The object an agent's bundle exports, and the contract a host reads it by.
+export { createAgentBundle } from './sdk/infra/runtime/create-agent-bundle';
+export type { AgentBundleSkillSource, AgentBundleStepSource, AgentBundleToolSource, CreateAgentBundleParams } from './sdk/infra/runtime/create-agent-bundle';
+export { MAX_AGENT_STEP_INPUT_LENGTH } from './sdk/domain/entities/agent-limits';
+export { AGENT_BUNDLE_API_VERSION } from './sdk/contracts/agent-bundle/v1/agent-bundle-v1';
+export type {
+  AgentBundleCallV1,
+  AgentBundleParseV1,
+  AgentBundleSkillV1,
+  AgentBundleStepV1,
+  AgentBundleToolAnswerV1,
+  AgentBundleToolV1,
+  AgentBundleV1,
+} from './sdk/contracts/agent-bundle/v1/agent-bundle-v1';
 export { createToolRun, invokeTool } from './sdk/infra/runtime/tool-testing';
 export type { CreateToolRunParams, InvokeToolParams } from './sdk/infra/runtime/tool-testing';
 export { ApiCallerGate } from './sdk/infra/runtime/api-caller-gate';

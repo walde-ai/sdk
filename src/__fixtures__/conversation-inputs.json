@@ -1,0 +1,149 @@
+{
+  "plain": {
+    "type": "object",
+    "properties": {
+      "order": {
+        "type": "string",
+        "title": "Order"
+      },
+      "copies": {
+        "default": 3,
+        "title": "Copies",
+        "type": "number"
+      }
+    },
+    "required": [
+      "order"
+    ]
+  },
+  "nested": {
+    "type": "object",
+    "properties": {
+      "lines": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "product": {
+              "type": "string",
+              "title": "Product"
+            },
+            "quantity": {
+              "default": 1,
+              "title": "Quantity",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "product"
+          ]
+        },
+        "title": "Items"
+      },
+      "address": {
+        "type": "object",
+        "properties": {
+          "street": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "street"
+        ]
+      }
+    },
+    "required": [
+      "lines"
+    ]
+  },
+  "union": {
+    "type": "object",
+    "properties": {
+      "payment": {
+        "anyOf": [
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "card"
+                  },
+                  "last4": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "last4"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "bank"
+                  },
+                  "iban": {
+                    "type": "string"
+                  },
+                  "approved": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "iban"
+                ]
+              }
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "payment"
+    ]
+  },
+  "record": {
+    "type": "object",
+    "properties": {
+      "order": {
+        "type": "string"
+      },
+      "extras": {
+        "default": {},
+        "title": "Extras",
+        "type": "object",
+        "propertyNames": {
+          "type": "string"
+        },
+        "additionalProperties": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "order"
+    ]
+  },
+  "loose": {
+    "type": "object",
+    "properties": {
+      "order": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "order"
+    ],
+    "additionalProperties": {}
+  }
+}

@@ -6,6 +6,7 @@ import * as path from 'path';
 import { pipeline } from 'stream/promises';
 
 import type { WaldeUploadTarget } from '@/sdk/domain/entities/file';
+import { WaldeLocalError, WaldeNetworkError, WaldeValidationError } from '@/sdk/domain/errors';
 import type { ISiteFileTransfer } from '@/sdk/domain/ports/out/site-file-transfer';
 import { UPLOAD_FILE_FIELD, readUploadRefusal, uploadFailureOf } from './fetch-files-upload-transport';
 
@@ -32,7 +33,8 @@ function quoteFileName(fileName: string): string {
  * itself so that its `Content-Length` is known before a byte is sent: the
  * target's fields in their order, then the file streamed from disk as the
  * last part, `file`. It never sends a chunked request, which the storage
- * refuses. `download` streams the answer of a download target to the path.
+ * refuses. `download` and `downloadNew` stream the answer of a download
+ * target to the path.
  */
 export class NodeSiteFileTransfer implements ISiteFileTransfer {
   async sizeOf(filePath: string): Promise<number> {
@@ -64,7 +66,10 @@ export class NodeSiteFileTransfer implements ISiteFileTransfer {
           'Content-Length': String(head.byteLength + size + tail.byteLength),
         },
       }, resolve);
-      request.on('error', reject);
+      request.on('error', (error) => {
+        const { path: name } = target;
+        reject(new WaldeNetworkError(`The upload of "${name}" did not reach the storage: ${error.message}.`, error, { path: name }));
+      });
       request.write(head);
       const file = fs.createReadStream(filePath);
       file.on('error', (error) => request.destroy(error));
@@ -77,21 +82,51 @@ export class NodeSiteFileTransfer implements ISiteFileTransfer {
       return;
     }
     const failure = uploadFailureOf(target, readUploadRefusal(status, body));
-    throw new Error(failure !== null ? failure.message : `The upload of "${target.path}" failed: the storage answered HTTP ${status}.`);
+    throw failure ?? new Error(`The upload of "${target.path}" failed: the storage answered HTTP ${status}.`);
   }
 
   async download(url: string, destPath: string): Promise<void> {
-    const address = new URL(url);
-    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
-      const request = requestFor(address)(address, { method: 'GET' }, resolve);
-      request.on('error', reject);
-      request.end();
-    });
-    const status = response.statusCode ?? 0;
-    if (status < 200 || status >= 300) {
-      response.resume();
-      throw new Error(`The download failed: the storage answered HTTP ${status}.`);
+    await pipeline(await openDownload(url), fs.createWriteStream(destPath));
+  }
+
+  /** Creates the file before it asks for the bytes, and only where nothing is, so two downloads never share a path. */
+  async downloadNew(url: string, destPath: string): Promise<void> {
+    const file = await createFile(destPath);
+    try {
+      await pipeline(await openDownload(url), file.createWriteStream());
+    } catch (error) {
+      await file.close();
+      await fs.promises.rm(destPath, { force: true });
+      const cause = error instanceof Error ? error : new Error(String(error));
+      throw new WaldeNetworkError(`The file was not downloaded to "${destPath}": ${cause.message}`, cause, { path: destPath });
     }
-    await pipeline(response, fs.createWriteStream(destPath));
+  }
+}
+
+/** The bytes of a download target, once the storage has answered that they come. */
+async function openDownload(url: string): Promise<http.IncomingMessage> {
+  const address = new URL(url);
+  const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+    const request = requestFor(address)(address, { method: 'GET' }, resolve);
+    request.on('error', reject);
+    request.end();
+  });
+  const status = response.statusCode ?? 0;
+  if (status < 200 || status >= 300) {
+    response.resume();
+    throw new Error(`The download failed: the storage answered HTTP ${status}.`);
+  }
+  return response;
+}
+
+async function createFile(destPath: string): Promise<fs.promises.FileHandle> {
+  try {
+    return await fs.promises.open(destPath, 'wx');
+  } catch (error) {
+    const cause = error instanceof Error ? error : new Error(String(error));
+    if ('code' in cause && cause.code === 'EEXIST') {
+      throw new WaldeValidationError(`${destPath} already exists.`, { destPath });
+    }
+    throw new WaldeLocalError(`The file "${destPath}" cannot be written: ${cause.message}`, cause, { path: destPath });
   }
 }

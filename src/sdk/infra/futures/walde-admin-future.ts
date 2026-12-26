@@ -1,7 +1,10 @@
 import type { AutoTopUpRepository } from '@/sdk/domain/ports/out/auto-top-up-repository';
 import type { BillingStandingRepository } from '@/sdk/domain/ports/out/billing-standing-repository';
 import { AgentAvailabilityFuture } from './agent-availability-future';
+import type { ISiteAgentsRepository } from '@/sdk/domain/ports/out/site-agents-repository';
 import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
+import type { SiteVersionsRepository } from '@/sdk/domain/ports/out/site-versions-repository';
+import type { CaseChainDependencies } from './site-case-future';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
 import type { ISiteFileTransfer } from '@/sdk/domain/ports/out/site-file-transfer';
 import { Future, Result } from '@/std';
@@ -29,6 +32,10 @@ import { WorkspaceFuture } from './workspace-future';
 import { ApiFuture } from './api-future';
 import { WebSocketFuture } from './web-socket-future';
 import { ChatsFuture } from './chats-future';
+import { ChatsPageFuture } from './chats-page-future';
+import { InboxFuture } from './inbox-future';
+import type { ListPageInput } from '@/sdk/domain/entities/list-page';
+import type { InboxNotesRepository } from '@/sdk/domain/ports/out/inbox-notes-repository';
 import { ConversationsFuture } from './conversations-future';
 import { ConversationResourcesFuture } from './conversation-resources-future';
 import { HttpConversationsRepository } from '../adapters/repositories/http-conversations-repo';
@@ -112,6 +119,7 @@ interface WaldeAdminConfig {
   githubRepo: GitHubIntegrationRepository;
   /** The open items route (spec issues/2026-12-22-hub-ux, spec-05); never mediated. */
   openItemsRepo: OpenItemsRepository;
+  inboxNotesRepo: InboxNotesRepository;
   storeAdminRepo: StoreAdminRepository;
   /** The chart admin API; built from the API client when absent. */
   chartAdminRepo?: ChartAdminRepository;
@@ -121,6 +129,11 @@ interface WaldeAdminConfig {
   siteFilesRepo?: SiteFilesRepository;
   /** The list of a site's feeds. */
   siteFeedsRepo: ISiteFeedsRepository;
+  /** The agents of a site that people can talk with. */
+  siteAgentsRepo: ISiteAgentsRepository;
+  /** The case API, and the way a file gets on a case; never mediated. */
+  caseChain: CaseChainDependencies;
+  siteVersionsRepo: SiteVersionsRepository;
   /** The node client's transfer of a file from or to disk; absent on the browser client. */
   siteFileTransfer?: ISiteFileTransfer;
   siteEnvironmentRepo: SiteEnvironmentRepository;
@@ -206,7 +219,13 @@ export class WaldeAdmin extends Future<never, never> {
     });
   }
 
-  chats(): ChatsFuture {
+  /** Every conversation as a list, or with an argument one page of them, `{ chats, cursor }`. */
+  chats(): ChatsFuture;
+  chats(input: ListPageInput): ChatsPageFuture;
+  chats(input?: ListPageInput): ChatsFuture | ChatsPageFuture {
+    if (input !== undefined) {
+      return new ChatsPageFuture({ chatSessionRepo: this.config.chatSessionRepo, input });
+    }
     return new ChatsFuture({ parent: this, chatSessionRepo: this.config.chatSessionRepo });
   }
 
@@ -297,6 +316,11 @@ export class WaldeAdmin extends Future<never, never> {
    */
   openItems(): OpenItemsFuture {
     return new OpenItemsFuture({ openItemsRepo: this.config.openItemsRepo });
+  }
+
+  /** The caller's own notes: `inbox().notes({ limit, cursor, query })` and `inbox().note({ id })`. Never mediated. */
+  inbox(): InboxFuture {
+    return new InboxFuture({ inboxNotesRepo: this.config.inboxNotesRepo });
   }
 
   /**
@@ -395,6 +419,18 @@ export class WaldeAdmin extends Future<never, never> {
 
   get siteFeedsRepo(): ISiteFeedsRepository {
     return this.config.siteFeedsRepo;
+  }
+
+  get siteAgentsRepo(): ISiteAgentsRepository {
+    return this.config.siteAgentsRepo;
+  }
+
+  get siteVersionsRepo(): SiteVersionsRepository {
+    return this.config.siteVersionsRepo;
+  }
+
+  get caseChain(): CaseChainDependencies {
+    return this.config.caseChain;
   }
 
   /** The transfer of a file from or to disk, or `null` on the browser client. */

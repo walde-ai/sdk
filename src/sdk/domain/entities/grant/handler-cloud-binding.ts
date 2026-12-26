@@ -22,14 +22,15 @@ export function getWaldeHandlerCloudFactory(): IWaldeHandlerCloudFactory | null 
 
 /**
  * Builds the runtime handler client for `grants`, throwing a configuration
- * error when no factory is bound (browser bundle).
+ * error when no factory is bound (browser bundle). `task` names the task that
+ * runs code which has no context of an invocation, and is absent otherwise.
  */
-export function createHandlerCloud(grants: WaldeGrantSet): IWaldeHandlerCloud {
+export function createHandlerCloud(grants: WaldeGrantSet, task?: string): IWaldeHandlerCloud {
   if (activeFactory === null) {
     throw new WaldeConfigurationError(
       'this.cloud() runs only inside a Cloud API handler on Node (the deployed Lambda or walde dev).',
       { handler: grants.handlerName },
     );
   }
-  return activeFactory.create(grants);
+  return activeFactory.create(grants, task);
 }

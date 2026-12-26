@@ -42,3 +42,23 @@ describe('WaldeRuntime.grouped and WaldeRuntime.pooled', () => {
     expect(WaldeRuntime[kind]('orders').options).toEqual({});
   });
 });
+
+describe('WaldeRuntime.job', () => {
+  it('answers a frozen, branded value with the options as written', () => {
+    const runtime = WaldeRuntime.job({ size: 'm1.large', timeout: '2h', disk: 50 });
+
+    expect(runtime).toEqual({ [RUNTIME_BRAND]: true, kind: 'job', options: { size: 'm1.large', timeout: '2h', disk: 50 } });
+    expect(Object.isFrozen(runtime)).toBe(true);
+    expect(Object.isFrozen(runtime.options)).toBe(true);
+  });
+});
+
+describe('WaldeRuntime.containerPool', () => {
+  it('answers a frozen, branded value with the name and the options as written', () => {
+    const runtime = WaldeRuntime.containerPool('shared', { size: 'm1.medium', minWarm: 1 });
+
+    expect(runtime).toEqual({ [RUNTIME_BRAND]: true, kind: 'container-pool', name: 'shared', options: { size: 'm1.medium', minWarm: 1 } });
+    expect(Object.isFrozen(runtime)).toBe(true);
+    expect(Object.isFrozen(runtime.options)).toBe(true);
+  });
+});

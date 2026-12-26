@@ -52,7 +52,7 @@ export function readUploadRefusal(status: number, body: string): UploadRefusal {
 }
 
 const REASON_SENTENCES: Readonly<Record<string, string>> = Object.freeze({
-  'target-expired': 'the upload target expired or was not signed for this upload; ask the handler for a new target',
+  'target-expired': 'the upload target expired or was not signed for this upload; ask for a new target',
   'upload-refused': 'the file\'s size or content type differs from what the upload target was minted for',
 });
 
@@ -79,7 +79,7 @@ export function uploadFailureOf(target: WaldeUploadTarget, refusal: UploadRefusa
 export class FetchFilesUploadTransport implements IFilesUploadTransport {
   constructor(private readonly fetchImpl: typeof fetch) {}
 
-  async upload(target: WaldeUploadTarget, file: Blob): Promise<Result<void, WaldeError>> {
+  async upload(target: WaldeUploadTarget, file: Blob, signal?: AbortSignal): Promise<Result<void, WaldeError>> {
     const form = new FormData();
     for (const [name, value] of Object.entries(target.fields)) {
       form.append(name, value);
@@ -87,7 +87,7 @@ export class FetchFilesUploadTransport implements IFilesUploadTransport {
     form.append(UPLOAD_FILE_FIELD, file);
     let response: Response;
     try {
-      response = await this.fetchImpl(target.url, { method: 'POST', body: form });
+      response = await this.fetchImpl(target.url, { method: 'POST', body: form, signal });
     } catch (error) {
       const cause = error instanceof Error ? error : new Error(String(error));
       return err(new WaldeNetworkError(`The upload of "${target.path}" did not reach the storage: ${cause.message}.`, cause, { path: target.path }));

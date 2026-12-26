@@ -1,0 +1,159 @@
+{
+  "version": "0.10.0",
+  "exports": "AccountFuture AccountListFuture AccountPropertiesFuture AdminHttpClient AgentAvailabilityFuture ApiCallerGate ApiClient AssetBytesFuture AutoTokenRefreshProvider AutoTopUpFuture AutoTopUpGetFuture AutoTopUpSetFuture AwsS3ClientFactory BILLING_FORBIDDEN_MESSAGE BILLING_INVOICES_MAX_LIMIT BILLING_REQUEST_ID_PATTERN BILLING_UNSUPPORTED_MESSAGE BillingCatalogFuture BillingCreditsFuture BillingDetailsFuture BillingFuture BillingInvoiceFuture BillingInvoicesFuture BillingOperationFuture BillingPaymentFuture BillingPaymentMethodFuture BillingPlanFuture BillingQuoteFuture BillingSettleFuture BillingSettlePayFuture BillingSettlePreviewFuture BillingStandingFuture BillingStatusFuture Brief BriefAssetDownloadFuture BriefAssetUploadFuture BriefEvent BrowserCognitoTokenRefreshProvider ChartBookFuture ChartFuture ChartOperationFuture ChartWorkspaceFuture CloudWorkspaceFuture ConsoleEventPublisher Content ContentFormat ContentPart ContentState ContentVersion CreateShareFuture Credentials CustomDomainStatus DEAD_LETTER_ATTRIBUTES DEAD_LETTER_MESSAGE_MAX_CHARACTERS DatePart DefaultInvocationAdapterRegistryFactory DefaultTokenProvider DeleteSiteEnvironmentValueFuture DnsEntry DotEnvFileParser EMPTY_CLOUD_API_AUTH_SUMMARY EMPTY_CLOUD_DEPLOY_CHANGES ENVIRONMENT_NAME_PATTERN EVENT_BRAND EVENT_DATA_MAX_BYTES EVENT_ENVELOPE_VERSION EVENT_NAME_PATTERN Err Estimate EstimateEvent EventEmitFuture EventInvocationAdapter FILE_PATH_RULE File FilePart FileStoresWorkspaceFuture FileWorkspaceConfigRepo FilesDefinition FilesDefinitionReader FilesFuture FilesListFuture FilesOperationFuture FilesWorkspaceFuture Format FormatsCreateFuture FormatsDeleteFuture FormatsEditFuture FormatsFuture FormatsGetFuture FormatsListFuture FrontendContent FrontendFilesFuture FrontendFilesUploadFuture FrontendFilesUploader Future GITHUB_UNSUPPORTED_MESSAGE GetSessionContextFuture GetShareFuture GetSiteEnvironmentFuture GetSiteEnvironmentSecretFuture GetSiteEnvironmentVariableFuture GetTenantProfileFuture GetUserProfileFuture GitHubAuthorizationFuture GitHubFuture GitHubInstallationFuture GitHubInstallationsFuture GitHubOperationFuture GitHubRepositoriesFuture HttpApiInvocationAdapter HttpAutoTopUpRepository HttpBillingRepository HttpBillingStandingRepository HttpGitHubRepository HttpOpenItemsRepository HttpSiteFilesRepository ImagePart InvocationAdapterRegistry JsonTaskLogger KeyValuePart KnowledgeBaseAssetDownloadFuture KnowledgeBaseAssetListFuture KnowledgeBaseAttachmentDownloadFuture KnowledgeBaseAttachmentSplitFuture KnowledgeBaseFetchFuture KnowledgeBaseFuture KnowledgeBaseSearchFuture LOCALE_CATALOGUE LOCALE_CODES LOCAL_DEV_SERVER_PORT LOCAL_EVENTS_ROUTE_PREFIX LOCAL_NOTIFICATION_TOPIC_ARN LOCAL_SIGNING_KEYS_API_VERSION LOCAL_TENANT_ID LOCAL_TRIGGERS_ROUTE_PREFIX LOCAL_USER_POOL_API_VERSION LedgerBookFuture LedgerBooksFuture LedgerDefinitionReader LedgerEntriesFuture LedgerFuture LedgerOperationFuture LedgerPageFuture LedgerRangeFuture LedgerWorkspaceFuture LegacyAccessFuture ListLocalUserPoolsFuture LocalEventDispatcher LocalEventEmitFuture LocalEventsFuture LocalEventsHttpClient LocalFileDeadLetterForwarder LocalSigningKeys LocalTaskTriggersFuture LocalTasksFuture LocalTriggerHttpClient LocalTriggerRunFuture LocalTriggersFuture LocalUserPoolCreateFuture LocalUserPoolDeleteFuture LocalUserPoolDisableFuture LocalUserPoolEnableFuture LocalUserPoolFuture LocalUserPoolGroupAddFuture LocalUserPoolGroupRemoveFuture LocalUserPoolIdentity LocalUserPoolResetPasswordFuture LocalUserPoolStore LocalUserPoolUserDraftFuture LocalUserPoolUserFuture LocalUserPoolUserGroupFuture LocalUserPoolUsersFuture MakeWalde MakeWaldeAdmin MakeWaldeCloud MakeWaldeWorkspace Manifest ManifestContent MarkdownPart MinimalProjectWorkspaceConfig MockCredentialsProvider MockupHtmlFuture NOTIFICATION_ADMIN_OP NodeTaskContextProvider NodeWebSocketClientFactory None NotificationTarget NumberPart OPEN_TASK_CALLER_GATE Ok OpenItemsFuture OpenItemsListFuture POST_TARGET_FAILURES PRESETS_RELATIVE_PATH PRESET_KINDS_AVAILABLE PUBLIC_CLOUD_API_AUTH_RULE PUBLIC_FILES_ROUTE PUBLIC_INLINE_CONTENT_TYPES PUBLIC_SAFE_CONTENT_TYPES PresetDefinition PresetDefinitionReader PresetUserPoolsFuture PresetWorkspaceFuture ProjectChangeFuture ProjectChangeGetFuture ProjectChangesFuture ProjectChangesListFuture ProjectGitHubFuture ProjectStageFuture ProjectWorkspaceConfig PropagateSiteEnvironmentFuture RESERVED_ENVIRONMENT_PREFIXES RESERVED_OP_PREFIXES ReadySiteEnvironmentFuture RecordingDeadLetterForwarder RecordingTaskLogger ReferenceListPart ReferencePart RevokeShareFuture RotateSiteSecretKeyFuture RunTokenRefreshProvider S3MockClient S3MockClientFactory SCHEDULE_BRAND SCHEDULE_TICK_OP SITE_TARGET_PREFIX ScaffoldChartFuture ScaffoldFilesFuture ScaffoldLedgerFuture ScaffoldPresetFuture ScaffoldUserPoolFuture ScheduleInvocationAdapter SelectPart SessionContextFuture SetSiteEnvironmentValueFuture SetTenantProfileFuture SetUserProfileFuture SharesFuture Site SiteAccountFuture SiteAccountListFuture SiteAccountPropertiesFuture SiteChartBookFuture SiteChartFuture SiteChartOperationFuture SiteChartsFuture SiteCloudApiDirectoryFuture SiteCloudApiFileFuture SiteCloudApiFuture SiteCloudApiPushFuture SiteCloudFuture SiteCloudTaskFileFuture SiteCloudTasksDirectoryFuture SiteCloudTasksFuture SiteCloudTasksPushFuture SiteDeployFuture SiteDeployStatusFuture SiteDeploysFuture SiteDeploysListFuture SiteEnvironmentFuture SiteEnvironmentSecretFuture SiteEnvironmentVariableFuture SiteFileOperationFuture SiteFileStoreFuture SiteFilesFuture SiteFilesListFuture SiteLedgerAuditFuture SiteLedgerBookFuture SiteLedgerBooksFuture SiteLedgerFuture SiteLedgersFuture SiteState SiteStoreFuture SiteStoreItemDeleteFuture SiteStoreItemFuture SiteStoreItemGetFuture SiteStorePutFuture SiteStoreScanFuture SiteStoresFuture SiteStoresListFuture SiteTaskErrorFindFuture SiteTaskErrorsFuture SiteUserPoolCreateFuture SiteUserPoolDeleteFuture SiteUserPoolDisableFuture SiteUserPoolEnableFuture SiteUserPoolFuture SiteUserPoolGroupAddFuture SiteUserPoolGroupRemoveFuture SiteUserPoolResetPasswordFuture SiteUserPoolUserDraftFuture SiteUserPoolUserFuture SiteUserPoolUserGroupFuture SiteUserPoolUsersFuture SiteUserPoolsFuture SnsEventPublisher Some SqsDeadLetterForwarder SrpVerifierFactory StageDeployFuture StageDeploymentFuture StageDeploymentStatusFuture StageDeploymentsFuture StageDeploymentsListFuture StoreCreateFuture StoreDeleteFuture StoreFuture StoreGetFuture StoreIndexFuture StorePutFuture StoreQueryFuture StoreScanFuture StoreTransactionFuture StoreUpdateFuture StringPart SyncFilesRegistriesFuture SyncUserPoolRegistriesFuture TASK_ERROR_ID_PATTERN TRIGGER_BRAND TRIGGER_PAYLOAD TaskRuntime TenantFuture TenantProfileFuture TenantUserFuture TextPart UNCONFIRMED_DEPLOY_WARNING USER_POOL_CAPABILITIES USER_POOL_CAPABILITY_IAM_ACTIONS USER_POOL_CAPABILITY_METHODS USER_POOL_GRANT_KIND_NAME USER_POOL_OPERATIONS_TABLE UiUploadCredentials UsageBreakdownFuture UsageFuture UsageSummaryFuture UserPoolCreateFuture UserPoolDefinition UserPoolDefinitionReader UserPoolDeleteFuture UserPoolDisableFuture UserPoolEnableFuture UserPoolFuture UserPoolGetFuture UserPoolGroupAddFuture UserPoolGroupFuture UserPoolGroupRemoveFuture UserPoolListFuture UserPoolResetPasswordFuture UserPoolSignOutFuture UserPoolUpdateFuture UserPoolUserDraftFuture UserPoolUserFuture UserPoolUserGroupFuture UserPoolUsersFuture UserPoolWorkspaceFuture UserPoolsWorkspaceFuture UserProfileFuture WALDE_AUTH_PRESET_DEFAULT_POOL_NAME WALDE_BILLING_ERROR_REASONS WALDE_FILES_ERROR_REASONS WALDE_GITHUB_ERROR_REASONS WALDE_LEDGER_ERROR_REASONS WALDE_PRESET_CHECK WALDE_PROBE_ATTRIBUTE WALDE_WEEKDAYS WSClientSession WaldeAdmin WaldeAdminConfig WaldeAdminConfigFactory WaldeAdminFactory WaldeApi WaldeApiHandler WaldeAuth WaldeAuthFlowError WaldeAuthMeApi WaldeAuthPreset WaldeAuthenticationError WaldeBillingError WaldeChartAccessError WaldeChartError WaldeChartOfAccounts WaldeCloudApiError WaldeCloudDeployError WaldeCloudEvent WaldeCloudEvents WaldeConfigurationError WaldeDeployError WaldeDevServer WaldeEnv WaldeError WaldeEvent WaldeFiles WaldeFilesAccessError WaldeFilesEngineError WaldeFilesError WaldeForbiddenError WaldeGithubError WaldeGrant WaldeIdentityProvider WaldeInput WaldeLedger WaldeLedgerAccessError WaldeLedgerError WaldeLocalError WaldeNetworkError WaldePreset WaldeSchedule WaldeStore WaldeStoreAccessError WaldeStoreContentionError WaldeStoreEngineError WaldeStoreIndexNotReadyError WaldeStoreSchemaError WaldeStoreVersion WaldeSystemError WaldeTask WaldeTaskHandler WaldeTrigger WaldeUnexpectedError WaldeUsageError WaldeUserAttribute WaldeUserError WaldeUserGroup WaldeUserPool WaldeUserPoolAccessError WaldeUserPoolEngineError WaldeUserPoolGrant WaldeUserPoolUserError WaldeValidationError WaldeWSSession WebCryptoSrpCrypto WorkspaceConfig applyJsonMergePatch buildCloudApiAuthSummary buildPublicManifestApis claimCloudName cloudApiAuthPools cognitoDomainPrefix cognitoRedirectUri collectProjectUserPools createQueuedInvocationAdapters createTaskContext createTaskHandler debugLog defaultEventTriggerIdOf describeSchedule deserializeResult err eventConstantNameOf eventDefinitionFileStemOf filesBucketName filesPrefix filesSignerRoleName findLocaleEntry handleTask invokeTask isLocale isWaldeBillingErrorReason isWaldeEventDefinition isWaldeEventName isWaldeFilesClass isWaldeGithubErrorReason linkedProvidersFromIdentities localeLabel mintBillingRequestId nodeTaskContextProvider none ok presetApiClass readApiAuth readApiEnvironmentDeclarations readApiPermissions readChartModule readEventPayload readFilesModule readLedgerModule readPresetModule readPresetStore readPresetUserPool readStoreModule readStoreModuleWithClass readTaskDescriptor readUserPoolModule renderAuthSummary renderCloudDeployChanges renderFilesRegistries renderScheduleSource renderUserPoolRegistries resolveDefaultUserPool resolveLocalTime serializeResult simulateEvent simulateSchedule some triggerOutcomeDocumentOf triggerRunExitCodeOf unconfiguredRequiredEntriesOf unknownPresetKindMessage userPoolDescriptorOf userPoolUsername validateEnvironmentName validateFilePath validateScheduleSpec",
+  "descriptor": {
+    "stores": [
+      {
+        "name": "leads",
+        "partitionKey": "email",
+        "sortKey": "",
+        "indexes": [],
+        "terminationProtection": true,
+        "schema": {
+          "currentVersion": "",
+          "versionCount": 0,
+          "jsonSchema": {}
+        },
+        "exportComplete": true
+      }
+    ],
+    "charts": [
+      {
+        "name": "main",
+        "terminationProtection": true,
+        "properties": {
+          "version": "",
+          "jsonSchema": {},
+          "complete": true
+        }
+      }
+    ],
+    "ledgers": [],
+    "files": [
+      {
+        "name": "photos",
+        "access": "private",
+        "accept": [
+          "*/*"
+        ],
+        "maxSizeBytes": 10485760,
+        "terminationProtection": true
+      }
+    ],
+    "tools": [],
+    "skills": [],
+    "connectors": [],
+    "agents": [],
+    "agentProfiles": [],
+    "feeds": [],
+    "workflows": [],
+    "caseCategories": [],
+    "userPools": [
+      {
+        "name": "members",
+        "declaredDefault": false,
+        "selfSignUp": false,
+        "groups": [],
+        "attributes": [],
+        "passwordPolicy": {
+          "minimumLength": 8,
+          "requireUppercase": true,
+          "requireLowercase": true,
+          "requireNumbers": true,
+          "requireSymbols": false
+        },
+        "mfa": "off",
+        "terminationProtection": true,
+        "identityProviders": [],
+        "oauthCallbackPath": "/auth/callback"
+      }
+    ],
+    "tasks": [
+      {
+        "name": "contact-form",
+        "kind": "api",
+        "triggers": [
+          {
+            "kind": "http-api",
+            "routeName": "contact-form"
+          }
+        ],
+        "permissions": [
+          {
+            "kind": "store",
+            "name": "leads",
+            "capabilities": [
+              "read",
+              "write"
+            ]
+          }
+        ],
+        "auth": {
+          "mode": "required",
+          "branches": [
+            {
+              "pool": "members",
+              "rule": "signed-in",
+              "values": []
+            }
+          ]
+        },
+        "environment": [
+          {
+            "name": "CRM_TOKEN",
+            "kind": "secret",
+            "required": true
+          },
+          {
+            "name": "GREETING",
+            "kind": "variable",
+            "required": true
+          }
+        ]
+      },
+      {
+        "name": "nightly",
+        "kind": "task",
+        "triggers": [
+          {
+            "kind": "schedule",
+            "id": "night",
+            "schedule": {
+              "type": "interval",
+              "every": 1,
+              "unit": "days"
+            }
+          }
+        ],
+        "permissions": [],
+        "auth": {
+          "mode": "public",
+          "branches": []
+        },
+        "environment": []
+      }
+    ],
+    "taskFiles": {
+      "contact-form": "/project/dev/cloud/src/tasks/contact-form.ts",
+      "nightly": "/project/dev/cloud/src/tasks/nightly.ts"
+    },
+    "userPoolFiles": {
+      "members": "/project/dev/cloud/src/user-pools/members.ts"
+    },
+    "storeFiles": {
+      "leads": "/project/dev/cloud/src/stores/leads.ts"
+    },
+    "presetApis": [],
+    "presetUserPools": [],
+    "failures": [],
+    "unreadDirectories": [
+      "tools",
+      "skills",
+      "feeds",
+      "agents",
+      "connectors",
+      "workflows",
+      "cases"
+    ]
+  }
+}

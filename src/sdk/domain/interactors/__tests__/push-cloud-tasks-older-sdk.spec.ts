@@ -50,6 +50,7 @@ async function manifestOf(tasks: readonly CloudTaskDescriptor[]): Promise<Deploy
     new AwaitCloudDeployOutcome({ read: async () => ({ deployId: 'deploy-1', state: 'completed' }) }),
     new ReadCloudDescriptor({ run: async () => output }),
     new FindUndeclaredEnvironmentReads({ readFile: async () => '' } as never),
+    { execute: async () => undefined },
     cloudLambdaNamesOf,
   );
   const result = await push.execute({

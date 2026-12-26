@@ -20,6 +20,19 @@ export interface IWaldeWSSession {
      * assistant message (the fixed greeting of the instant Start-brief flow).
      */
     seedAssistantMessage?: string;
+    /**
+     * The values that the limits of the agent's connectors take, by name.
+     * They come from your code, never from what a person or a model wrote, and
+     * only a root user of the tenant may give any. Absent means none.
+     */
+    boundValues?: Readonly<Record<string, unknown>>;
+    /**
+     * With `agent: 'tenant'`: the profile of an agent of the business, as
+     * `admin.site({ id }).agents()` lists it, on the site `siteId`. Such a
+     * conversation takes an empty `context` and, where the code names its
+     * `chatId`, a new UUID.
+     */
+    profile?: string;
   }): Promise<void>;
   chatSend(params: { chatId: string; message: string; attachments?: ChatAttachment[]; siteId?: string }): Promise<void>;
   chatAbort(params: { chatId: string }): Promise<void>;

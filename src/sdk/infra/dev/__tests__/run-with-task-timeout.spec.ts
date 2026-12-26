@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TaskTimeoutError, runWithTaskTimeout, withTaskTimeout } from '../run-with-task-timeout';
+import { TaskTimeoutError, localTaskHost, runWithTaskTimeout, withTaskTimeout } from '../run-with-task-timeout';
 
 const NO_DEBUGGER = (): boolean => false;
 const never = (): Promise<never> => new Promise(() => undefined);
@@ -85,5 +85,26 @@ describe('withTaskTimeout', () => {
     const slow = withTaskTimeout(new Import(never), { timeoutSeconds: 0.01, onTimeout, debuggerAttached: NO_DEBUGGER });
     await expect(slow.handler('prices')).rejects.toBeInstanceOf(TaskTimeoutError);
     expect(onTimeout).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('localTaskHost', () => {
+  it('counts the task\'s own timeout down, as Lambda\'s context does', () => {
+    vi.useFakeTimers();
+    try {
+      const host = localTaskHost({ taskName: 'import-prices', timeoutSeconds: 30, debuggerAttached: NO_DEBUGGER });
+      expect(host).toMatchObject({ functionName: 'import-prices' });
+      expect(host?.getRemainingTimeInMillis()).toBe(30_000);
+      vi.advanceTimersByTime(29_000);
+      expect(host?.getRemainingTimeInMillis()).toBe(1_000);
+      vi.advanceTimersByTime(5_000);
+      expect(host?.getRemainingTimeInMillis()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('is absent while a debugger is attached, because no limit applies', () => {
+    expect(localTaskHost({ taskName: 'import-prices', timeoutSeconds: 30, debuggerAttached: () => true })).toBeUndefined();
   });
 });

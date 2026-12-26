@@ -8,6 +8,12 @@ import type { FeedRequestSigner } from './feed-request-signer';
 
 /** The longest wait before the second and the third attempt; each is drawn between zero and it. */
 export const FEED_PUBLISH_RETRY_DELAYS_MS: readonly number[] = Object.freeze([100, 300]);
+/**
+ * The same for a feed or a site that AppSync does not serve yet. A new one can
+ * be refused for up to a minute, but a task has 30 seconds by default and may
+ * have a visitor waiting, so the pauses add up to 3.4 seconds at most.
+ */
+export const FEED_NOT_SERVED_RETRY_DELAYS_MS: readonly number[] = Object.freeze([...FEED_PUBLISH_RETRY_DELAYS_MS, 1_000, 2_000]);
 /** How long one attempt may take. */
 export const FEED_PUBLISH_ATTEMPT_TIMEOUT_MS = 2_000;
 
@@ -24,13 +30,15 @@ export interface AppSyncFeedPublisherDependencies {
   readonly logger: ITaskLogger;
 }
 
-/** What one attempt found: accepted, or a failure and whether another attempt may help. */
+/** What one attempt found: accepted, or a failure and the pauses before the attempts that may help, none for a final one. */
 type AttemptOutcome =
   | { readonly kind: 'accepted' }
-  | { readonly kind: 'failed'; readonly reason: WaldeFeedPublishErrorReason; readonly retry: boolean; readonly detail: string; readonly cause: Error | undefined };
+  | { readonly kind: 'failed'; readonly reason: WaldeFeedPublishErrorReason; readonly retryDelaysMs: readonly number[]; readonly detail: string; readonly cause: Error | undefined };
 
-function failed(reason: WaldeFeedPublishErrorReason, retry: boolean, detail: string, cause?: Error): AttemptOutcome {
-  return { kind: 'failed', reason, retry, detail, cause };
+const NO_RETRY: readonly number[] = Object.freeze([]);
+
+function failed(reason: WaldeFeedPublishErrorReason, retryDelaysMs: readonly number[], detail: string, cause?: Error): AttemptOutcome {
+  return { kind: 'failed', reason, retryDelaysMs, detail, cause };
 }
 
 /** The first refusal in the `failed` list of a 200 answer, which AppSync uses for an event it did not take. */
@@ -51,8 +59,9 @@ function refusedEvent(body: string): string | null {
 
 /**
  * Publishes to the site's AppSync Event API over HTTP, signed with the
- * credentials of the task's role. It attempts three times in total and keeps
- * the message's id, so a listener recognizes a message that arrived twice.
+ * credentials of the task's role. It attempts three times in total, or five
+ * for a feed that AppSync does not serve yet, and keeps the message's id, so a
+ * listener recognizes a message that arrived twice.
  * The path is computed before each attempt, because the generation may
  * change between two.
  */
@@ -67,17 +76,17 @@ export class AppSyncFeedPublisher implements IFeedPublisher {
       if (outcome.kind === 'accepted') {
         return ok(undefined);
       }
-      if (!outcome.retry || attempts > FEED_PUBLISH_RETRY_DELAYS_MS.length) {
+      if (attempts > outcome.retryDelaysMs.length) {
         return err(this.report(publication, outcome, attempts));
       }
-      await this.dependencies.sleep(this.dependencies.random() * FEED_PUBLISH_RETRY_DELAYS_MS[attempts - 1]);
+      await this.dependencies.sleep(this.dependencies.random() * outcome.retryDelaysMs[attempts - 1]);
     }
   }
 
   private async attempt(publication: FeedPublication): Promise<AttemptOutcome> {
     const { host, signer, now } = this.dependencies;
     if (host === undefined || host === '') {
-      return failed('unavailable', false, 'WALDE_FEEDS_HOST is not set; the deploy sets it for a site with feeds');
+      return failed('unavailable', NO_RETRY, 'WALDE_FEEDS_HOST is not set; the deploy sets it for a site with feeds');
     }
     const body = JSON.stringify({
       channel: feedChannelPath({ feed: publication.feed, generation: feedGenerationAt(now().getTime()), params: publication.params }),
@@ -94,23 +103,26 @@ export class AppSyncFeedPublisher implements IFeedPublisher {
       return this.read(response.status, await response.text());
     } catch (error) {
       const cause = error instanceof Error ? error : new Error(String(error));
-      return failed('unavailable', true, cause.message, cause);
+      return failed('unavailable', FEED_PUBLISH_RETRY_DELAYS_MS, cause.message, cause);
     }
   }
 
   private read(status: number, body: string): AttemptOutcome {
     if (status >= 200 && status < 300) {
       const refusal = refusedEvent(body);
-      return refusal === null ? { kind: 'accepted' } : failed('refused', false, refusal);
+      return refusal === null ? { kind: 'accepted' } : failed('refused', NO_RETRY, refusal);
     }
     if (status === 403) {
-      return failed('refused', false, 'HTTP 403');
+      return failed('refused', NO_RETRY, 'HTTP 403');
     }
     if (status === 429) {
-      return failed('throttled', true, 'HTTP 429');
+      return failed('throttled', FEED_PUBLISH_RETRY_DELAYS_MS, 'HTTP 429');
     }
     // A 401 is a feed, and a 404 a site, that AppSync does not serve yet.
-    return failed('unavailable', status === 401 || status === 404 || status >= 500, `HTTP ${status}`);
+    if (status === 401 || status === 404) {
+      return failed('unavailable', FEED_NOT_SERVED_RETRY_DELAYS_MS, `HTTP ${status}`);
+    }
+    return failed('unavailable', status >= 500 ? FEED_PUBLISH_RETRY_DELAYS_MS : NO_RETRY, `HTTP ${status}`);
   }
 
   private report(publication: FeedPublication, outcome: Extract<AttemptOutcome, { kind: 'failed' }>, attempts: number): WaldeFeedPublishError {

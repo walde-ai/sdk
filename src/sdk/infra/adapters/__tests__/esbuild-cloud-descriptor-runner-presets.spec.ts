@@ -1,10 +1,13 @@
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import { EsbuildCloudDescriptorRunner } from '@/sdk/infra/adapters/esbuild-cloud-descriptor-runner';
+
+// Every run bundles a project and starts a process, which takes several seconds on a busy machine.
+vi.setConfig({ testTimeout: 60_000 });
 
 const SDK_PACKAGE_ROOT = path.resolve(__dirname, '../../../../..');
 const TEMP_ROOTS: string[] = [];

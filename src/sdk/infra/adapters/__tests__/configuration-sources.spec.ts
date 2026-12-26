@@ -1,4 +1,6 @@
 import * as crypto from 'crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -155,6 +157,38 @@ describe('LambdaConfigurationSource', () => {
 
     await expect(source.loadSiteKeys()).rejects.toThrow(/version 3.*MY_SECRET/);
   });
+
+  it('cuts a call to Parameter Store that gets no answer within three seconds, and makes it again', async () => {
+    const key = crypto.randomBytes(32);
+    const enc = encryptSecret({ key, tenantId: 't1', siteId: 's1', name: 'TOKEN', keyVersion: 1, plaintext: 'val' });
+    let requests = 0;
+    const server = createServer((_, response) => {
+      requests += 1;
+      if (requests > 1) {
+        response.writeHead(200, { 'content-type': 'application/x-amz-json-1.1' }).end(JSON.stringify({ Parameter: { Value: key.toString('base64') } }));
+      }
+    });
+    await new Promise<void>((listening) => { server.listen(0, '127.0.0.1', listening); });
+    vi.stubEnv('AWS_REGION', 'eu-central-1');
+    vi.stubEnv('AWS_ACCESS_KEY_ID', 'test');
+    vi.stubEnv('AWS_SECRET_ACCESS_KEY', 'test');
+    vi.stubEnv('AWS_ENDPOINT_URL_SSM', `http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    try {
+      const source = new LambdaConfigurationSource({
+        envProvider: () => ({ WALDE_TENANT_ID: 't1', WALDE_SITE_ID: 's1', [WALDE_SECRETS_VARIABLE]: JSON.stringify({ v: 1, k: 1, s: { TOKEN: enc } }) }),
+      });
+
+      await source.loadSiteKeys();
+
+      const token = source.readSecret('TOKEN');
+      expect(token.isSome() ? token.value : '').toBe('val');
+      expect(requests).toBe(2);
+    } finally {
+      vi.unstubAllEnvs();
+      server.closeAllConnections();
+      await new Promise((closed) => { server.close(closed); });
+    }
+  }, 15_000);
 });
 
 describe('LocalConfigurationSource', () => {

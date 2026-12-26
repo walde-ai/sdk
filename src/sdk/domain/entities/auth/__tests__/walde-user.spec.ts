@@ -4,7 +4,7 @@ import { WaldeUserAttribute } from '../../user-attribute';
 import { WaldeUserGroup } from '../../user-group';
 import { WaldeUserPool } from '../../user-pool';
 import { UserPoolDefinitionReader } from '../../user-pool-definition-reader';
-import { IdTokenUserMapper } from '../walde-user';
+import { IdTokenUserMapper, WaldeUser } from '../walde-user';
 
 class UsersUserPool extends WaldeUserPool {
   static readonly groups = {
@@ -26,6 +26,19 @@ class StaffUserPool extends WaldeUserPool {
     support: WaldeUserGroup.group(),
   };
 }
+
+describe('WaldeUser.email', () => {
+  it('names a Walde user by address, as written', () => {
+    expect(WaldeUser.email('Anna@pizzeria.example')).toEqual({ kind: 'email', email: 'Anna@pizzeria.example' });
+  });
+
+  it('answers data that nobody can change', () => {
+    expect(Object.isFrozen(WaldeUser.email('anna@pizzeria.example'))).toBe(true);
+    expect(Object.isFrozen(WaldeUser.fromInput('ownerEmail'))).toBe(true);
+    expect(WaldeUser.fromInput('ownerEmail')).toEqual({ kind: 'input', field: 'ownerEmail' });
+    expect(Object.isFrozen(WaldeUser)).toBe(true);
+  });
+});
 
 describe('IdTokenUserMapper (WaldeUser claims mapping)', () => {
   const mapper = new IdTokenUserMapper();

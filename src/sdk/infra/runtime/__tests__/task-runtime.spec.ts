@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { z } from 'zod';
 
 import { WaldeConfigurationError, WaldeForbiddenError, WaldeValidationError } from '@/sdk/domain/errors';
 import { WaldeApi } from '@/sdk/domain/entities/api';
@@ -20,6 +21,7 @@ import { LocalConfigurationSource } from '@/sdk/infra/adapters/local-configurati
 
 import { HttpApiInvocationAdapter } from '../http-api-invocation-adapter';
 import type { LambdaProxyResult } from '../http-api-invocation-adapter';
+import { nodeTaskCaseFactory } from '../case/node-task-case-factory';
 import { JsonTaskLogger } from '../json-task-logger';
 import { nodeDeclaredEnvironmentProvider } from '../node-declared-environment-provider';
 import { nodeTaskContextProvider } from '../node-task-context-provider';
@@ -33,7 +35,9 @@ import {
   invokeTask,
 } from '../task-testing';
 import type { RecordingTaskLogger } from '../task-testing';
+import { WorkflowStepInvocationAdapter } from '../workflow-step-invocation-adapter';
 import { EVENT_QUEUE_ARN, SCHEDULE_QUEUE_ARN, STEM, eventEnvelope, eventRecord, scheduleRecord, tickEnvelope } from './queued-fixtures';
+import { LAMBDA_HOST, RecordingStepPayloads, STEP_EVENT_ID, stepInvocation } from './workflow-step-fixtures';
 
 /**
  * The task runtime, end to end over the HTTP adapter: the six steps of one
@@ -110,6 +114,7 @@ function harnessOf(
       callerGate: overrides.callerGate ?? OPEN_TASK_CALLER_GATE,
       loggerFactory: overrides.loggerFactory ?? ((binding) => new JsonTaskLogger(binding, (line) => lines.push(line))),
       cloudFactory: overrides.cloudFactory ?? ((): ITaskCloud => ({}) as ITaskCloud),
+      caseFactory: overrides.caseFactory ?? nodeTaskCaseFactory,
     },
     { taskName: overrides.taskName ?? 'echo-api', defaultTaskKind: overrides.defaultTaskKind ?? 'api' },
   );
@@ -938,6 +943,7 @@ describe('TaskRuntime over an isolated test trigger registry', () => {
         callerGate: OPEN_TASK_CALLER_GATE,
         loggerFactory: (binding) => new JsonTaskLogger(binding, (line) => lines.push(line)),
         cloudFactory: () => ({}) as ITaskCloud,
+        caseFactory: nodeTaskCaseFactory,
       },
       { taskName: 'slow', defaultTaskKind: 'task' },
     );
@@ -953,11 +959,11 @@ describe('TaskRuntime over an isolated test trigger registry', () => {
     expect(lines.map((line) => JSON.parse(line).executionId)).toEqual(['test-event-slow', 'test-schedule-fast', 'test-schedule-fast', 'test-event-slow']);
   });
 
-  it('leaves the production default registry untouched: it serves the HTTP trigger, then the schedule and event triggers', async () => {
+  it('leaves the production default registry untouched: it serves the HTTP trigger, then the schedule and event triggers of a Lambda and of a job, then a connector call and a step', async () => {
     const { DefaultInvocationAdapterRegistryFactory } = await import('../default-invocation-adapter-registry');
     const registry = new DefaultInvocationAdapterRegistryFactory().create();
 
-    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api', 'schedule', 'event']);
+    expect(registry.all().map((adapter) => adapter.triggerKind)).toEqual(['http-api', 'schedule', 'event', 'schedule', 'event', 'connector-call', 'workflow-step']);
     expect(registry.find({ trigger: 'test-schedule', delivery: 'x' })).toBeUndefined();
   });
 });
@@ -1161,5 +1167,225 @@ describe('TaskRuntime over the queued adapters', () => {
       messageId: 'msg-1',
       delivery: 1,
     });
+  });
+});
+
+describe('TaskRuntime and the step of a workflow', () => {
+  const TOTAL_SCHEMA = z.object({ total: z.number().default(0), note: z.string().transform((note) => note.trim()).optional() });
+
+  /** A task that declares no trigger and answers `output`. */
+  const stepTask = (output: unknown, members: Record<string, unknown> = {}): { task: RuntimeTaskInstance; handler: ReturnType<typeof vi.fn> } => {
+    const handler = vi.fn(async (_input: unknown) => output);
+    return { task: { taskKind: 'task', triggers: [], inputSchema: WaldeInput.unknown(), outputSchema: TOTAL_SCHEMA, handler, ...members } as RuntimeTaskInstance, handler };
+  };
+  const stepHarness = (task: RuntimeTaskInstance): Harness => harnessOf(task, {
+    adapters: new InvocationAdapterRegistry<any, any, any>([new HttpApiInvocationAdapter(), new WorkflowStepInvocationAdapter(new RecordingStepPayloads())]),
+    taskName: 'create-order',
+    defaultTaskKind: 'task',
+  });
+
+  it('runs a task that declares no trigger, under the id of the step, and answers the parsed output', async () => {
+    const { task, handler } = stepTask({ note: ' thin crust ', extra: true });
+    const h = stepHarness(task);
+
+    expect(await h.runtime.execute(stepInvocation())).toEqual({ kind: 'succeeded', output: { total: 0, note: 'thin crust' }, durationMs: expect.any(Number) });
+    expect(handler).toHaveBeenCalledWith({ item: 'pizza' });
+    expect(h.logs().map(({ message, executionId }) => [message, executionId])).toEqual([['Task invoked', STEP_EVENT_ID], ['Task succeeded', STEP_EVENT_ID]]);
+  });
+
+  it('refuses a task without an outputSchema', async () => {
+    const { task, handler } = stepTask({}, { outputSchema: undefined });
+    expect(await stepHarness(task).runtime.execute(stepInvocation())).toMatchObject({
+      kind: 'misconfigured', reason: 'unauthorized-trigger', message: 'Task create-order cannot run as a step of a workflow, because it declares no `outputSchema`.',
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('refuses a message for another task', async () => {
+    const { task, handler } = stepTask({});
+    expect(await stepHarness(task).runtime.execute(stepInvocation({ task: { name: 'ship-order', version: 1 } }))).toMatchObject({
+      kind: 'misconfigured', reason: 'unknown-route', message: 'Task create-order received an invocation for the task "ship-order".',
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('does not run the handler after the deadline', async () => {
+    const { task, handler } = stepTask({});
+    expect(await stepHarness(task).runtime.execute(stepInvocation({ deadline: new Date(Date.now() - 1).toISOString() }))).toEqual({
+      kind: 'rejected', reason: 'not-started', message: 'The task could not be started: its deadline had passed.', issues: [],
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('does not start a step whose environment cannot be loaded, and keeps the error in the log', async () => {
+    const { task, handler } = stepTask({}, { loadEnvironment: async () => { throw new Error('Rate exceeded'); } });
+    const h = stepHarness(task);
+    expect(await h.runtime.execute(stepInvocation())).toEqual({
+      kind: 'rejected', reason: 'not-started', message: 'The task could not be started: its environment could not be loaded, because Rate exceeded.', issues: [],
+    });
+    expect(handler).not.toHaveBeenCalled();
+    expect(h.logs().at(-1)).toMatchObject({ message: 'Task failed', severity: 'ERROR', errorMessage: 'Rate exceeded', errorStack: expect.any(String) });
+  });
+
+  it('refuses the input of a step when the schema throws, and says what it threw in the log alone', async () => {
+    const inputSchema = z.object({ item: z.string().transform((text) => JSON.parse(text) as unknown) });
+    const { task, handler } = stepTask({}, { inputSchema });
+    const h = stepHarness(task);
+    const outcome = await h.runtime.execute(stepInvocation());
+    expect(outcome).toMatchObject({ kind: 'rejected', reason: 'invalid-input', issues: [{ path: [], message: 'the schema threw an error, which the log of the task has' }] });
+    expect(JSON.stringify(outcome)).not.toContain('pizza');
+    expect(handler).not.toHaveBeenCalled();
+    expect(h.logs().at(-1)).toMatchObject({ message: 'Task failed', severity: 'ERROR', errorName: 'SyntaxError', errorMessage: expect.stringContaining('pizza') });
+  });
+
+  it('leaves both failures as they are under every other trigger', async () => {
+    const api = { taskKind: 'api', triggers: undefined };
+    const environment = stepTask({}, { ...api, loadEnvironment: async () => { throw new Error('Rate exceeded'); } });
+    expect(await stepHarness(environment.task).runtime.execute(httpEvent('{}'))).toMatchObject({ kind: 'failed', message: 'Rate exceeded' });
+    const schema = stepTask({}, { ...api, inputSchema: { safeParse: () => { throw new Error('schema bug'); } } });
+    expect(await stepHarness(schema.task).runtime.execute(httpEvent('{}'))).toMatchObject({ kind: 'failed', message: 'schema bug' });
+  });
+
+  it('refuses an output the schema does not accept, naming fields and rules and no value', async () => {
+    const outcome = await stepHarness(stepTask({ total: 'secret-value', note: 7 }).task).runtime.execute(stepInvocation());
+    expect(outcome).toMatchObject({ kind: 'failed', reason: 'invalid-output', message: expect.stringMatching(/^The step returned an output that outputSchema refuses: total \(.*\); note \(.*\)\.$/) });
+    expect(JSON.stringify(outcome)).not.toContain('secret-value');
+    const whole = await stepHarness(stepTask('text').task).runtime.execute(stepInvocation());
+    expect((whole as { message: string }).message).toMatch(/refuses: output \(/);
+  });
+
+  it('reads a handler that returns nothing as an empty object, and null as null', async () => {
+    const outputSchema = z.object({});
+    expect(await stepHarness(stepTask(undefined, { outputSchema }).task).runtime.execute(stepInvocation())).toMatchObject({ kind: 'succeeded', output: {} });
+    expect(await stepHarness(stepTask(null, { outputSchema }).task).runtime.execute(stepInvocation())).toMatchObject({ kind: 'failed', reason: 'invalid-output' });
+  });
+
+  it('gives a task that takes no input undefined for the empty input of a step, and refuses fields', async () => {
+    const { task, handler } = stepTask({}, { inputSchema: WaldeInput.none() });
+    expect(await stepHarness(task).runtime.execute(stepInvocation({ input: { kind: 'inline', value: {} } }))).toMatchObject({ kind: 'succeeded' });
+    expect(handler).toHaveBeenCalledWith(undefined);
+    expect(await stepHarness(task).runtime.execute(stepInvocation())).toMatchObject({ kind: 'rejected', reason: 'invalid-input' });
+  });
+
+  it('parses the output inside the context of the run', async () => {
+    const seen: unknown[] = [];
+    const outputSchema = { safeParse: (data: unknown) => { seen.push(nodeTaskContextProvider.current()?.event.id); return { success: true, data }; } };
+    await stepHarness(stepTask({}, { outputSchema }).task).runtime.execute(stepInvocation());
+    expect(seen).toEqual([STEP_EVENT_ID]);
+  });
+
+  it('leaves the output of every other trigger as the handler returned it', async () => {
+    const { task } = stepTask({ total: 'not a number' }, { taskKind: 'api', triggers: undefined });
+    expect(await stepHarness(task).runtime.execute(httpEvent('{}'))).toMatchObject({ kind: 'succeeded', output: { total: 'not a number' } });
+  });
+});
+
+describe('TaskRuntime and the timeout of a step', () => {
+  const NOW = Date.parse('2026-12-24T10:00:00.000Z');
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A task that ends after `endsAfterMs` with an error, whatever its signal says. */
+  const deafHarness = (endsAfterMs: number): Harness => {
+    const handler = (): Promise<never> => new Promise((_resolve, reject) => {
+      setTimeout(() => reject(new Error('The shop never answered')), endsAfterMs);
+    });
+    const task = { taskKind: 'task', triggers: [], inputSchema: WaldeInput.unknown(), outputSchema: z.object({}), handler } as RuntimeTaskInstance;
+    return harnessOf(task, {
+      adapters: new InvocationAdapterRegistry<any, any, any>([new HttpApiInvocationAdapter(), new WorkflowStepInvocationAdapter(new RecordingStepPayloads())]),
+      taskName: 'create-order',
+      defaultTaskKind: 'task',
+    });
+  };
+  const step = (timeoutSeconds: number | null) => stepInvocation({ timeoutSeconds, deadline: new Date(NOW + 600_000).toISOString() });
+  /** Lambda's context, which stops the function `seconds` after now. */
+  const lambdaFor = (seconds: number) => ({ ...LAMBDA_HOST, getRemainingTimeInMillis: () => NOW + seconds * 1_000 - Date.now() });
+
+  it('ends the attempt two seconds after the timeout, and logs what the handler does later', async () => {
+    const h = deafHarness(60_000);
+    const running = h.runtime.handle(step(10), lambdaFor(300));
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(await running).toMatchObject({
+      outcome: 'failed', startedAt: '2026-12-24T10:00:00.000Z', endedAt: '2026-12-24T10:00:12.000Z',
+      error: { code: 'step-timeout', message: 'The step did not finish within its timeout of 10 seconds.' },
+    });
+    expect(h.logs().at(-1)).toMatchObject({ message: 'Task failed', severity: 'ERROR', errorName: 'StepTimeoutError' });
+
+    await vi.advanceTimersByTimeAsync(48_000);
+    expect(h.logs().at(-1)).toMatchObject({
+      ...{ message: 'Task failed after its timeout', severity: 'WARN', executionId: STEP_EVENT_ID, errorId: STEP_EVENT_ID },
+      errorMessage: 'The shop never answered',
+    });
+  });
+
+  it.each([
+    ['a step without a timeout', null, 300],
+    ['a step whose Lambda stops before the two seconds are over', 10, 11],
+  ])('waits for the handler of %s', async (_name, timeoutSeconds, lambdaSeconds) => {
+    const ended = vi.fn();
+    void deafHarness(20_000).runtime.handle(step(timeoutSeconds), lambdaFor(lambdaSeconds)).then(ended);
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves every other trigger alone, whatever its body says', async () => {
+    const task = { taskKind: 'api', triggers: undefined, inputSchema: WaldeInput.unknown(), handler: () => new Promise((resolve) => setTimeout(() => resolve('done'), 20_000)) };
+    const running = harnessOf(task as unknown as RuntimeTaskInstance).runtime.execute(httpEvent('{"timeoutSeconds":1}'), lambdaFor(300));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(await running).toMatchObject({ kind: 'succeeded', output: 'done' });
+  });
+});
+
+describe('TaskRuntime and this.context.signal', () => {
+  class Waiting extends WaldeApi<unknown, string> {
+    readonly inputSchema = WaldeInput.unknown();
+    readonly outputSchema = z.string();
+    static last: AbortSignal;
+
+    /** Ends when the signal fires, and says why. */
+    async handler(): Promise<string> {
+      Waiting.last = this.context.signal;
+      return await new Promise((resolve) => {
+        this.context.signal.addEventListener('abort', () => resolve((this.context.signal.reason as DOMException).name), { once: true });
+      });
+    }
+  }
+  const runtime = (): TaskRuntime<unknown, unknown> => harnessOf(new Waiting(), {
+    adapters: new InvocationAdapterRegistry<any, any, any>([new HttpApiInvocationAdapter(), new WorkflowStepInvocationAdapter(new RecordingStepPayloads())]),
+    taskName: 'create-order',
+  }).runtime;
+
+  it('fires before Lambda stops the function under every trigger, and at the deadline of a step', async () => {
+    const host = { ...LAMBDA_HOST, getRemainingTimeInMillis: () => 40 };
+    expect(await runtime().execute(httpEvent('{}'), host)).toMatchObject({ output: 'TimeoutError' });
+    const step = stepInvocation({ deadline: new Date(Date.now() + 40).toISOString() });
+    expect(await runtime().execute(step, LAMBDA_HOST)).toMatchObject({ output: 'TimeoutError' });
+  });
+
+  it('fires with the stop signal of a container', async () => {
+    const stop = new AbortController();
+    const running = runtime().execute(httpEvent('{}'), { ...LAMBDA_HOST, stopSignal: stop.signal });
+    await vi.waitFor(() => expect(Waiting.last?.aborted).toBe(false));
+    stop.abort(new DOMException('The container was asked to stop', 'AbortError'));
+    expect(await running).toMatchObject({ output: 'AbortError' });
+  });
+
+  it('does not fire once the handler has ended', async () => {
+    let signal: AbortSignal | undefined;
+    class Quick extends WaldeApi<unknown, void> {
+      readonly inputSchema = WaldeInput.unknown();
+      async handler(): Promise<void> {
+        signal = this.context.signal;
+      }
+    }
+    await harnessOf(new Quick()).runtime.execute(httpEvent('{}'), { ...LAMBDA_HOST, getRemainingTimeInMillis: () => 40 });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(signal?.aborted).toBe(false);
   });
 });

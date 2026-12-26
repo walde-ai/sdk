@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
+import { hashStateSchema } from '@/sdk/domain/entities/workflow/hash-state-schema';
+import type { WorkflowSource, WorkflowStepSource } from '@/sdk/domain/entities/workflow/workflow-source';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { CloudDescriptorRunInput, CloudDescriptorRunOutput, CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { ReadCloudDescriptor } from '../cloud/read-cloud-descriptor';
@@ -65,7 +67,7 @@ function legacyApi(name: string): CloudTaskDescriptor {
 
 /** A plain task as `readTaskDescriptor` answers it for a `WaldeTask` subclass with no trigger. */
 function plainTask(name: string, triggers: CloudTaskDescriptor['triggers'] = []): CloudTaskDescriptor {
-  return { name, kind: 'task', triggers, permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE };
+  return { name, kind: 'task', triggers, permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, runtime: { kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 } };
 }
 
 function outputWith(
@@ -109,6 +111,14 @@ describe('ReadCloudDescriptor', () => {
     ]);
   });
 
+  it('gives a task the default runtime when the SDK of the project predates the runtimes, and keeps the one it declares', async () => {
+    const grouped = { kind: 'grouped', name: 'forms', memoryMb: 1024, timeoutSeconds: 20 } as const;
+    const runner = new CapturingRunner(outputWith([apiTask('alpha-api'), apiTask('zeta-api', { runtime: grouped })]));
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+
+    expect(descriptor.tasks.map((task) => task.runtime)).toEqual([{ kind: 'dedicated', memoryMb: 512, timeoutSeconds: 30 }, grouped]);
+  });
+
   it('returns a frozen descriptor nobody can reshape on the way to the manifest', async () => {
     const runner = new CapturingRunner(outputWith([apiTask('alpha-api')], [LEADS]));
     const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
@@ -120,6 +130,7 @@ describe('ReadCloudDescriptor', () => {
     expect(Object.isFrozen(descriptor.tasks[0].triggers)).toBe(true);
     expect(Object.isFrozen(descriptor.tasks[0].triggers[0])).toBe(true);
     expect(Object.isFrozen(descriptor.tasks[0].auth)).toBe(true);
+    expect(Object.isFrozen(descriptor.tasks[0].runtime)).toBe(true);
   });
 
   it('sorts each handler permissions by kind then name', async () => {
@@ -193,8 +204,9 @@ describe('ReadCloudDescriptor', () => {
     await expect(attempt()).rejects.toBeInstanceOf(WaldeConfigurationError);
     await expect(attempt()).rejects.toThrow(/tasks\/daily-digest\.ts/);
     await expect(attempt()).rejects.toThrow(/declares a task of kind "task" with no trigger/);
-    await expect(attempt()).rejects.toThrow(/WaldeTrigger\.schedule\(\.\.\.\) or WaldeTrigger\.event\(\.\.\.\)/);
-    await expect(attempt()).rejects.toThrow(/extend WaldeApi to serve it over HTTP/);
+    await expect(attempt()).rejects.toThrow(
+      `The task file "${TASKS_DIR}/daily-digest.ts" declares a task of kind "task" with no trigger; declare one with WaldeTrigger.schedule(...) or WaldeTrigger.event(...), use it as a step of a workflow, or extend WaldeApi to serve it over HTTP.`,
+    );
   });
 
   it('accepts a plain WaldeTask that declares a schedule or an event trigger, which reach it through its queue', async () => {
@@ -661,6 +673,190 @@ describe('ReadCloudDescriptor skills', () => {
   });
 });
 
+describe('ReadCloudDescriptor case categories', () => {
+  it('keeps the paths in the order the project declares them', async () => {
+    const runner = new CapturingRunner({ ...outputWith([]), caseCategories: ['orders/new', 'orders', 'complaints'] });
+    const descriptor = await new ReadCloudDescriptor(runner).execute(INPUT);
+
+    expect(descriptor.caseCategories).toEqual(['orders/new', 'orders', 'complaints']);
+    expect(Object.isFrozen(descriptor.caseCategories)).toBe(true);
+  });
+
+  it('has none when the project has no file, or the runner predates them', async () => {
+    expect((await new ReadCloudDescriptor(new CapturingRunner(outputWith([]))).execute(INPUT)).caseCategories).toEqual([]);
+  });
+});
+
+describe('ReadCloudDescriptor workflows', () => {
+  const WORKFLOWS = '/shop/dev/cloud/src/workflows';
+  const ALWAYS = { kind: 'recorded', node: { kind: 'always' } } as const;
+  const STATE = { type: 'object', properties: { message: { type: 'string' } }, required: ['message'] };
+
+  function step(key: string, task: string, outputFields: Record<string, unknown> = {}): WorkflowStepSource {
+    return {
+      key,
+      kind: 'task',
+      task,
+      input: { kind: 'none' },
+      output: { kind: 'object', schema: { type: 'object', properties: outputFields }, isComplete: true },
+    };
+  }
+
+  /** A workflow whose steps each lead to the end, the first being the start. */
+  function workflowOf(name: string, steps: readonly WorkflowStepSource[], overrides: Partial<WorkflowSource> = {}): WorkflowSource {
+    return {
+      name,
+      filePath: `${WORKFLOWS}/${name}.ts`,
+      upgradePolicy: 'PINNED',
+      defaultCategory: null,
+      stateSchema: STATE,
+      steps,
+      starts: [steps[0].key],
+      rows: [{ from: steps.map(({ key }) => key), target: { kind: 'end' }, condition: ALWAYS }],
+      ...overrides,
+    };
+  }
+
+  /** The tasks as an SDK with steps reads them, which says what each can do. */
+  function readerOf(workflows: readonly WorkflowSource[], tasks: CloudTaskDescriptor[] = [plainTask('daily-digest')]): ReadCloudDescriptor {
+    return new ReadCloudDescriptor(new CapturingRunner({ ...outputWith(tasks.map((task) => ({ stepContract: '2026-12-23', ...task }))), workflows: [...workflows] }));
+  }
+
+  it('refuses a workflow whose task the SDK of the project cannot run as a step', async () => {
+    const runner = new CapturingRunner({ ...outputWith([plainTask('daily-digest')]), workflows: [workflowOf('order', [step('digest', 'daily-digest')])] });
+
+    await expect(new ReadCloudDescriptor(runner).execute(INPUT)).rejects.toThrow(
+      'The cloud code cannot be pushed. The workflow "order" runs the task "daily-digest" as a step, and the @walde.ai/sdk installed in dev/cloud is too old for that. Update @walde.ai/sdk in the project and push it again.',
+    );
+  });
+
+  it('compiles the workflows, sorted by name, and adds their warnings', async () => {
+    const reader = readerOf([
+      workflowOf('refund', [step('digest', 'daily-digest', { extra: {} })]),
+      workflowOf('order', [step('digest', 'daily-digest')]),
+    ]);
+    const descriptor = await reader.execute(INPUT);
+
+    expect(descriptor.workflows.map((workflow) => workflow.name)).toEqual(['order', 'refund']);
+    expect(descriptor.workflows[0]).toEqual({
+      apiVersion: '2027-01-10',
+      name: 'order',
+      upgradePolicy: 'PINNED',
+      defaultCategory: null,
+      stateSchema: STATE,
+      startStep: 'digest',
+      steps: [{
+        key: 'digest', kind: 'task', task: { name: 'daily-digest' }, reads: [], writes: [], forEach: null, timeoutSeconds: null, retry: { kind: 'none' }, repeatsOnChange: false,
+        routes: [{ on: 'success', when: { kind: 'always' }, target: { kind: 'end' } }],
+      }],
+      triggers: [],
+      opening: { intent: null, title: null, requester: null },
+      versionClass: null,
+      versionChain: [{ version: null, stateSchemaHash: hashStateSchema(STATE), renamedSteps: {} }],
+      upgrade: null,
+    });
+    expect(descriptor.warnings).toEqual([
+      'The workflow "refund": the step "digest" returns "extra", which the state does not declare, so no later step can read it.',
+    ]);
+    expect(Object.isFrozen(descriptor.workflows)).toBe(true);
+  });
+
+  it('names the upgrade function of a workflow with an older version class, and none for the others', async () => {
+    const version = (name: string) => ({ version: name, exportName: `Flow${name}`, stateSchema: STATE, renamedSteps: {} });
+    const steps = [step('digest', 'daily-digest')];
+    const { workflowUpgrades } = await readerOf([
+      workflowOf('refund', steps, { versions: [version('2'), version('1')] }), workflowOf('order', steps), workflowOf('claim', steps, { versions: [version('1')] }),
+    ]).execute(INPUT);
+
+    expect(workflowUpgrades).toEqual([
+      { taskName: 'refund.upgrade', workflow: 'refund', versionsFilePath: `${WORKFLOWS}/refund.versions.ts`, exportNames: ['Flow2', 'Flow1'] },
+    ]);
+  });
+
+  it('refuses a versions file without its workflow', async () => {
+    const runner = new CapturingRunner({ ...outputWith([]), workflows: [] });
+    const versionsFile = `${WORKFLOWS}/order.versions.ts`;
+    const files = { workflowFilePaths: [`${WORKFLOWS}/refund.ts`], workflowVersionsFilePaths: [versionsFile] };
+
+    await expect(new ReadCloudDescriptor(runner).execute({ ...INPUT, ...files }))
+      .rejects.toThrow('The cloud code cannot be pushed. The workflow file "dev/cloud/src/workflows/order.versions.ts" has no workflow; create "order.ts" beside it or delete the file.');
+    await expect(new ReadCloudDescriptor(runner).execute({ ...INPUT, ...files, workflowFilePaths: [`${WORKFLOWS}/order.ts`] })).resolves.toMatchObject({ workflows: [] });
+  });
+
+  it('refuses a workflow with an agent step whose bound value an agent writes', async () => {
+    const limits = [{ parameter: 'paymentId', form: 'fixed', operands: { value: { kind: 'bound', name: 'payment', allowAgentValue: false } } }] as const;
+    const agentSteps = [{ name: 'refund', connectors: [{ connector: 'stripe', tool: 'refundPayment', limits }] }] as unknown as CloudDescriptorRunOutput['agentSteps'];
+    const stateSchema = { type: 'object', properties: { payment: { type: 'string' } }, required: ['payment'] };
+    const placed = { ...step('giveBack', 'walde-step-refund', { payment: { type: 'string' } }), kind: 'agent' } as WorkflowStepSource;
+    const reader = new ReadCloudDescriptor(new CapturingRunner({ ...outputWith([]), agentSteps, workflows: [workflowOf('order', [placed], { stateSchema })] }));
+
+    await expect(reader.execute(INPUT)).rejects.toThrow('takes the value "payment", which the agent step "giveBack" writes in the workflow "order"');
+  });
+
+  it('has no workflow when the project has none, or the runner predates them', async () => {
+    expect((await new ReadCloudDescriptor(new CapturingRunner(outputWith([]))).execute(INPUT)).workflows).toEqual([]);
+  });
+
+  it('accepts a plain task without a trigger only when a workflow uses it', async () => {
+    const steps = [step('digest', 'daily-digest')];
+
+    expect((await readerOf([workflowOf('order', steps)]).execute(INPUT)).tasks).toMatchObject([{ name: 'daily-digest', triggers: [] }]);
+    await expect(readerOf([workflowOf('order', steps)], [plainTask('daily-digest'), plainTask('on-order')]).execute(INPUT))
+      .rejects.toThrow(`The task file "${TASKS_DIR}/on-order.ts" declares a task of kind "task" with no trigger;`);
+  });
+
+  it('accepts a job without a trigger although no workflow uses it yet', async () => {
+    const job: CloudTaskDescriptor = { ...plainTask('export-orders'), runtime: { kind: 'job', size: 'm1.large', timeoutSeconds: 3600, diskGb: 20 } };
+
+    expect((await readerOf([], [job]).execute(INPUT)).tasks).toMatchObject([{ name: 'export-orders', triggers: [] }]);
+  });
+
+  it.each(['callback', 'human'] as const)('accepts a %s step although no workflow uses it yet', async (kind) => {
+    const quote: CloudTaskDescriptor = { ...plainTask('request-quote'), kind };
+
+    expect((await readerOf([], [quote]).execute(INPUT)).tasks).toMatchObject([{ name: 'request-quote', kind, triggers: [] }]);
+  });
+
+  it('refuses an HTTP trigger on a plain task although a workflow uses it', async () => {
+    const task = plainTask('daily-digest', [{ kind: 'http-api', routeName: 'daily-digest' }]);
+
+    await expect(readerOf([workflowOf('order', [step('digest', 'daily-digest')])], [task]).execute(INPUT))
+      .rejects.toThrow('declares a task of kind "task" with no trigger');
+  });
+
+  it('lists every problem of the first workflow that has any', async () => {
+    const broken = (name: string): WorkflowSource => workflowOf(name, [step('digest', 'daily-digest'), { key: 'raw', kind: 'not-a-step' }], { rows: [] });
+    const attempt = readerOf([broken('refund'), workflowOf('order', [step('digest', 'daily-digest')]), broken('invoice')]).execute(INPUT);
+
+    await expect(attempt).rejects.toBeInstanceOf(WaldeConfigurationError);
+    await expect(attempt).rejects.toThrow([
+      'The cloud code cannot be pushed. The workflow file "dev/cloud/src/workflows/invoice.ts" has 3 problems:',
+      '  - The step "raw" is not built with one of the methods of WaldeStep, such as WaldeStep.of(...).',
+      '  - The step "digest" has no outgoing transition.',
+      '  - The step "raw" has no outgoing transition.',
+    ].join('\n'));
+  });
+
+  it('refuses two workflows that declare one WhatsApp command, and accepts two commands', async () => {
+    const commanded = (name: string, ...commands: readonly string[]): WorkflowSource =>
+      workflowOf(name, [step('digest', 'daily-digest')], { triggers: commands.map((id) => ({ kind: 'whatsapp', id })) });
+
+    await expect(readerOf([commanded('refund', 'complaint', 'order'), commanded('order', 'order')]).execute(INPUT))
+      .rejects.toThrow('The cloud code cannot be pushed. The workflows "order" and "refund" both declare the WhatsApp command "/order".');
+    expect((await readerOf([commanded('refund', 'complaint'), commanded('order', 'order')]).execute(INPUT)).workflows.map(({ triggers }) => triggers))
+      .toEqual([[{ id: 'order', kind: 'whatsapp' }], [{ id: 'complaint', kind: 'whatsapp' }]]);
+  });
+
+  it('refuses more workflows than a site may have before any module runs', async () => {
+    const runner = new CapturingRunner(outputWith([]));
+    const workflowFilePaths = Array.from({ length: 51 }, (_unused, index) => `${WORKFLOWS}/workflow-${index}.ts`);
+
+    await expect(new ReadCloudDescriptor(runner).execute({ ...INPUT, workflowFilePaths }))
+      .rejects.toThrow('The cloud code cannot be pushed. The project declares 51 workflows, exceeding the limit of 50.');
+    expect(runner.inputs).toEqual([]);
+  });
+});
+
 describe('ReadCloudDescriptor directories the SDK of the project cannot read', () => {
   it('warns about each, and holds the folders of the skills directory to no rule', async () => {
     const runner = new CapturingRunner({ ...outputWith([], []), unreadDirectories: ['tools', 'skills'] });
@@ -673,6 +869,16 @@ describe('ReadCloudDescriptor directories the SDK of the project cannot read', (
     expect(descriptor.warnings).toEqual([
       'dev/cloud/src/tools was not read: the @walde.ai/sdk installed in dev/cloud does not support tools. If this folder declares tools, update the package and push again.',
       'dev/cloud/src/skills was not read: the @walde.ai/sdk installed in dev/cloud does not support skills. If this folder declares skills, update the package and push again.',
+    ]);
+  });
+
+  it('leaves a versions file without its workflow alone in a workflows directory that was not read', async () => {
+    const runner = new CapturingRunner({ ...outputWith([], []), unreadDirectories: ['workflows'] });
+    const descriptor = await new ReadCloudDescriptor(runner).execute({ ...INPUT, workflowVersionsFilePaths: ['/shop/dev/cloud/src/workflows/order.versions.ts'] });
+
+    expect(descriptor.workflows).toEqual([]);
+    expect(descriptor.warnings).toEqual([
+      'dev/cloud/src/workflows was not read: the @walde.ai/sdk installed in dev/cloud does not support workflows. If this folder declares workflows, update the package and push again.',
     ]);
   });
 });
@@ -707,6 +913,13 @@ describe('ReadCloudDescriptor feeds', () => {
       .rejects.toThrow(/grants the feed "stock", which the feeds directory does not define/);
     await expect(read([], [{ ...ORDER_STATUS, permissions: [{ kind: 'store', name: 'orders', capabilities: ['read'] }] }]))
       .rejects.toThrow(/"dev\/cloud\/src\/feeds\/order-status\.ts" grants the store "orders"/);
+  });
+
+  it.each(['walde-chat-x', 'walde-step-x'])('refuses the task file %s, whose name belongs to the tasks of agents', async (name) => {
+    await expect(new ReadCloudDescriptor(new CapturingRunner({
+      stores: [], userPools: [], tasks: [apiTask(name)], taskFiles: { [name]: `/shop/dev/cloud/src/tasks/${name}.ts` }, userPoolFiles: {}, failures: [],
+    })).execute({ ...INPUT, taskFilePaths: [] }))
+      .rejects.toThrow(`dev/cloud/src/tasks/${name}.ts: task names that start with "walde-chat-" or "walde-step-" are reserved to the platform.`);
   });
 
   it('refuses a task file that takes the name of the gate, with and without feeds', async () => {

@@ -32,6 +32,10 @@ import type { WaldeFilesOperations } from '@/sdk/domain/ports/in/files-operation
 import type { WaldeFeedClass, WaldeFeedParamsOf } from '@/sdk/domain/entities/feed';
 import type { WaldeFeedCapability } from '@/sdk/domain/entities/feed-grant';
 import type { WaldeFeedOperations } from '@/sdk/domain/ports/in/feed-operations';
+import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
+import type { WaldeCloudCaseOperations, WaldeCloudCasesOperations } from '@/sdk/domain/ports/in/cloud-case-operations';
+import type { WaldeCaseCapability, WaldeCases } from './case-grant';
+import type { WaldeCaseOperationCapability, WaldeCasesOperationCapability } from './case-operation-capability';
 
 declare const WALDE_CLOUD_GRANTS: unique symbol;
 
@@ -297,6 +301,20 @@ export type WaldeGrantedFeed<TFeedClass extends WaldeFeedClass, TCapabilities ex
     ? { readonly publish: WaldeMissingPermission<'publish', 'feed'> }
     : WaldeFeedOperations<InstanceType<TFeedClass>>;
 
+/** The cases of the site, `this.cloud().cases()`, typed by the handler's grants. */
+export type WaldeGrantedCases<TCapabilities extends WaldeCaseCapability> = [TCapabilities] extends [WaldeCaseCapability] ? {
+  [K in keyof WaldeCasesOperationCapability]: WaldeCasesOperationCapability[K] extends TCapabilities
+    ? WaldeCloudCasesOperations[K]
+    : WaldeMissingPermission<WaldeCasesOperationCapability[K], 'case'>;
+} : never;
+
+/** One case, `this.cloud().case({ reference })`, typed by the handler's grants. */
+export type WaldeGrantedCase<TCapabilities extends WaldeCaseCapability> = [TCapabilities] extends [WaldeCaseCapability] ? {
+  [K in keyof WaldeCaseOperationCapability]: WaldeCaseOperationCapability[K] extends TCapabilities
+    ? WaldeCloudCaseOperations[K]
+    : WaldeMissingPermission<WaldeCaseOperationCapability[K], 'case'>;
+} : never;
+
 /**
  * The handler client type returned by `this.cloud()`. One client is
  * assignable to another exactly when it covers every grant triple of the
@@ -352,6 +370,11 @@ export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = [TGrant] extends [
     feedClass: TFeedClass,
     ...params: WaldeFeedParamsArgument<TFeedClass>
   ): WaldeGrantedFeed<TFeedClass, WaldeGrantCapabilities<TGrant, 'feed', TFeedClass>>;
+  // A site has one set of cases, so neither method takes a class, and an operation without a grant says what is missing.
+  /** The cases of the site. A grant covers every one of them, so filter by `requester` when the answer is for a customer. */
+  cases(): WaldeGrantedCases<WaldeGrantCapabilities<TGrant, 'case', typeof WaldeCases>>;
+  /** One case, by the number people use or by its id. */
+  case(address: CaseParams): WaldeGrantedCase<WaldeGrantCapabilities<TGrant, 'case', typeof WaldeCases>>;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     this: [WaldeMatchingGrant<TGrant, 'user-pool', TPoolClass>] extends [never]
       ? 'missing permission: add a grant of this user pool to readonly permissions'

@@ -1,6 +1,5 @@
 import * as fs from 'fs';
 import * as http from 'http';
-import * as net from 'net';
 import * as os from 'os';
 import * as path from 'path';
 
@@ -9,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MakeWaldeWorkspace } from '@/sdk/make-walde-workspace';
 
 import { WaldeDevServer } from '../walde-dev-server';
+import { freePort } from './free-port';
 
 const SDK_ENTRY = path.resolve(__dirname, '../../../../node.ts');
 const ZOD_ENTRY = path.resolve(__dirname, '../../../../../node_modules/zod/index.js');
@@ -171,15 +171,3 @@ export class GetOrder extends WaldeTool<{ orderId: string }, unknown> {
     await expect(server?.start()).rejects.toThrow(/"dev\/cloud\/src\/tools\/get-order\.ts" grants the store "orders", which the stores directory does not define/);
   });
 });
-
-async function freePort(): Promise<number> {
-  return await new Promise((resolve, reject) => {
-    const probe = net.createServer();
-    probe.once('error', reject);
-    probe.listen(0, () => {
-      const address = probe.address();
-      const found = typeof address === 'object' && address !== null ? address.port : 0;
-      probe.close(() => resolve(found));
-    });
-  });
-}

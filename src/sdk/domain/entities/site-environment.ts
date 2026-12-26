@@ -44,13 +44,13 @@ export interface SiteEnvironment {
 
 /**
  * One required entry the site holds no value for, of the kind its
- * declarations name: the tasks that read it (and `user-pool:<name>` for a
+ * declarations name: the tasks that read it (`connector:<name>` for a connector, and `user-pool:<name>` for a
  * federated pool's provider credentials) cannot run until it is set.
  */
 export interface UnconfiguredRequiredEntry {
   readonly name: string;
   readonly kind: 'variable' | 'secret';
-  /** The sorted task names, and `user-pool:<name>` entries, that declare it. */
+  /** The sorted task names, `connector:<name>` and `user-pool:<name>` entries, that declare it. */
   readonly usedBy: readonly string[];
 }
 

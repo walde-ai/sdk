@@ -276,6 +276,8 @@ export class LambdaConfigurationSource implements IConfigurationSource {
       requestHandler: {
         connectionTimeout: 2000,
         requestTimeout: 3000,
+        // Without it the client only warns when the time is over, and goes on waiting.
+        throwOnRequestTimeout: true,
       },
     });
 

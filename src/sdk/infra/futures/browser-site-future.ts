@@ -1,7 +1,14 @@
+import type { ISiteAgentsRepository } from '@/sdk/domain/ports/out/site-agents-repository';
 import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
+import { SiteAgentsFuture } from './site-agents-future';
 import { SiteFeedsFuture } from './site-feeds-future';
 import { SiteFilesFuture } from './site-files-future';
+import { SiteCaseFuture } from './site-case-future';
+import type { CaseChainDependencies } from './site-case-future';
+import { SiteCasesFuture } from './site-cases-future';
+import { caseAddressOf } from '@/sdk/domain/entities/case/case-address';
+import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
 import { Future, Result, ok, err } from '@/std';
 import { Site, SiteState } from '@/sdk/domain/entities';
 import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
@@ -53,6 +60,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   private readonly ledgerAdminRepo?: LedgerAdminRepository;
   private readonly siteFilesRepo?: SiteFilesRepository;
   private readonly siteFeedsRepo?: ISiteFeedsRepository;
+  private readonly siteAgentsRepo?: ISiteAgentsRepository;
+  private readonly caseChain?: CaseChainDependencies;
   private readonly siteEnvironmentRepo?: SiteEnvironmentRepository;
   private readonly cloudApiDeploysRepo?: CloudApiDeploysRepository;
   private readonly siteTaskErrorRepo?: SiteTaskErrorRepository;
@@ -72,6 +81,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     ledgerAdminRepo?: LedgerAdminRepository,
     siteFilesRepo?: SiteFilesRepository,
     siteFeedsRepo?: ISiteFeedsRepository,
+    siteAgentsRepo?: ISiteAgentsRepository,
+    caseChain?: CaseChainDependencies,
   ) {
     super({ parent: undefined as never });
     this.sitesRepo = sitesRepo;
@@ -82,6 +93,8 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     this.ledgerAdminRepo = ledgerAdminRepo;
     this.siteFilesRepo = siteFilesRepo;
     this.siteFeedsRepo = siteFeedsRepo;
+    this.siteAgentsRepo = siteAgentsRepo;
+    this.caseChain = caseChain;
     this.siteEnvironmentRepo = siteEnvironmentRepo;
     this.cloudApiDeploysRepo = cloudApiDeploysRepo;
     this.siteTaskErrorRepo = siteTaskErrorRepo;
@@ -147,6 +160,31 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
       throw new WaldeConfigurationError('ISiteFeedsRepository not configured on BrowserSiteFuture');
     }
     return new SiteFeedsFuture(this.siteFeedsRepo, this.siteId);
+  }
+
+  /** The agents of the site that people can talk with: `.list()`. Never mediated: a push changes them outside the hub. */
+  agents(): SiteAgentsFuture {
+    if (!this.siteAgentsRepo) {
+      throw new WaldeConfigurationError('ISiteAgentsRepository not configured on BrowserSiteFuture');
+    }
+    return new SiteAgentsFuture(this.siteAgentsRepo, this.siteId);
+  }
+
+  /** The site's cases: `.list()`, `.categories()`, `.people()` and `.workflows()`. Never mediated: other people change them. */
+  cases(): SiteCasesFuture {
+    return new SiteCasesFuture(this.requireCaseChain().repository, this.siteId);
+  }
+
+  /** One case of the site, by the number people use or by its id. A file is attached here as a blob. Never mediated. */
+  case(params: CaseParams): SiteCaseFuture {
+    return new SiteCaseFuture({ ...this.requireCaseChain(), address: caseAddressOf(this.siteId, params) });
+  }
+
+  private requireCaseChain(): CaseChainDependencies {
+    if (!this.caseChain) {
+      throw new WaldeConfigurationError('CaseChainDependencies not configured on BrowserSiteFuture');
+    }
+    return this.caseChain;
   }
 
   private requireChartAdminRepo(): ChartAdminRepository {

@@ -1,4 +1,5 @@
 import { formatIssueSentence } from '@/sdk/domain/entities/input-issues';
+import { jsonIssueOf } from '@/sdk/domain/entities/parse-with-schema';
 import type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from '@/sdk/domain/entities/task-input';
 import type { WaldeTool, WaldeToolClass } from '@/sdk/domain/entities/tool';
 import type { WaldeToolContext } from '@/sdk/domain/entities/tool-context';
@@ -22,16 +23,6 @@ type ToolLogFields = Readonly<Record<'tool' | 'runId' | 'callKey', string>>;
 
 function issuesOf(result: WaldeInputSchemaResult<unknown>): readonly WaldeInputIssue[] {
   return (result.error?.issues ?? []).map((issue) => ({ path: [...issue.path], message: issue.message }));
-}
-
-/** The issue of a value JSON cannot carry, such as one that contains itself; null when JSON can. */
-function jsonIssueOf(value: unknown): WaldeInputIssue | null {
-  try {
-    JSON.stringify(value);
-    return null;
-  } catch (error) {
-    return { path: [], message: error instanceof Error ? error.message : String(error) };
-  }
 }
 
 /** The text with a final period, unless a schema's own message already ends the sentence. */

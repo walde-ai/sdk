@@ -15,6 +15,12 @@ export class HttpSessionContextRepository implements SessionContextRepository {
   constructor(private readonly apiClient: ApiClient) {}
 
   async get(): Promise<SessionContext> {
-    return await this.apiClient.get<SessionContext>(HttpSessionContextRepository.ENDPOINT);
+    const context = await this.apiClient.get<SessionContext>(HttpSessionContextRepository.ENDPOINT);
+    // An API that was deployed before a member does not send it.
+    return {
+      ...context,
+      businessAgents: context.businessAgents ?? [],
+      workflows: (context.workflows ?? []).map((workflow) => ({ ...workflow, takesChanges: workflow.takesChanges ?? false })),
+    };
   }
 }

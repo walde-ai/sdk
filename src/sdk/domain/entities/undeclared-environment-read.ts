@@ -18,6 +18,10 @@ export interface UndeclaredEnvironmentRead {
   readonly filePath: string;
   /** The 1-based line of the call. */
   readonly line: number;
-  /** Whether the task shares a Lambda: its Lambda then receives only what its tasks declare, from this push on. */
+  /** Whether the task shares a Lambda or is a connector's tool: its Lambda then receives only what its tasks declare, from this push on. */
   readonly sharedRuntime: boolean;
+  /** Whether a step of a workflow runs the task. It then receives only what the task declares, also while the task's own Lambda still receives everything. */
+  readonly runByWorkflow: boolean;
+  /** Whether the task is a job. Its container receives only what the task declares, whatever starts it, from this push on. */
+  readonly runsAsJob: boolean;
 }
