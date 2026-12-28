@@ -19,7 +19,7 @@ function makeRepo(): SiteRepository & { setDefaultLocale: ReturnType<typeof vi.f
 describe('SetSiteDefaultLocale', () => {
   it('resolves to the updated site the repository returns', async () => {
     const repo = makeRepo();
-    const updated = new Site('site-1', 'Bonanno', SiteState.UPDATED, 'eu-central-1', none(), [], null, some('it-it'));
+    const updated = new Site('site-1', 'Borvano', SiteState.UPDATED, 'eu-central-1', none(), [], null, some('it-it'));
     repo.setDefaultLocale.mockResolvedValue(updated);
 
     const result = await new SetSiteDefaultLocale(repo).execute('site-1', 'it-it');

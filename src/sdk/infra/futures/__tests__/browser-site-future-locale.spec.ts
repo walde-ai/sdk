@@ -19,7 +19,7 @@ function makeRepo(): SiteRepository & { setDefaultLocale: ReturnType<typeof vi.f
 describe('BrowserSiteFuture.setDefaultLocale', () => {
   it('resolves to the updated site the repository returns', async () => {
     const repo = makeRepo();
-    const updated = new Site('site-1', 'Bonanno', SiteState.UPDATED, 'eu-central-1', none(), [], null, some('it-it'));
+    const updated = new Site('site-1', 'Borvano', SiteState.UPDATED, 'eu-central-1', none(), [], null, some('it-it'));
     repo.setDefaultLocale.mockResolvedValue(updated);
 
     const result = await new BrowserSiteFuture(repo, 'site-1').setDefaultLocale('it-it').resolve();
@@ -33,7 +33,7 @@ describe('BrowserSiteFuture.setDefaultLocale', () => {
 
   it('is a plain mutation: it never consults the mediator', async () => {
     const repo = makeRepo();
-    repo.setDefaultLocale.mockResolvedValue(new Site('site-1', 'Bonanno', SiteState.UPDATED, 'eu-central-1'));
+    repo.setDefaultLocale.mockResolvedValue(new Site('site-1', 'Borvano', SiteState.UPDATED, 'eu-central-1'));
     const mediator = { consult: vi.fn() };
 
     await new BrowserSiteFuture(repo, 'site-1', mediator as never).setDefaultLocale('it-it').resolve();

@@ -20,7 +20,7 @@ import { WaldeConfigurationError, WaldeError, WaldeUsageError } from '@/sdk/doma
 
 const SITE_URL = 'https://www.example.com/_walde/content';
 const ORIGIN = 'https://www.example.com';
-const PDF_KEY = 'cataloghi/vb/listino-2026.pdf';
+const PDF_KEY = 'cataloghi/vq/listino-2026.pdf';
 const RENDITION_BASE = `${ORIGIN}/_walde/assets/${PDF_KEY}.preview`;
 
 function rendition(box: '240x240' | '720x720' | '1200x1200') {
@@ -56,7 +56,7 @@ describe('walde.asset(source).preview({ box })', () => {
 
     const result = await walde.asset({ key: PDF_KEY }).preview({ box: '720x720' }).resolve();
 
-    expect(result.unwrap()).toEqual({ box: '720x720', url: 'https://www.example.com/_walde/assets/cataloghi/vb/listino-2026.pdf.preview-720x720.jpg' });
+    expect(result.unwrap()).toEqual({ box: '720x720', url: 'https://www.example.com/_walde/assets/cataloghi/vq/listino-2026.pdf.preview-720x720.jpg' });
   });
 
   it('addresses every box of the ladder, smallest first in the chain', async () => {
@@ -88,9 +88,9 @@ describe('walde.asset(source).preview({ box })', () => {
   it('keeps the key bytes verbatim: the casing is not touched', async () => {
     const walde = MakeWalde({ url: SITE_URL });
 
-    const result = await walde.asset({ key: 'cataloghi/1aid/Catalogo.PDF' }).preview({ box: '240x240' }).resolve();
+    const result = await walde.asset({ key: 'cataloghi/9kit/Catalogo.PDF' }).preview({ box: '240x240' }).resolve();
 
-    expect(result.unwrap().url).toBe(`${ORIGIN}/_walde/assets/cataloghi/1aid/Catalogo.PDF.preview-240x240.jpg`);
+    expect(result.unwrap().url).toBe(`${ORIGIN}/_walde/assets/cataloghi/9kit/Catalogo.PDF.preview-240x240.jpg`);
   });
 
   it('applies the .pdf test case-insensitively', async () => {

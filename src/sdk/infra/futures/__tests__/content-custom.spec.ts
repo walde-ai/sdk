@@ -17,7 +17,7 @@ import { WaldeValidationError } from '@/sdk/domain/errors';
  */
 const CATALOGO: CustomContentParams = {
   formatId: 'fmt-catalogo',
-  key: 'catalogo/vb-electric/listino-1-2026',
+  key: 'catalogo/vq-electric/listino-1-2026',
   name: 'Listino 1/2026',
   locale: 'it-it',
   fields: { brand: '1fwsl7uqtdo8wukfvwfyh', tags: ['0vqtepoyyxdgc5i888qdm'], title: 'Listino 1/2026' },
@@ -63,7 +63,7 @@ describe('SiteFuture.setCustomContent', () => {
   });
 
   it('supersedes by key: an existing post with the key receives a new version', async () => {
-    const { contentRepo, siteFuture } = makeHarness([row('content-1', 'brands/vb-electric', 'fmt-brand'), row('content-2', CATALOGO.key)]);
+    const { contentRepo, siteFuture } = makeHarness([row('content-1', 'brands/vq-electric', 'fmt-brand'), row('content-2', CATALOGO.key)]);
 
     const result = await siteFuture.setCustomContent(CATALOGO).resolve();
 
@@ -85,13 +85,13 @@ describe('SiteFuture.setCustomContent', () => {
 
   it('carries a server rejection as the error, message included', async () => {
     const { contentRepo, siteFuture } = makeHarness([]);
-    contentRepo.publishContent.mockResolvedValueOnce(Promise.reject(new Error("Reference 'brand' points at content 'vb-electric', which does not exist")) as never);
+    contentRepo.publishContent.mockResolvedValueOnce(Promise.reject(new Error("Reference 'brand' points at content 'vq-electric', which does not exist")) as never);
 
     const result = await siteFuture.setCustomContent(CATALOGO).resolve();
 
     expect(result.isErr()).toBe(true);
     if (result.isErr()) {
-      expect(result.error.message).toBe("Reference 'brand' points at content 'vb-electric', which does not exist");
+      expect(result.error.message).toBe("Reference 'brand' points at content 'vq-electric', which does not exist");
     }
   });
 

@@ -153,14 +153,14 @@ export async function readAccountStrongly(
   book: string,
   code: string,
 ): Promise<Result<Option<WaldeAccount<Record<string, unknown>>>, WaldeError>> {
-  const core = await engine.get(coreKey(book, code), { consistent: true });
+  const core = await engine.get(coreKey(book, code));
   if (core.isErr()) {
     return err(core.unwrapErr());
   }
   if (core.value.isNone()) {
     return ok(none());
   }
-  const properties = await engine.get(propertiesKey(book, code), { consistent: true });
+  const properties = await engine.get(propertiesKey(book, code));
   if (properties.isErr()) {
     return err(properties.unwrapErr());
   }

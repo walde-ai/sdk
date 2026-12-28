@@ -4,13 +4,12 @@ import type { ConnectorEntry } from '@/sdk/domain/entities/connector-use';
 import { WaldeParam, ruleOfLimit } from '@/sdk/domain/entities/param-limit';
 import type { CompiledWorkflow, CompiledWorkflowStep } from '@/sdk/domain/entities/workflow/compiled-workflow';
 
-import { type BoundValueSources, checkBoundValueSources } from '../check-bound-value-sources';
+import { type BoundValueSources, checkBoundValueSources, warnAboutBoundValueChats } from '../check-bound-value-sources';
 
 const entries = (options?: { readonly allowAgentValue: boolean }): readonly ConnectorEntry[] => [{
   connector: 'stripe', tool: 'refundPayment', limits: [{ parameter: 'paymentId', ...ruleOfLimit(WaldeParam.fixed(WaldeParam.bound('payment', options))) }],
 }];
 const LITERAL: readonly ConnectorEntry[] = [{ connector: 'stripe', tool: 'refundPayment', limits: [{ parameter: 'paymentId', ...ruleOfLimit(WaldeParam.fixed('pi_1')) }] }];
-const CHAT = { name: 'Support', description: 'Helps.', handle: 'support' };
 
 type Placed = Pick<CompiledWorkflowStep, 'key' | 'kind' | 'writes'> & { readonly task: string };
 
@@ -21,20 +20,10 @@ const GIVE_BACK: Placed = { key: 'giveBack', kind: 'agent', task: 'walde-step-re
 const CLASSIFY: Placed = { key: 'classify', kind: 'agent', task: 'walde-step-classify', writes: ['kind', 'payment'] };
 
 function check(sources: Partial<BoundValueSources>): void {
-  checkBoundValueSources({ agents: [], profiles: [], steps: [], workflows: [], ...sources });
+  checkBoundValueSources({ steps: [], workflows: [], ...sources });
 }
 
 describe('checkBoundValueSources', () => {
-  it('refuses a chat with an agent that needs a value, because no chat receives one yet', () => {
-    const agents = [{ name: 'support', connectors: entries({ allowAgentValue: true }) }];
-    expect(() => check({ agents, profiles: [{ name: 'support-chat', agent: 'support', chat: CHAT }] })).toThrow(new Error(
-      'The cloud code cannot be pushed. The limit on "paymentId" of stripe.refundPayment takes the bound value "payment", and the profile "support-chat" offers a chat with the agent "support". '
-      + 'A chat cannot receive a bound value yet. Allow the tool in a step, or write the value into the limit.',
-    ));
-    expect(() => check({ agents, profiles: [{ name: 'support-steps', agent: 'support', chat: null }] })).not.toThrow();
-    expect(() => check({ agents: [{ name: 'support', connectors: LITERAL }], profiles: [{ name: 'support-chat', agent: 'support', chat: CHAT }] })).not.toThrow();
-  });
-
   const steps = [{ name: 'refund', connectors: entries() }];
   const written = (step: string): Error => new Error(
     `The cloud code cannot be pushed. The limit on "paymentId" of stripe.refundPayment takes the value "payment", which the agent step "${step}" writes in the workflow "handle-request". `
@@ -78,5 +67,23 @@ describe('checkBoundValueSources', () => {
     expect(() => check({ steps })).not.toThrow();
     expect(() => check({ steps, workflows: [workflowOf(CLASSIFY, { ...GIVE_BACK, kind: 'task', task: 'refund' })] })).not.toThrow();
     expect(() => check({ steps: [{ name: 'refund', connectors: LITERAL }], workflows: [workflowOf(CLASSIFY, GIVE_BACK)] })).not.toThrow();
+  });
+});
+
+describe('warnAboutBoundValueChats', () => {
+  const CHAT = { name: 'Support', description: 'Helps.', handle: 'support' };
+  const agents = [{ name: 'support', connectors: entries({ allowAgentValue: true }) }];
+
+  it('says that people cannot open a chat whose agent needs a value', () => {
+    expect(warnAboutBoundValueChats({ agents, profiles: [{ name: 'support-chat', agent: 'support', chat: CHAT }] })).toEqual([
+      'The hub, WhatsApp and Telegram do not offer the chat of the profile "support-chat": the limit on "paymentId" of stripe.refundPayment takes the bound value "payment", '
+      + 'which only code can give when it starts the chat. A conversation that began without the value cannot start another run. '
+      + 'To let people open the chat, write the value into the limit, or allow the tool in a step.',
+    ]);
+  });
+
+  it('says nothing about a profile without a chat, or an agent without bound values', () => {
+    expect(warnAboutBoundValueChats({ agents, profiles: [{ name: 'support-steps', agent: 'support', chat: null }] })).toEqual([]);
+    expect(warnAboutBoundValueChats({ agents: [{ name: 'support', connectors: LITERAL }], profiles: [{ name: 'support-chat', agent: 'support', chat: CHAT }] })).toEqual([]);
   });
 });

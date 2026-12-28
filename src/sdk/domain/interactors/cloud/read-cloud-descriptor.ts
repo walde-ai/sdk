@@ -32,7 +32,7 @@ import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import { assertCloudApiPaths } from '@/sdk/domain/entities/cloud-api-custom-path';
 import { cloudSourcePathOf } from '@/sdk/domain/entities/cloud-source-path';
 import { assertConnectors } from './assert-connectors';
-import { checkBoundValueSources } from './check-bound-value-sources';
+import { checkBoundValueSources, warnAboutBoundValueChats } from './check-bound-value-sources';
 import { plainTaskWithoutTrigger } from '@/sdk/domain/entities/plain-task-without-trigger';
 import type { CompiledWorkflow } from '@/sdk/domain/entities/workflow/compiled-workflow';
 import { findSharedCommand } from '@/sdk/domain/entities/workflow/shared-command';
@@ -195,9 +195,7 @@ export class ReadCloudDescriptor {
     this.assertNoReservedTaskName(output);
     const { workflows, workflowUpgrades, workflowWarnings } = this.compileWorkflows(output);
     this.assertDeployable(output, taskNamesOfSteps(workflows));
-    checkBoundValueSources({
-      agents: output.agents ?? [], profiles: output.agentProfiles ?? [], steps: output.agentSteps ?? [], workflows,
-    });
+    checkBoundValueSources({ steps: output.agentSteps ?? [], workflows });
     this.assertApiPaths(output);
 
     const rawPools = output.userPools;
@@ -347,6 +345,7 @@ export class ReadCloudDescriptor {
             `Chart '${chart.name}': part of properties version ${chart.properties.version} cannot be checked by the platform. Edits from the CLI and the admin SDK skip those rules; your handlers still enforce them.`,
         ),
       ...workflowWarnings,
+      ...warnAboutBoundValueChats({ agents: output.agents ?? [], profiles: output.agentProfiles ?? [] }),
     ]);
     const presetApis = Object.freeze(
       [...(output.presetApis ?? [])].sort(byName).map((api) => Object.freeze({ ...api })),

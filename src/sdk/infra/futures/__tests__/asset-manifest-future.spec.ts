@@ -52,9 +52,9 @@ const READY_ATTRIBUTE = {
 const DOCUMENT = {
   apiVersion: '2026-05-09',
   assets: [
-    { key: 'cataloghi/vb/listino-2026.pdf', size: 6700000, lastModified: LAST_MODIFIED, preview: READY_ATTRIBUTE },
-    { key: 'cataloghi/vb/pending.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'pending', updatedAt: STAMP } },
-    { key: 'cataloghi/vb/locked.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'unavailable', reason: 'encrypted', updatedAt: STAMP } },
+    { key: 'cataloghi/vq/listino-2026.pdf', size: 6700000, lastModified: LAST_MODIFIED, preview: READY_ATTRIBUTE },
+    { key: 'cataloghi/vq/pending.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'pending', updatedAt: STAMP } },
+    { key: 'cataloghi/vq/locked.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'unavailable', reason: 'encrypted', updatedAt: STAMP } },
     { key: 'images/logo.png', size: 10, lastModified: LAST_MODIFIED },
   ],
 };
@@ -109,9 +109,9 @@ describe('walde.assets() on the frontend', () => {
     expect(result.unwrap()).toEqual({
       basePath: `${ORIGIN}/_walde/assets`,
       entries: [
-        { key: 'cataloghi/vb/listino-2026.pdf', size: 6700000, lastModified: LAST_MODIFIED, preview: { state: 'ready', updatedAt: STAMP, renditions: READY_RENDITIONS } },
-        { key: 'cataloghi/vb/pending.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'pending', updatedAt: STAMP } },
-        { key: 'cataloghi/vb/locked.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'unavailable', updatedAt: STAMP, reason: 'encrypted' } },
+        { key: 'cataloghi/vq/listino-2026.pdf', size: 6700000, lastModified: LAST_MODIFIED, preview: { state: 'ready', updatedAt: STAMP, renditions: READY_RENDITIONS } },
+        { key: 'cataloghi/vq/pending.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'pending', updatedAt: STAMP } },
+        { key: 'cataloghi/vq/locked.pdf', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'unavailable', updatedAt: STAMP, reason: 'encrypted' } },
         { key: 'images/logo.png', size: 10, lastModified: LAST_MODIFIED, preview: { state: 'none' } },
       ],
     });

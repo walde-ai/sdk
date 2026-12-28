@@ -34,7 +34,7 @@ function tempFile(name: string, content: string): string {
 
 const SITE_ID = 'site-1';
 const SITE_ORIGIN = 'https://site.example';
-const PDF_KEY = 'cataloghi/vb/listino-2026.pdf';
+const PDF_KEY = 'cataloghi/vq/listino-2026.pdf';
 
 function servedSite(): Site {
   // The trailing slash is the site record's form: the origin is normalized before an address is built on it.

@@ -13,7 +13,7 @@ import { WaldeUnexpectedError } from '@/sdk/domain/errors';
  * The content manifest is a public read document consumed by frontends that
  * bundle the SDK at build time, so whatever the platform writes must stay
  * readable by THIS reader — the 2026-12-02 gamma incident stamped the rebuilt
- * manifest `2026-12-01` and bonanno-rappresentanze.it lost its brands, agents,
+ * manifest `2026-12-01` and borvano-confezionature.it lost its brands, agents,
  * and catalogues.
  */
 class PublishedSdk0_3_2ManifestReader {
@@ -63,7 +63,7 @@ describe('ManifestDtoMapper.toDomain', () => {
           formatId: 'fmt-catalogo',
           references: { brand: ['brand-1'], tags: ['tag-1', 'tag-2'] },
         },
-        { id: 'content-2', name: 'VB Electric', key: 'brands/vb-electric', locales: ['it-it'], formatId: 'native:post:v01', references: {} },
+        { id: 'content-2', name: 'VQ Electric', key: 'brands/vq-electric', locales: ['it-it'], formatId: 'native:post:v01', references: {} },
       ],
     });
 
@@ -110,7 +110,7 @@ describe('ManifestDtoMapper.toDomain', () => {
       apiVersion: '2025-11-15',
       contents: [
         { id: 'content-1', name: 'Listino 1/2026', key: 'catalogo/listino-1-2026', locales: ['it-it', 'en-us'], formatId: 'fmt-catalogo', references: { brand: ['brand-1'], tags: ['tag-1', 'tag-2'] } },
-        { id: 'content-2', name: 'VB Electric', key: 'brands/vb-electric', locales: ['it-it'], formatId: 'native:post:v01', references: {} },
+        { id: 'content-2', name: 'VQ Electric', key: 'brands/vq-electric', locales: ['it-it'], formatId: 'native:post:v01', references: {} },
       ],
     });
 
@@ -129,14 +129,14 @@ describe('ManifestDtoMapper.toDomain', () => {
     const publishedSdk = new PublishedSdk0_3_2ManifestReader();
     const v1 = mapper.domainToV1(new Manifest([
       { id: 'content-1', name: 'Name', key: 'key', format: 'legacy', locales: ['it-it'], formatId: 'fmt-1', references: { brand: ['brand-1'] } } as any,
-      { id: 'content-2', name: 'VB Electric', key: 'brands/vb-electric', format: 'legacy', locales: ['it-it'], formatId: 'fmt-brand', references: {} } as any,
+      { id: 'content-2', name: 'VQ Electric', key: 'brands/vq-electric', format: 'legacy', locales: ['it-it'], formatId: 'fmt-brand', references: {} } as any,
     ]));
 
     expect(v1).toEqual({
       apiVersion: '2025-11-15',
       contents: [
         { apiVersion: '2025-11-15', id: 'content-1', name: 'Name', key: 'key', format: 'legacy', locales: ['it-it'], formatId: 'fmt-1', references: { brand: ['brand-1'] } },
-        { apiVersion: '2025-11-15', id: 'content-2', name: 'VB Electric', key: 'brands/vb-electric', format: 'legacy', locales: ['it-it'], formatId: 'fmt-brand', references: {} },
+        { apiVersion: '2025-11-15', id: 'content-2', name: 'VQ Electric', key: 'brands/vq-electric', format: 'legacy', locales: ['it-it'], formatId: 'fmt-brand', references: {} },
       ],
     });
 
@@ -145,7 +145,7 @@ describe('ManifestDtoMapper.toDomain', () => {
     const wire = JSON.parse(JSON.stringify(v1));
     expect(publishedSdk.toDomain(wire).contents).toEqual([
       { id: 'content-1', name: 'Name', key: 'key', format: 'legacy', locales: ['it-it'] },
-      { id: 'content-2', name: 'VB Electric', key: 'brands/vb-electric', format: 'legacy', locales: ['it-it'] },
+      { id: 'content-2', name: 'VQ Electric', key: 'brands/vq-electric', format: 'legacy', locales: ['it-it'] },
     ]);
     // ...and refuses the stamp the rollout wrote, which is why nothing writes it anymore.
     expect(() => publishedSdk.toDomain({ apiVersion: '2026-12-01', contents: [] })).toThrow('Unsupported manifest API version: 2026-12-01');

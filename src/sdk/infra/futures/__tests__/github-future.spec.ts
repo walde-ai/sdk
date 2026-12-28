@@ -36,8 +36,8 @@ const INSTALLATION: GitHubInstallation = { installationId: '58120394', account: 
 const CONNECTION: GitHubConnection = {
   state: 'syncing',
   repository: {
-    fullName: 'alessandro-maggio/bonanno-rappresentanze',
-    url: 'https://github.com/alessandro-maggio/bonanno-rappresentanze',
+    fullName: 'alessandro-maggio/borvano-confezionature',
+    url: 'https://github.com/alessandro-maggio/borvano-confezionature',
     private: true,
   },
   branch: 'walde',
@@ -55,7 +55,7 @@ function makeRepo(): FakeRepo {
     completeAuthorization: vi.fn().mockResolvedValue({ returnTo: 'cli', installation: INSTALLATION, requestedAccount: null, requested: false }),
     getAuthorization: vi.fn().mockResolvedValue(null),
     listInstallations: vi.fn().mockResolvedValue([INSTALLATION]),
-    listRepositories: vi.fn().mockResolvedValue([{ fullName: 'bonanno/site', private: true, defaultBranch: 'main' }]),
+    listRepositories: vi.fn().mockResolvedValue([{ fullName: 'borvano/site', private: true, defaultBranch: 'main' }]),
     getConnection: vi.fn().mockResolvedValue(CONNECTION),
     connect: vi.fn().mockResolvedValue(CONNECTION),
     startSync: vi.fn().mockResolvedValue(CONNECTION),
@@ -73,7 +73,7 @@ function project(repo: FakeRepo): ProjectGitHubFuture {
 
 const CONNECT = {
   installationId: '58120394',
-  repository: { create: { name: 'bonanno-rappresentanze', private: true } },
+  repository: { create: { name: 'borvano-confezionature', private: true } },
   branch: 'walde',
 };
 
@@ -139,7 +139,7 @@ describe('GitHubFuture', () => {
     expect((await github(repo).authorization().get().resolve()).unwrap()).toBeNull();
     expect((await github(repo).installations().list().resolve()).unwrap()).toEqual([INSTALLATION]);
     const listed = await github(repo).installation({ installationId: '58120394' }).repositories().list({ query: 'bon' }).resolve();
-    expect(listed.unwrap()).toEqual([{ fullName: 'bonanno/site', private: true, defaultBranch: 'main' }]);
+    expect(listed.unwrap()).toEqual([{ fullName: 'borvano/site', private: true, defaultBranch: 'main' }]);
     expect(repo.listRepositories).toHaveBeenCalledWith({ installationId: '58120394', query: 'bon' });
     await github(repo).installation({ installationId: '58120394' }).repositories().list({ query: '' }).resolve();
     expect(repo.listRepositories).toHaveBeenLastCalledWith({ installationId: '58120394', query: '' });
@@ -181,7 +181,7 @@ describe('ProjectGitHubFuture', () => {
     const repo = makeRepo();
     expect((await project(repo).connect(CONNECT).resolve()).unwrap()).toBe(CONNECTION);
     expect(repo.connect).toHaveBeenCalledWith({ projectId: 'p-8kq2', connect: CONNECT });
-    const existing = { installationId: '58120394', repository: { existing: 'bonanno/site' }, branch: 'website' };
+    const existing = { installationId: '58120394', repository: { existing: 'borvano/site' }, branch: 'website' };
     await project(repo).connect(existing).resolve();
     expect(repo.connect).toHaveBeenLastCalledWith({ projectId: 'p-8kq2', connect: existing });
   });

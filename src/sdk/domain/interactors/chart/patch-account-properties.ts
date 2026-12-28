@@ -68,7 +68,7 @@ export class PatchAccountProperties {
       if (attemptIndex > 0) {
         await sleep(storeTransactionBackoffMs(policy, attemptIndex - 1, random));
       }
-      const read = await engine.get(key, { consistent: true });
+      const read = await engine.get(key);
       if (read.isErr()) {
         return err(read.unwrapErr());
       }

@@ -8,24 +8,16 @@ import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { CloudAgentDescriptor, CloudAgentProfileDescriptor, CloudAgentStepDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
 export interface BoundValueSources {
-  readonly agents: readonly Pick<CloudAgentDescriptor, 'name' | 'connectors'>[];
-  readonly profiles: readonly Pick<CloudAgentProfileDescriptor, 'name' | 'agent' | 'chat'>[];
   readonly steps: readonly Pick<CloudAgentStepDescriptor, 'name' | 'connectors'>[];
   readonly workflows: readonly CompiledWorkflow[];
 }
 
 /**
- * Refuses a bound value that no run would receive, or that a model could have
- * chosen: only the whole project shows where the value comes from.
+ * Refuses a bound value that a model could have chosen: only the whole project
+ * shows where the value comes from. The values of a chat come from the code that
+ * starts it, which no push can see, so the platform checks them at that moment.
  */
-export function checkBoundValueSources({ agents, profiles, steps, workflows }: BoundValueSources): void {
-  for (const { name: profile, agent, chat } of profiles) {
-    const [value] = chat === null ? [] : boundValuesOf(agents.filter(({ name }) => name === agent).flatMap(({ connectors }) => connectors));
-    if (value !== undefined) {
-      throw refusal(`${subjectOf(value)} takes the bound value "${value.operand.name}", and the profile "${profile}" offers a chat with the agent "${agent}". `
-        + 'A chat cannot receive a bound value yet. Allow the tool in a step, or write the value into the limit.');
-    }
-  }
+export function checkBoundValueSources({ steps, workflows }: BoundValueSources): void {
   for (const workflow of workflows) {
     for (const placed of workflow.steps) {
       const step = placed.kind === 'agent' ? steps.find(({ name }) => stepTaskNameOf(name) === placed.task.name) : undefined;
@@ -41,6 +33,26 @@ export function checkBoundValueSources({ agents, profiles, steps, workflows }: B
       }
     }
   }
+}
+
+export interface BoundValueChats {
+  readonly agents: readonly Pick<CloudAgentDescriptor, 'name' | 'connectors'>[];
+  readonly profiles: readonly Pick<CloudAgentProfileDescriptor, 'name' | 'agent' | 'chat'>[];
+}
+
+/**
+ * Warns about each chat that needs bound values. Only code can start it, so
+ * people no longer find the agent, which nothing else tells after a push.
+ */
+export function warnAboutBoundValueChats({ agents, profiles }: BoundValueChats): readonly string[] {
+  return profiles.flatMap(({ name: profile, agent, chat }) => {
+    const [value] = chat === null ? [] : boundValuesOf(agents.filter(({ name }) => name === agent).flatMap(({ connectors }) => connectors));
+    return value === undefined ? [] : [
+      `The hub, WhatsApp and Telegram do not offer the chat of the profile "${profile}": ${subjectOf(value).replace(/^The/, 'the')} takes the bound value "${value.operand.name}", `
+      + 'which only code can give when it starts the chat. A conversation that began without the value cannot start another run. '
+      + 'To let people open the chat, write the value into the limit, or allow the tool in a step.',
+    ];
+  });
 }
 
 /** A bound value with the limit it is in. */

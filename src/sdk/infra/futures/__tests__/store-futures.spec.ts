@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 
+import { DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -13,6 +14,7 @@ import { WaldeStore } from '@/sdk/domain/entities/store';
 import { StoreDefinitionReader } from '@/sdk/domain/entities/store-definition-reader';
 import { WaldeStoreVersion } from '@/sdk/domain/entities/store-version';
 import { DynamoDBStoreEngineFactory } from '@/sdk/infra/adapters/store/dynamodb-store-engine-factory';
+import type { DynamoDBStoreClientModule } from '@/sdk/infra/adapters/store/dynamodb-store-engine-factory';
 import { LocalFileStoreEngineFactory } from '@/sdk/infra/dev/local-file-store-engine-factory';
 import { StoreFuture } from '../store-future';
 import { StoreDeleteFuture } from '../store-delete-future';
@@ -72,6 +74,34 @@ function installLocalEngine(): LocalFileStoreEngineFactory {
 function filesOf(storeName: string): string[] {
   const directory = path.join(root, storeName);
   return fs.existsSync(directory) ? fs.readdirSync(directory).sort() : [];
+}
+
+/**
+ * The DynamoDB client modules over one item whose replica lags one write
+ * behind: a read that does not ask for consistency answers the item before
+ * the last put, as DynamoDB may.
+ */
+function laggingReplicaModule(): DynamoDBStoreClientModule {
+  let current: unknown;
+  let replica: unknown;
+  const client = {
+    send: async (command: unknown): Promise<unknown> => {
+      if (command instanceof PutCommand) {
+        replica = current;
+        current = command.input.Item;
+        return {};
+      }
+      if (command instanceof GetCommand) {
+        return { Item: command.input.ConsistentRead === true ? current : replica };
+      }
+      throw new Error('The lagging replica answers only a put and a get.');
+    },
+  };
+  return {
+    ...{ PutCommand, GetCommand, DeleteCommand, ScanCommand, UpdateCommand, QueryCommand, TransactWriteCommand },
+    DynamoDBClient: class StubDynamoDBClient {},
+    DynamoDBDocumentClient: { from: () => client },
+  };
 }
 
 function handlerCloud(): WaldeHandlerCloud {
@@ -156,6 +186,17 @@ describe('WaldeHandlerCloud / this.cloud().store(...)', () => {
     const removed = await store.delete({ email: 'ada@example.com' }).resolve();
     expect(removed.isOk()).toBe(true);
     expect((await store.get({ email: 'ada@example.com' }).resolve()).value.isNone()).toBe(true);
+  });
+
+  it('gets the document the handler has just replaced, when a replica of the table still holds the previous one', async () => {
+    setDefaultWaldeStoreEngineFactory(new DynamoDBStoreEngineFactory({ readSiteId: () => 'site-123', loadClientModule: async () => laggingReplicaModule() }));
+    const store = handlerCloud().store(NotesStore);
+    await store.put({ id: 'a', count: 1 }).resolve();
+    await store.put({ id: 'a', count: 2 }).resolve();
+
+    const found = await store.get({ id: 'a' }).resolve();
+
+    expect(found.unwrap().value).toEqual({ id: 'a', count: 2 });
   });
 
   it('reads the factory when an operation resolves, so a future built before a factory was installed uses it', async () => {

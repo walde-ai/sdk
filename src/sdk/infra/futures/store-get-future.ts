@@ -12,9 +12,9 @@ export interface StoreGetFutureParams {
 }
 
 /**
- * Terminal future of `store.get(key)`. Resolves to an `Option` of the
- * document in the store's current document type — `none` when the key does
- * not exist — or to the error a refused read names.
+ * Terminal future of `store.get(key)`, a strongly consistent read. Resolves
+ * to an `Option` of the document in the store's current document type —
+ * `none` when the key does not exist — or to the error a refused read names.
  */
 export class StoreGetFuture<TDocument> extends Future<Option<TDocument>, StoreGetFuture<TDocument>> {
   constructor(

@@ -16,7 +16,7 @@ import { WaldeConfigurationError, WaldeError, WaldeNetworkError } from '@/sdk/do
  * error to resolve to.
  */
 
-const PDF_KEY = 'cataloghi/vb/listino-2026.pdf';
+const PDF_KEY = 'cataloghi/vq/listino-2026.pdf';
 const ORIGIN = 'https://site.example';
 const NO_ORIGIN = new WaldeConfigurationError("Site 'site-1' has no served origin yet");
 const FAILED_READ = new WaldeNetworkError('HTTP 503: Service Unavailable', undefined, { statusCode: 503 });

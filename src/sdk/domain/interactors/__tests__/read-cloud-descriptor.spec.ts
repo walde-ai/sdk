@@ -793,6 +793,15 @@ describe('ReadCloudDescriptor workflows', () => {
     await expect(reader.execute(INPUT)).rejects.toThrow('takes the value "payment", which the agent step "giveBack" writes in the workflow "order"');
   });
 
+  it('accepts a chat whose agent needs a bound value, and warns that people cannot open it', async () => {
+    const limits = [{ parameter: 'paymentId', form: 'fixed', operands: { value: { kind: 'bound', name: 'payment', allowAgentValue: false } } }] as const;
+    const agents = [{ name: 'support', connectors: [{ connector: 'stripe', tool: 'refundPayment', limits }] }] as unknown as CloudDescriptorRunOutput['agents'];
+    const agentProfiles = [{ name: 'support-chat', agent: 'support', chat: { name: 'Support', description: 'Helps.', handle: 'support' } }] as unknown as CloudDescriptorRunOutput['agentProfiles'];
+    const { warnings } = await new ReadCloudDescriptor(new CapturingRunner({ ...outputWith([]), agents, agentProfiles })).execute(INPUT);
+
+    expect(warnings).toEqual([expect.stringContaining('do not offer the chat of the profile "support-chat"')]);
+  });
+
   it('has no workflow when the project has none, or the runner predates them', async () => {
     expect((await new ReadCloudDescriptor(new CapturingRunner(outputWith([]))).execute(INPUT)).workflows).toEqual([]);
   });

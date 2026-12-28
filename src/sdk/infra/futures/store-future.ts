@@ -109,7 +109,7 @@ export class StoreFuture<TStoreClass extends WaldeStoreClass>
     return new StoreIndexFuture<StoreDocumentOf<TStoreClass>>(this.dependencies, { definition: this.definition, index: name }) as unknown as WaldeStoreIndexOperations<TStoreClass, TIndex>;
   }
 
-  /** Read the document a key addresses; resolves to an `Option` of it, `none` when the key does not exist. */
+  /** Read the document a key addresses, strongly consistent; resolves to an `Option` of it, `none` when the key does not exist. */
   get(key: StoreKeyOf<TStoreClass>): StoreGetFuture<StoreDocumentOf<TStoreClass>> {
     return new StoreGetFuture<StoreDocumentOf<TStoreClass>>(this.dependencies, { definition: this.definition, key: this.definition.validateKey(key) });
   }

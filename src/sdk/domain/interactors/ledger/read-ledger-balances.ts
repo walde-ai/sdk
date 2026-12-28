@@ -24,7 +24,7 @@ export interface ReadLedgerBalancesInput {
 }
 
 async function readBalance(engines: LedgerEngines, definition: LedgerDefinition, book: string, account: string): Promise<Result<WaldeLedgerBalance, WaldeError>> {
-  const item = await engines.balances.get(balanceItemKey(book, account), { consistent: true });
+  const item = await engines.balances.get(balanceItemKey(book, account));
   if (item.isErr()) {
     return err(item.unwrapErr());
   }

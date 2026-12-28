@@ -158,7 +158,7 @@ export async function transactLedger(
 
 /** The raw entry item of an id, read strongly. */
 export async function readEntryItem(journal: IStoreEngine, book: string, id: string): Promise<Result<Option<StoreAttributes>, WaldeError>> {
-  return await journal.get(entryItemKey(book, id), { consistent: true });
+  return await journal.get(entryItemKey(book, id));
 }
 
 /**
@@ -171,7 +171,7 @@ export async function reversedByOf(journal: IStoreEngine, book: string, item: St
     return ok('');
   }
   const reversalId = reversalIdOf(String(item.id));
-  const reversal = await journal.get(entryItemKey(book, reversalId), { consistent: true });
+  const reversal = await journal.get(entryItemKey(book, reversalId));
   if (reversal.isErr()) {
     return err(reversal.unwrapErr());
   }
@@ -196,7 +196,7 @@ export async function readEntry(journal: IStoreEngine, book: string, id: string)
 
 /** An account's facts from the chart's core item, read strongly; `none` when the chart has no such account for the book. */
 export async function readAccountFacts(chart: IStoreEngine, book: string, code: string): Promise<Result<Option<LedgerAccountFacts>, WaldeError>> {
-  const core = await chart.get(chartAccountKey(book, code), { consistent: true });
+  const core = await chart.get(chartAccountKey(book, code));
   if (core.isErr()) {
     return err(core.unwrapErr());
   }
@@ -214,7 +214,7 @@ export async function readAccountFacts(chart: IStoreEngine, book: string, code: 
 
 /** `book-not-found` unless the book's item exists: the reads that walk a book's history need a book that was posted. */
 export async function requireBook(journal: IStoreEngine, definition: LedgerDefinition, book: string): Promise<Result<StoreAttributes, WaldeError>> {
-  const item = await journal.get(bookItemKey(book), { consistent: true });
+  const item = await journal.get(bookItemKey(book));
   if (item.isErr()) {
     return err(item.unwrapErr());
   }

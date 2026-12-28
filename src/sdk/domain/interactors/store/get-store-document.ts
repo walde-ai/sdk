@@ -11,10 +11,11 @@ export interface GetStoreDocumentInput {
 }
 
 /**
- * Read one document by its key. The stored attributes are turned into the
- * current document type — validated and upgraded through the schema versions
- * when the store declares them — and the operation resolves to an `Option`
- * of it: `none` when the key does not exist.
+ * Read one document by its key, as the last write left it. The stored
+ * attributes are turned into the current document type — validated and
+ * upgraded through the schema versions when the store declares them — and
+ * the operation resolves to an `Option` of it: `none` when the key does not
+ * exist.
  */
 export class GetStoreDocument {
   constructor(private readonly dependencies: StoreOperationDependencies) {}

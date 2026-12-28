@@ -6,7 +6,7 @@ import { type Locale } from '@/sdk/domain/entities/locale-catalogue';
 import { none, some, type Option } from '@/std';
 
 function makeSite(defaultLocale: Option<Locale> = none()): Site {
-  return new Site('site-1', 'Bonanno', SiteState.UPDATED, 'eu-central-1', some('https://abc.cloudfront.net'), [], '2025-01-01T00:00:00.000Z', defaultLocale);
+  return new Site('site-1', 'Borvano', SiteState.UPDATED, 'eu-central-1', some('https://abc.cloudfront.net'), [], '2025-01-01T00:00:00.000Z', defaultLocale);
 }
 
 describe('SiteDto defaultLocale codec', () => {

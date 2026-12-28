@@ -16,7 +16,7 @@ function makeRepo(reply: unknown = {}) {
 
 const WIRE_SITE = {
   id: 'site-1',
-  name: 'Bonanno',
+  name: 'Borvano',
   state: 'UPDATED',
   region: 'eu-central-1',
   url: 'https://abc.cloudfront.net',
@@ -63,18 +63,18 @@ describe('HttpSiteRepository — defaultLocale', () => {
   it('sends defaultLocale on creation when the site declares one', async () => {
     const { repo, post } = makeRepo({ ...WIRE_SITE, defaultLocale: 'it-it' });
 
-    await repo.save(new Site('', 'bonanno-prod', SiteState.UPDATE_REQUESTED, 'eu-central-1', none(), [], null, some('it-it')));
+    await repo.save(new Site('', 'borvano-prod', SiteState.UPDATE_REQUESTED, 'eu-central-1', none(), [], null, some('it-it')));
 
     expect(post).toHaveBeenCalledTimes(1);
     const [path, payload] = post.mock.calls[0]! as [string, Record<string, unknown>];
     expect(path).toBe('/v1/sites');
-    expect(payload).toEqual({ state: 'UPDATE_REQUESTED', name: 'bonanno-prod', region: 'eu-central-1', defaultLocale: 'it-it' });
+    expect(payload).toEqual({ state: 'UPDATE_REQUESTED', name: 'borvano-prod', region: 'eu-central-1', defaultLocale: 'it-it' });
   });
 
   it('omits defaultLocale on creation when the site declares none', async () => {
     const { repo, post } = makeRepo(WIRE_SITE);
 
-    await repo.save(new Site('', 'bonanno-prod', SiteState.UPDATE_REQUESTED, 'eu-central-1'));
+    await repo.save(new Site('', 'borvano-prod', SiteState.UPDATE_REQUESTED, 'eu-central-1'));
 
     const payload = post.mock.calls[0]![1] as Record<string, unknown>;
     expect('defaultLocale' in payload).toBe(false);
@@ -83,7 +83,7 @@ describe('HttpSiteRepository — defaultLocale', () => {
   it('never sends defaultLocale on an update, even when the entity carries one', async () => {
     const { repo, post } = makeRepo({ ...WIRE_SITE, defaultLocale: 'it-it' });
 
-    await repo.save(new Site('site-1', 'Bonanno', SiteState.UPDATE_REQUESTED, 'eu-central-1', none(), [], null, some('fr-fr')));
+    await repo.save(new Site('site-1', 'Borvano', SiteState.UPDATE_REQUESTED, 'eu-central-1', none(), [], null, some('fr-fr')));
 
     const [path, payload] = post.mock.calls[0]! as [string, Record<string, unknown>];
     expect(path).toBe('/v1/sites/site-1');

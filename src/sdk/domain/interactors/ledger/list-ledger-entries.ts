@@ -61,7 +61,7 @@ async function withMetadata(engines: LedgerEngines, book: string, rows: readonly
   return collect(await mapLimited(rows, 10, async (row): Promise<Result<WaldeLedgerEntry, WaldeError>> => {
     const id = String(row.id);
     const [entry, reversedBy] = await Promise.all([
-      engines.journal.get(entryItemKey(book, id), { consistent: true }),
+      engines.journal.get(entryItemKey(book, id)),
       reversedByOf(engines.journal, book, row),
     ]);
     if (entry.isErr()) {

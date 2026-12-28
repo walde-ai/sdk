@@ -27,13 +27,13 @@ const INSTALLATION = { installationId: '58120394', account: 'alessandro-maggio',
 const CONNECTION = {
   state: 'conflict',
   repository: {
-    fullName: 'alessandro-maggio/bonanno-rappresentanze',
-    url: 'https://github.com/alessandro-maggio/bonanno-rappresentanze',
+    fullName: 'alessandro-maggio/borvano-confezionature',
+    url: 'https://github.com/alessandro-maggio/borvano-confezionature',
     private: true,
   },
   branch: 'walde',
   lastSync: { changeId: '9f3c2a1e5b7d', title: 'Add pricing page hero', direction: 'to-github', at: '2026-12-18T10:42:07.000Z' },
-  conflict: { pullRequestUrl: 'https://github.com/alessandro-maggio/bonanno-rappresentanze/pull/3' },
+  conflict: { pullRequestUrl: 'https://github.com/alessandro-maggio/borvano-confezionature/pull/3' },
   installationId: '58120394',
 };
 
@@ -94,9 +94,9 @@ describe('HttpGitHubRepository', () => {
     expect(await installations.repo.listInstallations()).toEqual([INSTALLATION]);
     expect(installations.http.get.mock.calls[0]?.[0]).toBe('/v1/github/installations');
 
-    const repositories = makeRepo({ repositories: [{ fullName: 'bonanno/site', private: true, defaultBranch: 'main' }] });
+    const repositories = makeRepo({ repositories: [{ fullName: 'borvano/site', private: true, defaultBranch: 'main' }] });
     expect(await repositories.repo.listRepositories({ installationId: '58120394', query: 'bon site' }))
-      .toEqual([{ fullName: 'bonanno/site', private: true, defaultBranch: 'main' }]);
+      .toEqual([{ fullName: 'borvano/site', private: true, defaultBranch: 'main' }]);
     expect(repositories.http.get.mock.calls[0]?.[0]).toBe('/v1/github/installations/58120394/repositories?query=bon%20site');
   });
 
@@ -109,7 +109,7 @@ describe('HttpGitHubRepository', () => {
 
   it('connects with PUT, starts a sync or a replace with POST, and disconnects with DELETE', async () => {
     const { repo, http } = makeRepo({ connection: CONNECTION });
-    const connect = { installationId: '58120394', repository: { create: { name: 'bonanno-rappresentanze', private: true } }, branch: 'walde' };
+    const connect = { installationId: '58120394', repository: { create: { name: 'borvano-confezionature', private: true } }, branch: 'walde' };
     expect(await repo.connect({ projectId: 'p-8kq2', connect })).toEqual(CONNECTION);
     expect(http.put.mock.calls[0]?.slice(0, 2)).toEqual(['/v1/projects/p-8kq2/github', connect]);
 
@@ -129,7 +129,7 @@ describe('HttpGitHubRepository', () => {
 
   it('splits metadata.error into the reason and the sentence', async () => {
     const caught = await refusingRepo(refusal(409, 'github/branch-exists: This branch already exists.'))
-      .connect({ projectId: 'p', connect: { installationId: '1', repository: { existing: 'bonanno/site' }, branch: 'website' } })
+      .connect({ projectId: 'p', connect: { installationId: '1', repository: { existing: 'borvano/site' }, branch: 'website' } })
       .catch((error: unknown) => error);
     expect(caught).toBeInstanceOf(WaldeGithubError);
     expect(caught).toMatchObject({ reason: 'branch-exists', message: 'This branch already exists.' });

@@ -53,7 +53,7 @@ describe('DynamoDBStoreEngine', () => {
     }]);
   });
 
-  it('gets by the key alone: none when the table has no item, the attributes when it has one', async () => {
+  it('gets by the key alone, strongly consistent: none when the table has no item, the attributes when it has one', async () => {
     const client = new StubDocumentClient();
     const engine = makeEngine(client);
 
@@ -64,7 +64,7 @@ describe('DynamoDBStoreEngine', () => {
     const found = (await engine.get({ name: 'email', value: 'ada@example.com' })).unwrap();
     expect(found.isSome()).toBe(true);
     expect(found.value).toEqual({ email: 'ada@example.com', firstName: 'Ada' });
-    expect(client.sent[1]).toEqual({ name: 'GetCommand', input: { TableName: 'site-123-store-leads', Key: { email: 'ada@example.com' } } });
+    expect(client.sent[1]).toEqual({ name: 'GetCommand', input: { TableName: 'site-123-store-leads', Key: { email: 'ada@example.com' }, ConsistentRead: true } });
   });
 
   it('deletes by the key', async () => {
@@ -166,7 +166,7 @@ describe('DynamoDBStoreEngine: create, update, query', () => {
     await engine.put(INVOICE_KEY, { total: 1 });
     await engine.get(INVOICE_KEY);
     expect(client.sent[0].input.Item).toEqual({ total: 1, customerId: 'cus_rossi', invoiceId: '2026-0042' });
-    expect(client.sent[1].input.Key).toEqual({ customerId: 'cus_rossi', invoiceId: '2026-0042' });
+    expect(client.sent[1].input).toEqual({ TableName: 'site-123-store-invoices', Key: { customerId: 'cus_rossi', invoiceId: '2026-0042' }, ConsistentRead: true });
   });
 
   it('creates under attribute_not_exists on the partition key, answering exists on a failed condition', async () => {

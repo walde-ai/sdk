@@ -50,11 +50,6 @@ export interface StoreEngineUpdateOutcome {
   outcome: 'updated' | 'condition-failed';
 }
 
-/** How a `get` reads: `consistent` asks for a strongly consistent read (the local engine always is). */
-export interface StoreEngineGetOptions {
-  consistent?: boolean;
-}
-
 /**
  * One query as the engine port takes it: the index to read, or none for the
  * table, the partition key value, the sort-key range, the order, and the
@@ -74,16 +69,17 @@ export interface StoreEngineQuery {
  * data. A key is the partition key attribute and value, with the sort key
  * beside them on a table that has one; a document is a map of attribute
  * names to values. `put` replaces the document that carries the same key,
- * `create` never does, `get` answers the document or its absence, `delete`
- * succeeds on a missing key, `update` sets and adds attributes under a
- * condition, `scan` answers one page in unspecified order and `query` one
- * page of a partition in sort-key order. No schema logic lives below this
- * port, which is what lets two engines share one validation layer.
+ * `create` never does, `get` answers the document as the last write left it,
+ * or its absence, `delete` succeeds on a missing key, `update` sets and adds
+ * attributes under a condition, `scan` answers one page in unspecified order
+ * and `query` one page of a partition in sort-key order. No schema logic
+ * lives below this port, which is what lets two engines share one validation
+ * layer.
  */
 export interface IStoreEngine {
   put(key: StoreKey, attributes: StoreAttributes): Promise<Result<void, WaldeError>>;
   create(key: StoreKey, attributes: StoreAttributes): Promise<Result<StoreEngineCreateOutcome, WaldeError>>;
-  get(key: StoreKey, options?: StoreEngineGetOptions): Promise<Result<Option<StoreAttributes>, WaldeError>>;
+  get(key: StoreKey): Promise<Result<Option<StoreAttributes>, WaldeError>>;
   delete(key: StoreKey): Promise<Result<void, WaldeError>>;
   update(input: StoreEngineUpdate): Promise<Result<StoreEngineUpdateOutcome, WaldeError>>;
   scan(input: StoreEngineScan): Promise<Result<StoreEnginePage, WaldeError>>;

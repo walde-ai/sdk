@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.12.1](https://github.com/accelerates-it/walde/compare/v0.12.0...v0.12.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **cli,sdk,skills,docs,pipeline:** the examples use an invented company, and Alpha's leak guard allows the proof tenant ([#2211](https://github.com/accelerates-it/walde/issues/2211), [#2208](https://github.com/accelerates-it/walde/issues/2208)) ([#2232](https://github.com/accelerates-it/walde/issues/2232)) ([bd12ad5](https://github.com/accelerates-it/walde/commit/bd12ad5ef5eeda11b67e0c8147c612b09c2d12e4))
+* **cli,sdk,vue,ws-protocol,tools,docs:** no public package ships tests, and a check refuses the name of a known customer ([#2211](https://github.com/accelerates-it/walde/issues/2211)) ([#2292](https://github.com/accelerates-it/walde/issues/2292)) ([ea06cef](https://github.com/accelerates-it/walde/commit/ea06cefe06d191c7a916a35770a966ff2585239b))
+* **sdk,docs,skills,qa:** the push accepts an agent whose chat needs a bound value ([#2216](https://github.com/accelerates-it/walde/issues/2216)) ([#2335](https://github.com/accelerates-it/walde/issues/2335)) ([788c944](https://github.com/accelerates-it/walde/commit/788c944ea8fa38bb1ec8fdaeafca0bcacb09c992))
+* **sdk,skills,docs:** store.get() always answers the latest value ([#1957](https://github.com/accelerates-it/walde/issues/1957)) ([#2289](https://github.com/accelerates-it/walde/issues/2289)) ([4ba975d](https://github.com/accelerates-it/walde/commit/4ba975d7592108ea5852b2ac8c1e722372ef6d95))
+
 ## [0.12.0](https://github.com/accelerates-it/walde/compare/v0.11.0...v0.12.0) (2026-12-26)
 
 

@@ -3,7 +3,7 @@ import type { Option, Result } from '@/std';
 import { WaldeStoreEngineError, WaldeStoreIndexNotReadyError } from '@/sdk/domain/errors';
 import type { WaldeError } from '@/sdk/domain/errors';
 import type { StoreAttributes, StoreKey, StoreTable } from '@/sdk/domain/entities/store-definition';
-import type { IStoreEngine, IStoreTransactionEngine, StoreEngineGetOptions } from '@/sdk/domain/ports/out/store-engine';
+import type { IStoreEngine, IStoreTransactionEngine } from '@/sdk/domain/ports/out/store-engine';
 import type {
   StoreEngineCreateOutcome,
   StoreEnginePage,
@@ -270,13 +270,14 @@ export class DynamoDBStoreEngine implements IStoreEngine {
     return ok(pageOf(response));
   }
 
-  async get(key: StoreKey, options?: StoreEngineGetOptions): Promise<Result<Option<StoreAttributes>, WaldeError>> {
+  /** One strongly consistent `GetItem`: the document as the last write left it. */
+  async get(key: StoreKey): Promise<Result<Option<StoreAttributes>, WaldeError>> {
     let response: unknown;
     try {
       response = await this.client.send(new this.commands.GetCommand({
         TableName: this.tableName,
         Key: this.keyOf(key),
-        ...(options?.consistent === true ? { ConsistentRead: true } : {}),
+        ConsistentRead: true,
       }));
     } catch (error) {
       return err(this.engineError('get', error));
