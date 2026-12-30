@@ -2,8 +2,9 @@ import type { WaldeAgentClass } from './agent';
 import type { WaldeAgentProfileClass } from './agent-profile';
 import type { ConnectorUse } from './connector-use';
 import type { WaldeNoteRecipient } from './inbox';
+import type { WaldeModelCapability } from './model-capability';
 import type { WaldeSkillClass } from './skill';
-import type { NamedToolClass } from './skill-definition-reader';
+import type { ListedTool } from './tool-list-reader';
 import type { CloudJobRuntimeDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
 /** A skill of an agent, with its tools under the names their files give them. */
@@ -11,9 +12,11 @@ export interface AgentSkill {
   /** The name of the skill's file, which the model loads it by. */
   readonly name: string;
   readonly skillClass: WaldeSkillClass;
-  readonly tools: readonly NamedToolClass[];
+  readonly tools: readonly ListedTool[];
   /** Who receives the notes of each note tool on its list; `composeAgent` refuses a second one. */
   readonly notes: readonly WaldeNoteRecipient[];
+  /** The parts of the built-in viewing of files that its list requires. */
+  readonly fileViewing: readonly WaldeModelCapability[];
 }
 
 /** An agent as data, without a model or a runtime. */
@@ -23,9 +26,11 @@ export interface AgentDefinition {
   readonly agentClass: WaldeAgentClass;
   readonly instructions: string;
   /** The tools of the agent's own list, in its order. */
-  readonly tools: readonly NamedToolClass[];
+  readonly tools: readonly ListedTool[];
   /** As in `AgentSkill`, for the agent's own list. */
   readonly notes: readonly WaldeNoteRecipient[];
+  /** The parts of the built-in viewing of files that the agent's own list requires. */
+  readonly fileViewing: readonly WaldeModelCapability[];
   /** The agent's skills, in the order of its list. */
   readonly skills: readonly AgentSkill[];
   /** The agent's uses of connectors as it declares them; `resolveRunConnectors` names and checks them. */

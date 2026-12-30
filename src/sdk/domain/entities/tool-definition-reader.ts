@@ -1,6 +1,7 @@
 import { cloudFileError, nameOfClassFile, readClassOfFile } from './cloud-class-file';
 import { WaldeGrantSet } from './grant/walde-grant-set';
 import type { JsonSchemaDocument, JsonSchemaSide } from './json-schema/export-json-schema';
+import { WALDE_MODEL_CAPABILITIES, type WaldeModelCapability, isWaldeModelCapability } from './model-capability';
 import { readModelSchema } from './model-schema-reader';
 import { type WaldeAnyTool, type WaldeToolClass, isWaldeToolClass } from './tool';
 import type { ToolDefinition } from './tool-definition';
@@ -37,6 +38,14 @@ function readSchema(tool: WaldeAnyTool, member: ToolSchemaMember, source: ToolSo
   });
 }
 
+function readNeeds(tool: WaldeAnyTool, source: ToolSource): readonly WaldeModelCapability[] {
+  const declared: unknown = tool.needs;
+  if (!Array.isArray(declared) || !declared.every(isWaldeModelCapability) || new Set(declared).size !== declared.length) {
+    throw cloudFileError(source.filePath, `"needs" of tool "${source.fileName}" must list WaldeModel.IMAGES or WaldeModel.PDFS, each once.`);
+  }
+  return Object.freeze(WALDE_MODEL_CAPABILITIES.filter((capability) => declared.includes(capability)));
+}
+
 /**
  * `ToolDefinitionReader` turns a tool into data, as `FilesDefinitionReader`
  * does for file stores. `fromModule` applies the rules of the file and
@@ -68,6 +77,7 @@ export class ToolDefinitionReader {
       description: readDescription(tool, source),
       inputJsonSchema: readSchema(tool, 'inputSchema', source),
       outputJsonSchema: readSchema(tool, 'outputSchema', source),
+      needs: readNeeds(tool, source),
       permissions: Object.freeze([...WaldeGrantSet.fromPermissions(tool.permissions, toolClass.name).entries()]),
     });
   }

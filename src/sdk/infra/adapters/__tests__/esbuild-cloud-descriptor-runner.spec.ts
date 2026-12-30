@@ -265,6 +265,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
       inputJsonSchema: { type: 'object', properties: { email: { type: 'string' } }, required: ['email'] },
       outputJsonSchema: { type: 'string' },
       permissions: [{ kind: 'store', name: 'leads', capabilities: ['write'] }],
+      needs: [],
     }]);
   });
 

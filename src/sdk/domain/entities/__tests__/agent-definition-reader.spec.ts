@@ -20,9 +20,10 @@ describe('AgentDefinitionReader', () => {
       name: 'support',
       agentClass: Support,
       instructions: 'You answer questions about orders.',
-      tools: [{ toolClass: GetOrder, toolName: 'get_order' }],
+      tools: [{ toolClass: GetOrder, toolName: 'get_order', isRequired: true }],
       notes: [],
-      skills: [{ name: 'refunds', skillClass: Refunds, tools: [{ toolClass: RecordRefund, toolName: 'record_refund' }], notes: [] }],
+      fileViewing: [],
+      skills: [{ name: 'refunds', skillClass: Refunds, tools: [{ toolClass: RecordRefund, toolName: 'record_refund', isRequired: true }], notes: [], fileViewing: [] }],
       connectors: [],
     });
   });

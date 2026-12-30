@@ -28,6 +28,8 @@ export interface CloudApiDeployWireRow {
   containerWarnings?: readonly string[];
   /** The same about the workflows of the push. */
   workflowWarnings?: readonly string[];
+  /** The same about the agents of the push. */
+  agentWarnings?: readonly string[];
 }
 
 interface CloudApiDeployWire {
@@ -52,6 +54,7 @@ export function cloudDeploySummaryFromWire(wire: CloudApiDeployWireRow): CloudDe
     ...(wire.publishedWorkflows !== undefined ? { publishedWorkflows: [...wire.publishedWorkflows] } : {}),
     ...(Array.isArray(wire.containerWarnings) ? { containerWarnings: [...wire.containerWarnings] } : {}),
     ...(Array.isArray(wire.workflowWarnings) ? { workflowWarnings: [...wire.workflowWarnings] } : {}),
+    ...(Array.isArray(wire.agentWarnings) ? { agentWarnings: [...wire.agentWarnings] } : {}),
   };
 }
 

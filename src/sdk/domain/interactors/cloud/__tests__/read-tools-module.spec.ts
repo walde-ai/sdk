@@ -34,6 +34,7 @@ describe('ReadToolsModule', () => {
       inputJsonSchema: { type: 'object', properties: {} },
       outputJsonSchema: { type: 'string' },
       permissions: [],
+      needs: [],
     });
     expect(JSON.parse(JSON.stringify(descriptor))).toEqual(descriptor);
   });

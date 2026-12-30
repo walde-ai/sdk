@@ -1,8 +1,7 @@
 import type { WaldeAgentProfileClass } from './agent-profile';
 import type { ConnectorUse } from './connector-use';
-import type { WaldePlatformTool } from './inbox';
 import type { WaldeInputSchema } from './task-input';
-import type { WaldeToolClass } from './tool';
+import type { WaldeToolListEntry } from './tool-list-entry';
 
 const NO_TOOLS: readonly never[] = Object.freeze([]);
 const NO_CONNECTORS: readonly never[] = Object.freeze([]);
@@ -30,7 +29,7 @@ export abstract class WaldeAgentStep<TInput, TOutput> {
   abstract readonly goal: string;
 
   /** Tools for this step alone, added to the agent's. Defaults to none. */
-  readonly tools: readonly (WaldeToolClass | WaldePlatformTool)[] = NO_TOOLS;
+  readonly tools: readonly WaldeToolListEntry[] = NO_TOOLS;
 
   /** Tools of connectors for the runs of this step alone, added to the agent's, which has none of them itself. Defaults to none. */
   readonly connectors: readonly ConnectorUse[] = NO_CONNECTORS;

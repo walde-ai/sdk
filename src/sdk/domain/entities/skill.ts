@@ -1,5 +1,4 @@
-import type { WaldePlatformTool } from './inbox';
-import type { WaldeToolClass } from './tool';
+import type { WaldeToolListEntry } from './tool-list-entry';
 
 /** A longer text of a skill, which the model opens as `<name>.md` when the instructions send it there. */
 export interface WaldeSkillFile {
@@ -24,7 +23,7 @@ const NO_FILES: readonly never[] = Object.freeze([]);
  */
 export abstract class WaldeSkill {
   /** The tools an agent gains with the skill, from the start of a run, loaded or not. Defaults to none. */
-  readonly tools: readonly (WaldeToolClass | WaldePlatformTool)[] = NO_TOOLS;
+  readonly tools: readonly WaldeToolListEntry[] = NO_TOOLS;
 
   /** The texts the instructions refer to, beside `SKILL.md`. Defaults to none. */
   readonly files: readonly WaldeSkillFile[] = NO_FILES;

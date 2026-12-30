@@ -9,6 +9,9 @@ import { z } from 'zod';
 
 import type { Option } from '@/std';
 
+import { WaldeAgent } from '../agent';
+import { WaldeFileView } from '../file-view';
+import { WaldeModel } from '../model-capability';
 import { WaldeStore } from '../store';
 import { WaldeTool } from '../tool';
 import type { WaldeRunPerson } from '../tool-context';
@@ -47,6 +50,24 @@ export class GetOrder extends WaldeTool<Input, Output> {
     return { status: 'paid' };
   }
 }
+
+/** The needs are inferred as the constants, and `optional()` is allowed where the class is. */
+export class ReadSheet extends GetOrder {
+  readonly needs = [WaldeModel.IMAGES, WaldeModel.PDFS];
+}
+
+export class CreditBook extends WaldeAgent {
+  readonly instructions = 'You keep the credit book.';
+  readonly tools = [GetOrder, ReadSheet.optional(), WaldeFileView.images()];
+}
+
+export class WrongNeed extends GetOrder {
+  // @ts-expect-error -- a need is a constant of WaldeModel.
+  readonly needs = ['sound'];
+}
+
+// @ts-expect-error -- the base class is no tool.
+WaldeTool.optional();
 
 export class WrongResult extends WaldeTool<Input, Output> {
   readonly description = 'Returns what its schema does not allow.';

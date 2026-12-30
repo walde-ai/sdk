@@ -56,7 +56,7 @@ function agentSourceOf({ agent, tools, skills }: Pick<BundleAgentInput, 'agent' 
 
 /**
  * The source of the entry of an agent's task. It exports `agentBundle`, the
- * `AgentBundleV1` the host in Walde's container image runs. No module can
+ * `AgentBundle` the host in Walde's container image runs. No module can
  * import a `SKILL.md`, so its text is a literal of the entry.
  */
 export function buildAgentEntrySource(input: { readonly agent: BundleAgentInput; readonly sdkNodeModulePath: string }): string {

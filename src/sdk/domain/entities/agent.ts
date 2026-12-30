@@ -1,7 +1,6 @@
 import type { ConnectorUse } from './connector-use';
-import type { WaldePlatformTool } from './inbox';
 import type { WaldeSkillClass } from './skill';
-import type { WaldeToolClass } from './tool';
+import type { WaldeToolListEntry } from './tool-list-entry';
 
 const NO_TOOLS: readonly never[] = Object.freeze([]);
 const NO_SKILLS: readonly never[] = Object.freeze([]);
@@ -21,7 +20,7 @@ export abstract class WaldeAgent {
   abstract readonly instructions: string;
 
   /** The tools the agent has beside those of its skills. Defaults to none. */
-  readonly tools: readonly (WaldeToolClass | WaldePlatformTool)[] = NO_TOOLS;
+  readonly tools: readonly WaldeToolListEntry[] = NO_TOOLS;
 
   /** The skills the agent can load. Defaults to none. */
   readonly skills: readonly WaldeSkillClass[] = NO_SKILLS;

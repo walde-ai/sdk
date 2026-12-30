@@ -483,7 +483,12 @@ export { filesBucketName, filesPrefix, filesSignerRoleName } from './domain/enti
 // which an agent calls. `readToolsModule` is what the push's generated entry
 // calls for every tool file.
 export { WaldeTool, isWaldeToolClass } from './domain/entities/tool';
-export type { WaldeAnyTool, WaldeToolClass } from './domain/entities/tool';
+export type { WaldeAnyTool, WaldeOptionalTool, WaldeToolClass } from './domain/entities/tool';
+export { WaldeModel } from './domain/entities/model-capability';
+export type { AgentModelNeed, WaldeModelCapability } from './domain/entities/model-capability';
+export { WaldeFileView } from './domain/entities/file-view';
+export type { WaldeFileViewRequirement } from './domain/entities/file-view';
+export type { WaldeToolListEntry } from './domain/entities/tool-list-entry';
 export type { WaldeRunPerson, WaldeToolContext, WaldeToolRun } from './domain/entities/tool-context';
 export type { ToolDefinition } from './domain/entities/tool-definition';
 export { ToolDefinitionReader } from './domain/entities/tool-definition-reader';

@@ -1,12 +1,14 @@
 import { cloudFileError, nameOfClassFile, readClassOfFile } from './cloud-class-file';
 import { cloudSourcePathOf } from './cloud-source-path';
+import { isWaldeFileViewRequirement } from './file-view';
 import { NOTE_TOOL_NAME, isWaldePlatformTool } from './inbox';
 import { readNoteRecipient } from './note-recipient-reader';
 import { RESOURCE_NAME_PATTERN } from './resource-names';
 import { type WaldeSkill, type WaldeSkillClass, type WaldeSkillFile, isWaldeSkillClass } from './skill';
 import type { SkillDefinition } from './skill-definition';
 import { MAX_SKILL_TEXT_LENGTH, parseSkillDocument, skillDocumentPathOf } from './skill-document';
-import { type WaldeToolClass, isWaldeToolClass } from './tool';
+import { type WaldeToolClass, isWaldeOptionalTool } from './tool';
+import { isToolList } from './tool-list-entry';
 import { toolNameOfClass } from './tool-name';
 
 /** The name a file may not take: the model opens the instructions as `SKILL.md`. */
@@ -57,15 +59,19 @@ function readFiles(skill: WaldeSkill, skillName: string, filePath: string): read
 
 function readToolNames(skill: WaldeSkill, skillName: string, sources: SkillSources): readonly string[] {
   const declared: unknown = skill.tools;
-  if (!Array.isArray(declared) || !declared.every((tool) => isWaldeToolClass(tool) || isWaldePlatformTool(tool))) {
+  if (!isToolList(declared)) {
     throw cloudFileError(sources.filePath, `"tools" of skill "${skillName}" must list classes that extend WaldeTool.`);
   }
-  return Object.freeze(declared.map((entry) => {
+  return Object.freeze(declared.flatMap((entry): string[] => {
+    if (isWaldeFileViewRequirement(entry)) {
+      return [];
+    }
     if (isWaldePlatformTool(entry)) {
       readNoteRecipient(entry, { filePath: sources.filePath, owner: `skill "${skillName}"` });
-      return NOTE_TOOL_NAME;
+      return [NOTE_TOOL_NAME];
     }
-    return sources.projectTools.find((tool) => tool.toolClass === entry)?.toolName ?? toolNameOfClass(entry);
+    const toolClass = isWaldeOptionalTool(entry) ? entry.toolClass : entry;
+    return [sources.projectTools.find((tool) => tool.toolClass === toolClass)?.toolName ?? toolNameOfClass(toolClass)];
   }));
 }
 

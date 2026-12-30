@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { GetOrder, RecordRefund, Refunds, Support, agentClassWith, profileClassWith, stepClassWith } from '@/sdk/domain/entities/__tests__/agent-fixtures';
+import { GetOrder, ReadSheet, RecordRefund, Refunds, Support, agentClassWith, profileClassWith, stepClassWith } from '@/sdk/domain/entities/__tests__/agent-fixtures';
+import { WaldeFileView } from '@/sdk/domain/entities/file-view';
 import { ownCaseOf } from '@/sdk/domain/entities/case/own-case';
 import { WaldeCases } from '@/sdk/domain/entities/grant/case-grant';
 import { WaldeTool } from '@/sdk/domain/entities/tool';
@@ -41,6 +42,36 @@ describe('createAgentBundle', () => {
       step: null,
     });
     expect(Object.isFrozen(bundle)).toBe(true);
+  });
+
+  /** As above: publish a new version instead of changing this test. */
+  it('answers the frozen shape of AgentBundleV2 for an agent that needs something of its model', () => {
+    const needingProfile = profileClassWith({});
+    const needing = createAgentBundle({
+      taskName: 'walde-step-classify',
+      agent: { name: 'support', agentClass: agentClassWith({ tools: [GetOrder, ReadSheet.optional()] }) },
+      profile: { name: 'support-chat', profileClass: needingProfile },
+      tools: [{ toolClass: GetOrder, fileName: 'get-order' }, { toolClass: ReadSheet, fileName: 'read-sheet' }],
+      skills: [],
+      step: { name: 'classify', stepClass: stepClassWith({ agent: needingProfile, tools: [WaldeFileView.pdfs()] }), tools: [] },
+    });
+    const toolWith = (name: string, needs: readonly string[], required: boolean) => (
+      { name, description: expect.any(String), inputSchema: expect.objectContaining({ type: 'object' }), invoke: expect.any(Function), needs, required }
+    );
+    expect(needing).toEqual({
+      apiVersion: '2026-12-28',
+      sdkVersion: WALDE_SDK_VERSION,
+      taskName: 'walde-step-classify',
+      agent: 'support',
+      profile: 'support-chat',
+      model: 'anthropic/claude-opus-5-5',
+      instructions: 'You help.',
+      tools: [toolWith('get_order', [], true), toolWith('read_sheet', ['images'], false)],
+      skills: [],
+      step: expect.objectContaining({ name: 'classify' }),
+      requiredFileViewing: ['pdfs'],
+    });
+    expect(Object.isFrozen(needing)).toBe(true);
   });
 
   it('runs a tool and answers how the call ended with the text of the model', async () => {

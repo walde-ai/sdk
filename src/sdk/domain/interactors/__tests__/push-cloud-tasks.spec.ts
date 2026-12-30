@@ -864,6 +864,25 @@ describe('PushCloudTasks: agents (#2033)', () => {
     });
   });
 
+  it('writes what a chat and a step need of the model in the source of their tasks, and nothing for a task without needs', async () => {
+    const own = { tool: 'read_sheet', needs: ['images'], required: true, step: null } as const;
+    const added = { tool: null, needs: ['pdfs'], required: true, step: 'classify' } as const;
+    const uploads: UploadDeployArtifactsInput[] = [];
+    await pushOf([], undefined, {
+      uploads,
+      agents: [{ ...support, connectors: [], modelNeeds: [own] }, { ...support, name: 'plain', connectors: [] }],
+      agentProfiles: [profile('support-chat', chat), { ...profile('plain-chat', { ...chat, handle: 'plain' }), agent: 'plain' }],
+      agentSteps: [{
+        name: 'classify', profile: 'support-chat', agent: 'support', goal: 'Do it.', inputJsonSchema: { type: 'object' }, outputJsonSchema: { type: 'object' }, permissions: [], connectors: [],
+        conversation: null, tools: [], note: null, modelNeeds: [own, added], className: 'Classify', filePath: '/project/dev/cloud/src/steps/classify.ts',
+      }],
+    });
+
+    expect(Object.fromEntries(uploads[0].tasks.map((task) => [task.name, task.kind === 'agent' && 'modelNeeds' in task.agent ? task.agent.modelNeeds : 'none']))).toEqual({
+      'walde-chat-support-chat': [own], 'walde-chat-plain-chat': 'none', 'walde-step-classify': [own, added],
+    });
+  });
+
   it('refuses a descriptor whose profile names an agent it does not hold', async () => {
     await expect(pushOf([], undefined, { agentProfiles: [profile('support-chat', chat)] })).rejects.toThrow();
   });

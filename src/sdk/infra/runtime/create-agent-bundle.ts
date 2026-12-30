@@ -4,8 +4,8 @@ import {
   type AgentBundleSkillV1,
   type AgentBundleStepV1,
   type AgentBundleToolV1,
-  type AgentBundleV1,
 } from '@/sdk/contracts/agent-bundle/v1/agent-bundle-v1';
+import { AGENT_BUNDLE_V2_API_VERSION, type AgentBundle } from '@/sdk/contracts/agent-bundle/v2/agent-bundle-v2';
 import type { WaldeAgentClass } from '@/sdk/domain/entities/agent';
 import { AgentDefinitionReader } from '@/sdk/domain/entities/agent-definition-reader';
 import type { WaldeAgentProfileClass } from '@/sdk/domain/entities/agent-profile';
@@ -139,8 +139,12 @@ function bundleStepOf({ name, goal, inputJsonSchema, outputJsonSchema, stepClass
  * generated entry calls it once, when the host loads the module, with the
  * classes the entry imports and the texts it holds as literals. It knows no
  * path of the machine that pushed, so an unchanged agent keeps its hash.
+ *
+ * An agent that needs nothing of its model is written in the first version of
+ * the contract, which says all there is to say about it and which the hosts
+ * from before the second one read too.
  */
-export function createAgentBundle(params: CreateAgentBundleParams): AgentBundleV1 {
+export function createAgentBundle(params: CreateAgentBundleParams): AgentBundle {
   const definition = new AgentDefinitionReader().fromClass(params.agent.agentClass, {
     filePath: `dev/cloud/src/agents/${params.agent.name}.ts`,
     projectTools: namesOf(params.tools),
@@ -148,16 +152,23 @@ export function createAgentBundle(params: CreateAgentBundleParams): AgentBundleV
   });
   const step = params.step === undefined ? undefined : readStep(params.step, params);
   const composed = composeAgent(definition, step);
-  return Object.freeze({
-    apiVersion: AGENT_BUNDLE_API_VERSION,
+  const content = {
     sdkVersion: WALDE_SDK_VERSION,
     taskName: params.taskName,
     agent: params.agent.name,
     profile: params.profile.name,
     model: new params.profile.profileClass().model,
     instructions: definition.instructions,
-    tools: Object.freeze(composed.tools.map((tool) => bundleToolOf(tool, params))),
     skills: Object.freeze(composed.skills.map(({ skillClass }) => bundleSkillOf(params.skills.find((skill) => skill.skillClass === skillClass)!))),
     step: step === undefined ? null : bundleStepOf(step),
-  });
+  };
+  const tools = composed.tools.map((tool) => ({ tool: bundleToolOf(tool, params), needs: tool.needs, required: tool.isRequired }));
+  return composed.modelNeeds.length === 0
+    ? Object.freeze({ apiVersion: AGENT_BUNDLE_API_VERSION, ...content, tools: Object.freeze(tools.map(({ tool }) => tool)) })
+    : Object.freeze({
+      apiVersion: AGENT_BUNDLE_V2_API_VERSION,
+      ...content,
+      tools: Object.freeze(tools.map(({ tool, needs, required }) => Object.freeze({ ...tool, needs, required }))),
+      requiredFileViewing: composed.fileViewing,
+    });
 }

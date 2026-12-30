@@ -37,6 +37,11 @@ function noteOf({ note }: Pick<CloudAgentDescriptor, 'note'>): { readonly noteRe
   return note === null ? {} : { noteRecipient: note.recipient };
 }
 
+/** The member of a task's source that says what its runs need of the model; none for a task that needs nothing. */
+function modelNeedsOf({ modelNeeds }: Pick<CloudAgentDescriptor, 'modelNeeds'>): Pick<CloudAgentDescriptor, 'modelNeeds'> {
+  return modelNeeds === undefined ? {} : { modelNeeds };
+}
+
 function skillsOf(agent: CloudAgentDescriptor, skills: CloudDescriptor['skills']): BundleAgentInput['skills'] {
   return agent.skills.map((skillName) => {
     const { name, className, filePath, description, text } = required(skills.find((skill) => skill.name === skillName), `the skill "${skillName}"`);
@@ -73,7 +78,7 @@ function chatTaskOf(profile: CloudAgentProfileDescriptor, descriptor: AgentsOfDe
   const { agent, common, source, bundle } = taskOf(profile, descriptor);
   const name = chatTaskNameOf(profile.name);
   return [{
-    descriptor: Object.freeze({ ...common, name, permissions: agent.permissions, connectors: agent.connectors, agent: Object.freeze({ ...source, ...noteOf(agent), source: 'chat', chat: profile.chat }) }),
+    descriptor: Object.freeze({ ...common, name, permissions: agent.permissions, connectors: agent.connectors, agent: Object.freeze({ ...source, ...noteOf(agent), ...modelNeedsOf(agent), source: 'chat', chat: profile.chat }) }),
     bundle: { ...bundle, taskName: name },
   }];
 }
@@ -87,7 +92,7 @@ function stepTaskOf(step: CloudAgentStepDescriptor, descriptor: AgentsOfDescript
   // No tool is on both lists, so what the agent does not allow is the step's own.
   const connectors = step.connectors.filter((entry) => !agent.connectors.some((other) => other.connector === entry.connector && other.tool === entry.tool));
   return {
-    descriptor: Object.freeze({ ...common, name, permissions: step.permissions, connectors: step.connectors, agent: Object.freeze({ ...source, ...noteOf(step), source: 'step', step: Object.freeze({ name: step.name, conversation: step.conversation }) }) }),
+    descriptor: Object.freeze({ ...common, name, permissions: step.permissions, connectors: step.connectors, agent: Object.freeze({ ...source, ...noteOf(step), ...modelNeedsOf(step), source: 'step', step: Object.freeze({ name: step.name, conversation: step.conversation }) }) }),
     bundle: { ...bundle, taskName: name, step: { name: step.name, className, filePath, goal, inputJsonSchema, outputJsonSchema, tools, connectors, noteRecipient: step.note?.source.kind === 'step' ? step.note.recipient : null } },
   };
 }

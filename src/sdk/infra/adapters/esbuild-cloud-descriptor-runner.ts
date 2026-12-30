@@ -280,7 +280,7 @@ function buildEntrySource(input: {
       'function readAgents() {',
       '  try {',
       `    const projectConnectors = ${projectConnectors};`,
-      '    const read = sdk.readAgentsModule({ files: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, report });',
+      '    const read = sdk.readAgentsModule({ files: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, report });',
       '    output.agents.push(...read.agents);',
       '    output.agentProfiles.push(...read.profiles);',
       '  } catch (error) {',
@@ -313,7 +313,7 @@ function buildEntrySource(input: {
       'function readSteps() {',
       '  try {',
       `    const projectConnectors = ${projectConnectors};`,
-      `    const read = sdk.readStepsModule({ files: stepModules, agentFiles: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, carriesConversations: true, report, agentStepInput: ${agentStepInput} });`,
+      `    const read = sdk.readStepsModule({ files: stepModules, agentFiles: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, carriesConversations: true, report, agentStepInput: ${agentStepInput} });`,
       '    output.agentSteps.push(...read.agentSteps);',
       '    loadedSteps.push(...read.classes);',
       // An older SDK of the project has no such steps and answers no list of them.

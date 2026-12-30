@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { GetOrder, PROJECT_SKILLS, PROJECT_TOOLS, RecordRefund, Support, agentClassWith, profileClassWith } from '@/sdk/domain/entities/__tests__/agent-fixtures';
+import { GetOrder, ReadSheet, PROJECT_SKILLS, PROJECT_TOOLS, RecordRefund, Support, agentClassWith, profileClassWith } from '@/sdk/domain/entities/__tests__/agent-fixtures';
 import { PROJECT_CONNECTORS, Stripe, labelsOf } from '@/sdk/domain/entities/__tests__/connector-fixtures';
 
 import { WaldeUser } from '@/sdk/domain/entities/auth/walde-user';
+import { WaldeFileView } from '@/sdk/domain/entities/file-view';
 import { WaldeInbox } from '@/sdk/domain/entities/inbox';
 
 import { readAgentsModule } from '../read-agents-module';
 
 const AGENTS = '/shop/dev/cloud/src/agents';
 
-function read(files: Record<string, object>, { pushesNotes }: { readonly pushesNotes?: boolean } = { pushesNotes: true }): { answer: ReturnType<typeof readAgentsModule>; failures: string[] } {
+function read(files: Record<string, object>, { pushesNotes, pushesModelNeeds }: { readonly pushesNotes?: boolean; readonly pushesModelNeeds?: boolean } = { pushesNotes: true, pushesModelNeeds: true }): { answer: ReturnType<typeof readAgentsModule>; failures: string[] } {
   const failures: string[] = [];
   const answer = readAgentsModule({
     files: Object.entries(files).map(([name, moduleNamespace]) => ({ moduleNamespace, filePath: `${AGENTS}/${name}.ts` })),
@@ -18,6 +19,7 @@ function read(files: Record<string, object>, { pushesNotes }: { readonly pushesN
     projectSkills: PROJECT_SKILLS,
     projectConnectors: PROJECT_CONNECTORS,
     pushesNotes,
+    pushesModelNeeds,
     report: (_filePath, error) => failures.push((error as Error).message),
   });
   return { answer, failures };
@@ -85,6 +87,20 @@ describe('readAgentsModule', () => {
     const { answer, failures } = read(files, {});
     expect(answer.agents).toEqual([]);
     expect(failures).toEqual(['The agent "support" leaves notes, which this version of the Walde CLI does not know. Update the CLI.']);
+  });
+
+  it('says what an agent needs of its model, and refuses the needs for a CLI that would not push them', () => {
+    const files = { support: { Support: agentClassWith({ tools: [GetOrder.optional(), ReadSheet.optional(), WaldeFileView.pdfs(), WaldeFileView.pdfs()] }) } };
+    const { answer: { agents: [agent] } } = read(files);
+    expect(agent!.tools.map(({ toolName }) => toolName)).toEqual(['get_order', 'read_sheet']);
+    expect(agent!.modelNeeds).toEqual([{ tool: 'read_sheet', needs: ['images'], required: false, step: null }, { tool: null, needs: ['pdfs'], required: true, step: null }]);
+    expect(read({ support: { Support } }).answer.agents[0]).not.toHaveProperty('modelNeeds');
+
+    const { answer, failures } = read(files, { pushesNotes: true });
+    expect(answer.agents).toEqual([]);
+    expect(failures).toEqual(['The agent "support" says what it needs of its model, which this version of the Walde CLI does not know. Update the CLI.']);
+    // An older CLI goes on with an agent that needs nothing.
+    expect(read({ support: { Support: agentClassWith({ tools: [GetOrder.optional()] }) } }, {}).failures).toEqual([]);
   });
 
   it('answers the tools of connectors that an agent allows, and reports a use that breaks a rule', () => {

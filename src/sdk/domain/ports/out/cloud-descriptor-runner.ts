@@ -8,6 +8,7 @@ import type { ConnectorDefinition, ConnectorToolDefinition } from '@/sdk/domain/
 import type { AgentConversation } from '@/sdk/domain/entities/resolve-run-channel';
 import type { ConnectorEntry } from '@/sdk/domain/entities/connector-use';
 import type { WaldeNoteRecipient } from '@/sdk/domain/entities/inbox';
+import type { AgentModelNeed } from '@/sdk/domain/entities/model-capability';
 import type { CloudApiAuthRule } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import type { CloudApiEnvironmentDeclaration } from '@/sdk/domain/entities/environment';
 import type { FeedCheck } from '@/sdk/domain/entities/feed-definition';
@@ -103,7 +104,9 @@ export interface CloudFilesDescriptor {
  * One tool of the descriptor: its `ToolDefinition` as plain data, with the
  * file and the class an agent's bundle imports in place of the class itself.
  */
-export interface CloudToolDescriptor extends Omit<ToolDefinition, 'toolClass'> {
+export interface CloudToolDescriptor extends Omit<ToolDefinition, 'toolClass' | 'needs'> {
+  /** Absent from an SDK older than the member, whose tools need nothing. */
+  readonly needs?: ToolDefinition['needs'];
   /** The tool file, as an absolute path. */
   readonly filePath: string;
   /** The name the file exports the class under. */
@@ -155,6 +158,11 @@ export interface CloudAgentDescriptor {
   readonly permissions: readonly CloudApiPermission[];
   /** The tools of connectors that every run of it may call. */
   readonly connectors: readonly ConnectorEntry[];
+  /**
+   * What it needs of its model. Absent when it needs nothing, and from an
+   * SDK older than the member.
+   */
+  readonly modelNeeds?: readonly AgentModelNeed[];
   /** The agent file, as an absolute path. */
   readonly filePath: string;
   /** The name the file exports the class under. */
@@ -191,7 +199,7 @@ export type CloudAgentStepInputCheck =
   | { readonly kind: 'invalid'; readonly text: string };
 
 /** One agent step of the descriptor as plain data, with everything its agent has when it runs for the step. */
-export interface CloudAgentStepDescriptor extends Omit<AgentStepDefinition, 'stepClass' | 'tools' | 'notes' | 'connectors'> {
+export interface CloudAgentStepDescriptor extends Omit<AgentStepDefinition, 'stepClass' | 'tools' | 'notes' | 'fileViewing' | 'connectors'> {
   /** The tools of the agent and those of the step, each with the place it came from. */
   readonly tools: CloudAgentDescriptor['tools'];
   /** As in `CloudAgentDescriptor`, for the runs of the step. */
@@ -202,6 +210,11 @@ export interface CloudAgentStepDescriptor extends Omit<AgentStepDefinition, 'ste
   readonly connectors: readonly ConnectorEntry[];
   /** How the agent talks with a person when it runs for the step; null when it does not. */
   readonly conversation: AgentConversation | null;
+  /**
+   * What its agent needs of the model, with what the step adds. Absent when it needs nothing, and from an
+   * SDK older than the member.
+   */
+  readonly modelNeeds?: readonly AgentModelNeed[];
   /** The step file, as an absolute path. */
   readonly filePath: string;
   /** The name the file exports the class under. */
@@ -416,6 +429,8 @@ interface CloudAgentTaskProfile {
   readonly model: string;
   /** Who receives the notes of its runs; absent when they leave none. */
   readonly noteRecipient?: WaldeNoteRecipient;
+  /** What its runs need of the model; absent when they need nothing. */
+  readonly modelNeeds?: readonly AgentModelNeed[];
 }
 
 /** What a task runs that is the chat of a profile. */

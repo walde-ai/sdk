@@ -25,7 +25,7 @@ import type {
   CloudAgentStepDescriptor, CloudAgentStepInput, CloudAgentStepInputCheck, CloudTaskDescriptor, CloudWaitingStepDescriptor,
 } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
-import { type AgentsModuleFile, type AgentsModuleSources, type AgentsOfProject, ReadAgentsModule, assertNotesArePushed } from './read-agents-module';
+import { type AgentsModuleFile, type AgentsModuleSources, type AgentsOfProject, ReadAgentsModule, assertModelNeedsArePushed, assertNotesArePushed, modelNeedsOf } from './read-agents-module';
 import { readTaskDescriptor } from './read-task-descriptor';
 
 /** A module of the steps directory and the file it was loaded from. */
@@ -43,6 +43,8 @@ export interface ReadStepsModuleInput {
   readonly projectConnectors?: readonly ProjectConnector[];
   /** As in `AgentsModuleSources`. */
   readonly pushesNotes?: boolean;
+  /** As in `AgentsModuleSources`. */
+  readonly pushesModelNeeds?: boolean;
   /** True from a CLI that pushes how a step talks with a person. An older one would push the step without it. */
   readonly carriesConversations?: boolean;
   /** Hears each file that breaks a rule; the reading goes on with the others. */
@@ -109,13 +111,14 @@ export class ReadStepsModule {
     return Object.freeze({ agentSteps: Object.freeze(agentSteps), callbackSteps: Object.freeze(callbackSteps), humanSteps: Object.freeze(humanSteps) });
   }
 
-  private agentStepOf({ moduleNamespace, filePath }: StepsModuleFile, { agents, projectTools, projectConnectors, pushesNotes, carriesConversations }: ReadStepsModuleInput): AgentStepOfProject {
+  private agentStepOf({ moduleNamespace, filePath }: StepsModuleFile, { agents, projectTools, projectConnectors, pushesNotes, pushesModelNeeds, carriesConversations }: ReadStepsModuleInput): AgentStepOfProject {
     const projectProfiles = agents.profiles.map(({ definition }) => definition);
     const definition = this.agentStepReader.fromModule(moduleNamespace, { filePath, projectTools, projectProfiles });
     // The step's profile was read against these agents, so its agent is one of them.
     const agent = agents.agents.map((candidate) => candidate.definition).find(({ name }) => name === definition.agent)!;
     const composed = composeAgent(agent, definition);
     assertNotesArePushed(composed, pushesNotes);
+    assertModelNeedsArePushed(composed, pushesModelNeeds);
     const { conversation, ...callers } = resolveRunChannel({ filePath, agent, step: definition });
     if (conversation !== null && carriesConversations !== true) {
       throw cloudFileError(filePath, `step "${definition.name}" talks with a person, which this version of the Walde CLI does not know. Update the CLI.`);
@@ -181,11 +184,11 @@ export function readStepsModule(input: AgentsModuleSources & Pick<ReadStepsModul
   readonly humanSteps: readonly CloudWaitingStepDescriptor[];
   readonly classes: readonly NamedStepClass[];
 } {
-  const { files, agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, carriesConversations, report, agentStepInput } = input;
+  const { files, agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds, carriesConversations, report, agentStepInput } = input;
   const agents = new ReadAgentsModule(new AgentDefinitionReader(), new AgentProfileDefinitionReader())
-    .execute({ files: agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, report: () => undefined });
+    .execute({ files: agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds, report: () => undefined });
   const steps = new ReadStepsModule(new AgentStepDefinitionReader(), new CallbackStepDefinitionReader(), new HumanStepDefinitionReader())
-    .execute({ files, agents, projectTools, projectConnectors, pushesNotes, carriesConversations, report });
+    .execute({ files, agents, projectTools, projectConnectors, pushesNotes, pushesModelNeeds, carriesConversations, report });
   const agentSteps = steps.agentSteps.flatMap((step): CloudAgentStepDescriptor[] => {
     const descriptor = agentStepDescriptorOf(step);
     if (agentStepInput?.step !== step.definition.name) {
@@ -232,7 +235,7 @@ function jsonLengthOf(value: unknown): number {
 
 /** An agent step as plain data, which the push's child process writes as JSON. */
 export function agentStepDescriptorOf({ definition, composed, connectors, conversation, filePath }: AgentStepOfProject): CloudAgentStepDescriptor {
-  const { stepClass, tools: _tools, notes: _notes, ...data } = definition;
+  const { stepClass, tools: _tools, notes: _notes, fileViewing: _fileViewing, ...data } = definition;
   return Object.freeze({
     ...data,
     tools: Object.freeze(composed.tools.map(({ toolName, source }) => Object.freeze({ toolName, source }))),
@@ -240,6 +243,7 @@ export function agentStepDescriptorOf({ definition, composed, connectors, conver
     permissions: composed.permissions,
     connectors,
     conversation,
+    ...modelNeedsOf(composed),
     filePath,
     className: stepClass.name,
   });

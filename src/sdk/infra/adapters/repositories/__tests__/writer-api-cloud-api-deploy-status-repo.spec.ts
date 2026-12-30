@@ -96,7 +96,7 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
   it.each([[[]], [['This account can run 6 vCPU at the same time and this project can use 16.']]])(
     'maps the warnings of a completed deploy: %j',
     async (warnings) => {
-      const both = { containerWarnings: warnings, workflowWarnings: warnings.map((warning) => `${warning} Workflow.`) };
+      const both = { containerWarnings: warnings, agentWarnings: warnings.map((warning) => `${warning} Agent.`), workflowWarnings: warnings.map((warning) => `${warning} Workflow.`) };
       const backend: BackendCommunication = {
         get: vi.fn(async () => ({ deploy: { deployId: 'site-1-deploy-1', state: 'completed', requestedAt: '2026-12-16T09:58:03.118Z', ...both } })),
         post: vi.fn(),

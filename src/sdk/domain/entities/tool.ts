@@ -5,10 +5,13 @@ import { createHandlerCloud } from './grant/handler-cloud-binding';
 import type { WaldeGrantedCloud } from './grant/walde-cloud-types';
 import type { WaldeAnyGrant } from './grant/walde-grant';
 import { WaldeGrantSet } from './grant/walde-grant-set';
+import type { WaldeModelCapability } from './model-capability';
 import type { WaldeInputSchema } from './task-input';
 import type { WaldeToolContext } from './tool-context';
 
 const EMPTY_PERMISSIONS: readonly never[] = Object.freeze([]);
+const NO_NEEDS: readonly never[] = Object.freeze([]);
+const OPTIONAL_TOOL = 'optional-tool';
 
 /**
  * The abstract base class of a tool: a function an agent can call. It says
@@ -35,6 +38,24 @@ export abstract class WaldeTool<TInput, TOutput> {
 
   /** The resource grants the handler uses, as on a task. Defaults to none. */
   readonly permissions: readonly WaldeAnyGrant[] = EMPTY_PERMISSIONS;
+
+  /**
+   * What the model must be able to perceive to use the tool:
+   * `[WaldeModel.IMAGES]`. Defaults to nothing, which is right for a tool that
+   * reads a picture itself, because its answer is text for any model. A need is
+   * for a tool whose answer helps only a model that sees, such as the id of a
+   * photo that the agent opens next.
+   */
+  readonly needs: readonly WaldeModelCapability[] = NO_NEEDS;
+
+  /**
+   * The tool as an agent lists it that can do without it: on a model that
+   * lacks what the tool needs, the agent runs without the tool. A tool listed
+   * by its class is required, and such a push is refused.
+   */
+  static optional(this: WaldeToolClass): WaldeOptionalTool {
+    return Object.freeze({ kind: OPTIONAL_TOOL, toolClass: this });
+  }
 
   /** Runs once per call, with the input `inputSchema` parsed. */
   abstract handler(input: TInput): Promise<TOutput>;
@@ -66,6 +87,15 @@ export type WaldeAnyTool = WaldeTool<any, any>;
 
 /** The class of a concrete tool, which the platform creates without arguments. */
 export type WaldeToolClass = new () => WaldeAnyTool;
+
+/** A tool that an agent can do without, as `<Tool>.optional()` answers it. */
+export type WaldeOptionalTool = { readonly kind: typeof OPTIONAL_TOOL; readonly toolClass: WaldeToolClass };
+
+export function isWaldeOptionalTool(value: unknown): value is WaldeOptionalTool {
+  return typeof value === 'object' && value !== null
+    && (value as { readonly kind?: unknown }).kind === OPTIONAL_TOOL
+    && isWaldeToolClass((value as { readonly toolClass?: unknown }).toolClass);
+}
 
 /** Whether a value is a class that extends `WaldeTool`. */
 export function isWaldeToolClass(value: unknown): value is WaldeToolClass {

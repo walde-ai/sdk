@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.0](https://github.com/accelerates-it/walde/compare/v0.12.1...v0.13.0) (2026-12-28)
+
+
+### Features
+
+* **agent-harness,agent-host,sdk,api,gateway:** one composition for every agent, and what its model can do ([#2257](https://github.com/accelerates-it/walde/issues/2257)) ([#2291](https://github.com/accelerates-it/walde/issues/2291)) ([1ed3c15](https://github.com/accelerates-it/walde/commit/1ed3c15f0a2423cf6673c17790d6600c4e82fe8f))
+* **agent-harness,agent-host:** the agent of a step lists and opens the files of its case ([#2258](https://github.com/accelerates-it/walde/issues/2258), release 1) ([#2306](https://github.com/accelerates-it/walde/issues/2306)) ([3ff4812](https://github.com/accelerates-it/walde/commit/3ff4812024fd5640ccc302dd1edbd873f9da9297))
+
 ## [0.12.1](https://github.com/accelerates-it/walde/compare/v0.12.0...v0.12.1) (2026-12-27)
 
 

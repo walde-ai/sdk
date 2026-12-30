@@ -438,12 +438,12 @@ describe('PushCloudApis', () => {
     expect(pushed.warnings).toEqual([]);
   });
 
-  it('warns of what the platform says about the workflows of the push', async () => {
+  it('warns of what the platform says about the workflows and the agents of the push', async () => {
     const warning = 'The schedule "launch" did not start the workflow "triage".';
-    const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'completed', workflowWarnings: [warning] }]);
+    const h = harness(DESCRIPTOR, [{ deployId: 'site-1-deploy-1', state: 'completed', workflowWarnings: [warning], agentWarnings: ['Profile "day" runs without a tool.'] }]);
     const pushed = (await h.pushTasks.execute(TASK_PUSH)).unwrap();
 
-    expect(pushed.warnings).toEqual([warning]);
+    expect(pushed.warnings).toEqual([warning, 'Profile "day" runs without a tool.']);
     expect(pushed.containerWarnings).toEqual([]);
   });
 

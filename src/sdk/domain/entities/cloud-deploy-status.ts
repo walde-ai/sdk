@@ -37,6 +37,8 @@ export interface CloudDeployStatus {
   readonly containerWarnings?: readonly string[];
   /** What the deploy says about the workflows of the push; present as `containerWarnings` is. */
   readonly workflowWarnings?: readonly string[];
+  /** What the deploy says about the agents of the push; present when `completed`, unless the platform is older than the member. */
+  readonly agentWarnings?: readonly string[];
   readonly stage?: string;
   /** The stable reason code of a refusal, such as `store/protected-removal`, or of a deploy that ran out of time (`deploy/out-of-time`). */
   readonly reason?: string;

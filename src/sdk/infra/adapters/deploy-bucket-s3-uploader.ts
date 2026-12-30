@@ -76,7 +76,10 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
     // entry per pushed file, so a bundle without one is a broken push rather
     // than a task without declarations.
     const manifest: DeployManifest = {
-      apiVersion: deployManifestApiVersionFor(input.unreadDirectories ?? []),
+      apiVersion: deployManifestApiVersionFor({
+        unread: input.unreadDirectories ?? [],
+        hasModelNeeds: input.tasks.some((task) => task.kind === 'agent' && task.agent.modelNeeds !== undefined),
+      }),
       stores: input.stores.map((store): DeployManifestStore => ({
         name: store.name,
         partitionKey: store.partitionKey,

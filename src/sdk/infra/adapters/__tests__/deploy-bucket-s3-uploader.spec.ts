@@ -7,7 +7,7 @@ import type { CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
 import type { CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { DeployBucketS3Uploader, UPLOAD_CONCURRENCY } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
 import type { CompiledWorkflow } from '@/sdk/domain/entities/workflow/compiled-workflow';
-import type { DeployManifest } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
+import { DEPLOY_MANIFEST_API_VERSION, MODEL_NEEDS_MANIFEST_API_VERSION, type DeployManifest } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import { WaldeSystemError } from '@/sdk/domain/errors';
 
 interface CapturedPut {
@@ -305,6 +305,25 @@ describe('DeployBucketS3Uploader', () => {
     expect(manifest.tasks[0].agent).toEqual({ ...source, step: { ...source.step, definitionHash: 'sha256:classify' } });
     expect(manifest.tasks[0].connectors).toEqual([{ connector: 'stripe', tool: 'refundPayment', limits: [] }]);
     await expect(upload([stepBundle])).rejects.toThrow('of an agent step has no definition hash');
+  });
+
+  it.each([
+    [undefined, DEPLOY_MANIFEST_API_VERSION],
+    [[{ tool: 'read_sheet', needs: ['images' as const], required: true, step: null }], MODEL_NEEDS_MANIFEST_API_VERSION],
+  ])('writes the version that carries the needs of a model for a push with some alone: %j', async (modelNeeds, apiVersion) => {
+    const captured = capturingS3ClientFactory();
+    await new DeployBucketS3Uploader(captured.factory as never).upload({
+      bundles: [{ ...bundle('walde-chat-support', 'site-1-support'), agentDefinitionHash: 'sha256:support' }],
+      credentials: CREDENTIALS, tasksWithSiteEnvironment: new Set(), stores: [], userPools: [], caseCategories: [],
+      tasks: [{
+        name: 'walde-chat-support', kind: 'agent', triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, environment: [], connectors: [],
+        runtime: { kind: 'job', size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 },
+        agent: { source: 'chat', agent: 'support', profile: 'support', model: 'openai/gpt', chat: { name: 'support', description: 'Helps.', handle: 'support' }, ...(modelNeeds === undefined ? {} : { modelNeeds }) },
+      }],
+    });
+    const manifest = manifestOf(captured.puts);
+    expect(manifest.apiVersion).toBe(apiVersion);
+    expect((manifest.tasks[0].agent as { modelNeeds?: unknown }).modelNeeds).toEqual(modelNeeds);
   });
 
   it('writes each agent once with its definition hash, and what its task runs', async () => {

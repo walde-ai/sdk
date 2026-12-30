@@ -3,7 +3,8 @@ import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { AgentDefinition, AgentSkill } from './agent-definition';
 import { type WaldePermissionEntry, WaldeGrantSet } from './grant/walde-grant-set';
 import { NOTE_TOOL_NAME, type WaldeNoteRecipient } from './inbox';
-import type { NamedToolClass } from './skill-definition-reader';
+import { type AgentModelNeed, WALDE_MODEL_CAPABILITIES, type WaldeModelCapability } from './model-capability';
+import type { ListedTool, ToolList } from './tool-list-reader';
 
 /** Where an agent has a tool from. A connector adds a kind of its own. */
 export type AgentToolSource =
@@ -12,10 +13,8 @@ export type AgentToolSource =
   | { readonly kind: 'step'; readonly name: string };
 
 /** The step of a workflow an agent runs for, with the tools it adds. */
-export interface AgentStepTools {
+export interface AgentStepTools extends ToolList {
   readonly name: string;
-  readonly tools: readonly NamedToolClass[];
-  readonly notes: readonly WaldeNoteRecipient[];
 }
 
 /** The note tool of an agent: who receives its notes, and the place it came from. */
@@ -25,7 +24,9 @@ export interface ComposedAgentNote {
 }
 
 /** A tool of an agent with the place it came from. */
-export interface ComposedAgentTool extends NamedToolClass {
+export interface ComposedAgentTool extends ListedTool {
+  /** What the model must be able to perceive. */
+  readonly needs: readonly WaldeModelCapability[];
   readonly source: AgentToolSource;
 }
 
@@ -37,6 +38,10 @@ export interface ComposedAgent {
   /** Null for an agent that leaves no notes. */
   readonly note: ComposedAgentNote | null;
   readonly skills: readonly AgentSkill[];
+  /** The parts of the built-in viewing of files that the agent requires, from every list. */
+  readonly fileViewing: readonly WaldeModelCapability[];
+  /** What it needs of its model: the tools with needs in their order, then the viewing of files. */
+  readonly modelNeeds: readonly AgentModelNeed[];
   /** The grants of every tool, merged and sorted: what the role of the agent's task may do. */
   readonly permissions: readonly WaldePermissionEntry[];
 }
@@ -90,6 +95,24 @@ function assertEachSkillOnce(agent: AgentDefinition): void {
   }
 }
 
+/** The step that adds what comes from `source`; null for what the agent has itself. */
+function stepNameOf(source: AgentToolSource): string | null {
+  return source.kind === 'step' ? source.name : null;
+}
+
+/** What each list requires of the viewing of files. A step names only what the agent does not require already. */
+function fileViewingNeedsOf(lists: readonly (Pick<ToolList, 'fileViewing'> & { readonly source: AgentToolSource })[]): readonly AgentModelNeed[] {
+  const partsOf = (isStep: boolean): readonly WaldeModelCapability[] => (
+    lists.filter(({ source }) => (source.kind === 'step') === isStep).flatMap(({ fileViewing }) => fileViewing)
+  );
+  const own = WALDE_MODEL_CAPABILITIES.filter((capability) => partsOf(false).includes(capability));
+  const added = WALDE_MODEL_CAPABILITIES.filter((capability) => partsOf(true).includes(capability) && !own.includes(capability));
+  const step = lists.map(({ source }) => stepNameOf(source)).find((name) => name !== null) ?? null;
+  return [{ needs: own, step: null }, { needs: added, step }]
+    .filter(({ needs }) => needs.length > 0)
+    .map(({ needs, step: name }) => Object.freeze({ tool: null, needs: Object.freeze(needs), required: true, step: name }));
+}
+
 /**
  * Joins what an agent declares into what it has when it runs: its tools with
  * the place each came from, its skills, and the union of the grants. It is the
@@ -100,12 +123,12 @@ function assertEachSkillOnce(agent: AgentDefinition): void {
  */
 export function composeAgent(agent: AgentDefinition, step?: AgentStepTools): ComposedAgent {
   assertEachSkillOnce(agent);
-  const lists: readonly (Pick<AgentStepTools, 'tools' | 'notes'> & { readonly source: AgentToolSource })[] = [
+  const lists: readonly (ToolList & { readonly source: AgentToolSource })[] = [
     { ...agent, source: { kind: 'own' } },
     ...agent.skills.map((skill) => ({ ...skill, source: { kind: 'skill' as const, name: skill.name } })),
     ...(step === undefined ? [] : [{ ...step, source: { kind: 'step' as const, name: step.name } }]),
   ];
-  const tools = lists.flatMap((list): ComposedAgentTool[] => list.tools.map((tool) => ({ ...tool, source: list.source })));
+  const tools = lists.flatMap((list): ComposedAgentTool[] => list.tools.map((tool) => ({ ...tool, needs: new tool.toolClass().needs, source: list.source })));
   const notes = lists.flatMap((list): ComposedAgentNote[] => list.notes.map((recipient) => Object.freeze({ recipient, source: list.source })));
   assertEachToolOnce(agent.name, lists.flatMap(({ source }) => [
     ...tools.filter((tool) => tool.source === source),
@@ -113,11 +136,16 @@ export function composeAgent(agent: AgentDefinition, step?: AgentStepTools): Com
   ]));
   notes.forEach((note) => assertNoteHasInput(agent.name, note));
   const grants = tools.flatMap(({ toolClass }) => [...new toolClass().permissions]);
+  const fileViewingNeeds = fileViewingNeedsOf(lists);
+  const toolNeeds = tools.filter(({ needs }) => needs.length > 0)
+    .map(({ toolName, needs, isRequired, source }): AgentModelNeed => Object.freeze({ tool: toolName, needs, required: isRequired, step: stepNameOf(source) }));
   return Object.freeze({
     name: agent.name,
     tools: Object.freeze(tools.map((tool) => Object.freeze(tool))),
     note: notes[0] ?? null,
     skills: agent.skills,
+    fileViewing: Object.freeze(fileViewingNeeds.flatMap(({ needs }) => needs)),
+    modelNeeds: Object.freeze([...toolNeeds, ...fileViewingNeeds]),
     permissions: Object.freeze([...WaldeGrantSet.fromPermissions(grants, agent.name).entries()]),
   });
 }

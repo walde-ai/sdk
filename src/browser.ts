@@ -11,6 +11,12 @@ export { WaldeTask } from './sdk/domain/entities/task';
 export { WaldeApi } from './sdk/domain/entities/api';
 // Tools: the class an agent's function extends, browser-safe as a task is.
 export { WaldeTool } from './sdk/domain/entities/tool';
+export type { WaldeOptionalTool } from './sdk/domain/entities/tool';
+export { WaldeModel } from './sdk/domain/entities/model-capability';
+export type { WaldeModelCapability } from './sdk/domain/entities/model-capability';
+export { WaldeFileView } from './sdk/domain/entities/file-view';
+export type { WaldeFileViewRequirement } from './sdk/domain/entities/file-view';
+export type { WaldeToolListEntry } from './sdk/domain/entities/tool-list-entry';
 export { WaldeInbox } from './sdk/domain/entities/inbox';
 export type { WaldeNoteRecipient, WaldePlatformTool } from './sdk/domain/entities/inbox';
 export { WaldeSkill } from './sdk/domain/entities/skill';

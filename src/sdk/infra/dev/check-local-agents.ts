@@ -71,7 +71,7 @@ export async function checkLocalAgents(params: CheckLocalAgentsParams): Promise<
   const agentFiles = await listAgentFiles(agentsDirectory);
   const projectConnectors = agentFiles.length === 0 ? [] : await readConnectors(connectorsDirectory);
   const project = new ReadAgentsModule(new AgentDefinitionReader(), new AgentProfileDefinitionReader())
-    .execute({ files: await loadModules(agentFiles), projectTools, projectSkills, projectConnectors, pushesNotes: true, report });
+    .execute({ files: await loadModules(agentFiles), projectTools, projectSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, report });
   const { agents, profiles } = project;
   for (const { definition, filePath } of agents) {
     const { tools, skills } = composeAgent(definition);
@@ -82,7 +82,7 @@ export async function checkLocalAgents(params: CheckLocalAgentsParams): Promise<
     console.log(`Local agent profile: ${definition.name}  agent ${definition.agent}, ${chat}  ${displayPath(filePath)}`);
   }
   const steps = new ReadStepsModule(new AgentStepDefinitionReader(), new CallbackStepDefinitionReader(), new HumanStepDefinitionReader())
-    .execute({ files: await loadModules(await listStepFiles(stepsDirectory)), agents: project, projectTools, projectConnectors, pushesNotes: true, carriesConversations: true, report });
+    .execute({ files: await loadModules(await listStepFiles(stepsDirectory)), agents: project, projectTools, projectConnectors, pushesNotes: true, pushesModelNeeds: true, carriesConversations: true, report });
   for (const { definition, composed, filePath } of steps.agentSteps) {
     console.log(`Local agent step: ${definition.name}  profile ${definition.profile}, ${counted(composed.tools.length, 'tool')}  ${displayPath(filePath)}`);
   }

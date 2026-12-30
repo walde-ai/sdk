@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { WaldeAgent, type WaldeAgentClass } from '../agent';
 import { WaldeAgentProfile, type WaldeAgentProfileClass } from '../agent-profile';
+import { WaldeModel } from '../model-capability';
 import { WaldeAgentStep, type WaldeAgentStepClass } from '../agent-step';
 import { WaldeSkill } from '../skill';
 import { WaldeStore } from '../store';
@@ -32,6 +33,16 @@ export class RecordRefund extends WaldeTool<unknown, string> {
   }
 }
 
+export class ReadSheet extends WaldeTool<unknown, string> {
+  readonly description = 'Reads a photographed sheet.';
+  readonly inputSchema = z.object({});
+  readonly outputSchema = z.string();
+  readonly needs = [WaldeModel.IMAGES];
+  async handler(): Promise<string> {
+    return 'ok';
+  }
+}
+
 export class Refunds extends WaldeSkill {
   readonly tools = [RecordRefund];
 }
@@ -42,7 +53,7 @@ export class Support extends WaldeAgent {
   readonly skills = [Refunds];
 }
 
-export const PROJECT_TOOLS = [{ toolClass: GetOrder, toolName: 'get_order' }, { toolClass: RecordRefund, toolName: 'record_refund' }];
+export const PROJECT_TOOLS = [{ toolClass: GetOrder, toolName: 'get_order' }, { toolClass: RecordRefund, toolName: 'record_refund' }, { toolClass: ReadSheet, toolName: 'read_sheet' }];
 export const PROJECT_SKILLS = [{ skillClass: Refunds, name: 'refunds' }];
 
 /** A class of the name given, with the members given over those of a sound agent. */

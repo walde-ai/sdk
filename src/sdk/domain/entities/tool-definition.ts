@@ -1,5 +1,6 @@
 import type { WaldePermissionEntry } from './grant/walde-grant-set';
 import type { JsonSchemaDocument } from './json-schema/export-json-schema';
+import type { WaldeModelCapability } from './model-capability';
 import type { WaldeToolClass } from './tool';
 
 /** A tool as data: everything an agent's bundle needs to offer it to a model. */
@@ -16,4 +17,6 @@ export interface ToolDefinition {
   readonly outputJsonSchema: JsonSchemaDocument;
   /** The grants the tool declares, merged and sorted. */
   readonly permissions: readonly WaldePermissionEntry[];
+  /** What the model must be able to perceive, each once. */
+  readonly needs: readonly WaldeModelCapability[];
 }

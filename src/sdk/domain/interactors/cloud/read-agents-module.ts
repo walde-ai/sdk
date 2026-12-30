@@ -27,6 +27,8 @@ export interface AgentsModuleSources {
   readonly projectConnectors?: readonly ProjectConnector[];
   /** Whether the CLI writes the notes of an agent in the manifest. An older one says nothing, and a note is refused. */
   readonly pushesNotes?: boolean;
+  /** Whether the CLI writes in the manifest what an agent needs of its model. An older one says nothing, and a need is refused. */
+  readonly pushesModelNeeds?: boolean;
 }
 
 /**
@@ -49,6 +51,18 @@ export function assertNotesArePushed({ name, note }: Pick<ComposedAgent, 'name' 
   if (note !== null && pushesNotes !== true) {
     throw new WaldeConfigurationError(`The agent "${name}" leaves notes, which this version of the Walde CLI does not know. Update the CLI.`, { agent: name });
   }
+}
+
+/** An older CLI would push the agent to a model that cannot run it, and say nothing. */
+export function assertModelNeedsArePushed({ name, modelNeeds }: Pick<ComposedAgent, 'name' | 'modelNeeds'>, pushesModelNeeds: boolean | undefined): void {
+  if (modelNeeds.length > 0 && pushesModelNeeds !== true) {
+    throw new WaldeConfigurationError(`The agent "${name}" says what it needs of its model, which this version of the Walde CLI does not know. Update the CLI.`, { agent: name });
+  }
+}
+
+/** What an agent needs of its model, as a member of its descriptor. */
+export function modelNeedsOf({ modelNeeds }: Pick<ComposedAgent, 'modelNeeds'>): Pick<CloudAgentDescriptor, 'modelNeeds'> {
+  return modelNeeds.length === 0 ? {} : { modelNeeds };
 }
 
 /** What `ReadAgentsModule` reads: every module of the directory, with the tools and the skills its agents may list. */
@@ -84,11 +98,13 @@ export class ReadAgentsModule {
   ) {}
 
   execute(input: ReadAgentsModuleInput): AgentsOfProject {
-    const { projectTools, projectSkills, projectConnectors, pushesNotes } = input;
+    const { projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds } = input;
     const files = this.readEach(input.files, input, (file) => ({ ...file, kind: agentsModuleKindOf(file) }));
     const agents = this.readEach(files.filter(({ kind }) => kind === 'agent'), input, ({ moduleNamespace, filePath }) => {
       const definition = this.agentReader.fromModule(moduleNamespace, { filePath, projectTools, projectSkills });
-      assertNotesArePushed(composeAgent(definition), pushesNotes);
+      const composed = composeAgent(definition);
+      assertNotesArePushed(composed, pushesNotes);
+      assertModelNeedsArePushed(composed, pushesModelNeeds);
       const { agent } = resolveRunChannel({ filePath, agent: definition });
       const connectors = resolveRunConnectors({ agent, projectConnectors });
       validateBoundValues({ user: `agent "${definition.name}"`, entries: connectors, connectors: projectConnectors, step: null });
@@ -145,6 +161,7 @@ export function agentDescriptorOf({ definition, connectors, filePath }: AgentOfP
     skills: Object.freeze(composed.skills.map(({ name }) => name)),
     permissions: composed.permissions,
     connectors,
+    ...modelNeedsOf(composed),
     filePath,
     className: definition.agentClass.name,
   });

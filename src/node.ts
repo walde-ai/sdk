@@ -360,6 +360,8 @@ export type {
   AgentBundleToolV1,
   AgentBundleV1,
 } from './sdk/contracts/agent-bundle/v1/agent-bundle-v1';
+export { AGENT_BUNDLE_V2_API_VERSION } from './sdk/contracts/agent-bundle/v2/agent-bundle-v2';
+export type { AgentBundle, AgentBundleToolV2, AgentBundleV2 } from './sdk/contracts/agent-bundle/v2/agent-bundle-v2';
 export { createToolRun, invokeTool } from './sdk/infra/runtime/tool-testing';
 export type { CreateToolRunParams, InvokeToolParams } from './sdk/infra/runtime/tool-testing';
 export { ApiCallerGate } from './sdk/infra/runtime/api-caller-gate';

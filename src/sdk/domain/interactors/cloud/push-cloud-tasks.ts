@@ -290,7 +290,7 @@ export class PushCloudTasks {
         created: [],
         updated: [],
         deleted: [],
-        warnings: [...outcomeWarnings, ...(outcome.workflowWarnings ?? []), ...descriptor.warnings, ...idleTaskWarnings(descriptor),
+        warnings: [...outcomeWarnings, ...(outcome.workflowWarnings ?? []), ...(outcome.agentWarnings ?? []), ...descriptor.warnings, ...idleTaskWarnings(descriptor),
           ...overlappingScheduleWarnings(descriptor.tasks), ...warmPoolWarnings(containerPools),
           ...new FindProgramStarts().execute({ bundles, poolTasks, projectRootPath: input.projectRootPath }).map(describeProgramStart)],
         unconfiguredRequired: unconfiguredRequiredEntries.map((entry) => entry.name),

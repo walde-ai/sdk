@@ -1,7 +1,7 @@
 import { pascalToKebab } from './resource-names';
 
 /** The names the harness gives its own tools, which no tool of a project may take. */
-export const RESERVED_TOOL_NAMES: readonly string[] = Object.freeze(['message_user', 'terminate_task', 'skill']);
+export const RESERVED_TOOL_NAMES: readonly string[] = Object.freeze(['message_user', 'terminate_task', 'skill', 'view_file', 'list_files']);
 
 /** The prefix of the tools that work on a case. */
 export const RESERVED_TOOL_NAME_PREFIX = 'case_';

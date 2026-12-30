@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import {
-  GetOrder, PROJECT_SKILLS, PROJECT_TOOLS, RecordRefund, Support, SupportChat, agentClassWith, profileClassWith, stepClassWith,
+  GetOrder, ReadSheet, PROJECT_SKILLS, PROJECT_TOOLS, RecordRefund, Support, SupportChat, agentClassWith, profileClassWith, stepClassWith,
 } from '@/sdk/domain/entities/__tests__/agent-fixtures';
 import { WaldeParam } from '@/sdk/domain/entities/param-limit';
 import { WaldeUser } from '@/sdk/domain/entities/auth/walde-user';
@@ -16,6 +16,7 @@ import { Billing, PROJECT_CONNECTORS, Stripe, labelsOf } from '@/sdk/domain/enti
 
 import type { CloudAgentStepInput } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
+import { WaldeFileView } from '@/sdk/domain/entities/file-view';
 import { WaldeInbox } from '@/sdk/domain/entities/inbox';
 
 import { readStepsModule } from '../read-steps-module';
@@ -25,12 +26,13 @@ const CLOUD = '/shop/dev/cloud/src';
 /** What the CLI of the push says that it writes in the manifest. */
 interface PushingCli {
   readonly pushesNotes?: boolean;
+  readonly pushesModelNeeds?: boolean;
   readonly carriesConversations?: boolean;
 }
 
 function read(
   moduleNamespace: object, agents: Record<string, object> = { support: { Support }, 'support-chat': { SupportChat } }, agentStepInput?: CloudAgentStepInput,
-  { pushesNotes, carriesConversations }: PushingCli = { pushesNotes: true, carriesConversations: true },
+  { pushesNotes, pushesModelNeeds, carriesConversations }: PushingCli = { pushesNotes: true, pushesModelNeeds: true, carriesConversations: true },
 ) {
   const failures: string[] = [];
   const answer = readStepsModule({
@@ -40,6 +42,7 @@ function read(
     projectSkills: PROJECT_SKILLS,
     projectConnectors: PROJECT_CONNECTORS,
     pushesNotes,
+    pushesModelNeeds,
     carriesConversations,
     ...(agentStepInput === undefined ? {} : { agentStepInput }),
     report: (_filePath, error) => failures.push((error as Error).message),
@@ -149,6 +152,15 @@ describe('readStepsModule', () => {
     expect(own).toEqual({ recipient: { kind: 'root' }, source: { kind: 'step', name: 'classify' } });
     expect(step).not.toHaveProperty('notes');
     expect(readWith([], [note], {}).failures).toEqual(['The agent "support" leaves notes, which this version of the Walde CLI does not know. Update the CLI.']);
+  });
+
+  it('says what a step adds to the needs of its agent, and refuses the needs for a CLI that would not push them', () => {
+    const step = { Classify: stepClassWith({ tools: [ReadSheet, WaldeFileView.images()] }) };
+    const { agentSteps: [answered] } = read(step);
+    expect(answered).not.toHaveProperty('fileViewing');
+    expect(answered!.modelNeeds).toEqual([{ tool: 'read_sheet', needs: ['images'], required: true, step: 'classify' }, { tool: null, needs: ['images'], required: true, step: 'classify' }]);
+    expect(read(step, undefined, undefined, { pushesNotes: true, carriesConversations: true }).failures)
+      .toEqual(['The agent "support" says what it needs of its model, which this version of the Walde CLI does not know. Update the CLI.']);
   });
 
   describe('the person that an agent talks with', () => {

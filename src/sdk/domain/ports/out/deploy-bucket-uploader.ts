@@ -211,11 +211,19 @@ export type DeployManifestFunction = DeployManifestTask;
 /** The manifest version the push writes. Its date is written here alone. */
 export const DEPLOY_MANIFEST_API_VERSION = '2027-01-10';
 
-/** The versions a push writes: the current one, and the last one before each kind of resource a project's SDK may not know. */
-export type DeployManifestApiVersion = typeof DEPLOY_MANIFEST_API_VERSION | '2026-12-30' | '2026-12-27' | '2026-12-26' | '2026-12-24' | '2026-12-23' | '2026-12-21';
+/**
+ * The version of a push whose agents need something of their model. Only such
+ * a push writes it, so any other still reaches a platform that does not know
+ * it. Its date is written here alone.
+ */
+export const MODEL_NEEDS_MANIFEST_API_VERSION = '2027-01-11';
+
+/** The versions a push writes: the two above, and the last one before each kind of resource a project's SDK may not know. */
+export type DeployManifestApiVersion = typeof MODEL_NEEDS_MANIFEST_API_VERSION | typeof DEPLOY_MANIFEST_API_VERSION | '2026-12-30' | '2026-12-27' | '2026-12-26' | '2026-12-24' | '2026-12-23' | '2026-12-21';
 
 /**
- * The deploy manifest. The `2027-01-10` version adds the task kind `human`.
+ * The deploy manifest. The version of `MODEL_NEEDS_MANIFEST_API_VERSION` adds `modelNeeds` to the
+ * member `agent` of a task. The `2027-01-10` version adds the task kind `human`.
  * The `2027-01-09` version adds the task kind `workflow-upgrade`. The `2027-01-07` version adds definitions of
  * `2027-01-05`, whose steps may wait for a time. The `2027-01-05` version adds
  * the runtime kind `container-pool`. The `2027-01-04` version adds the task kind `callback`
