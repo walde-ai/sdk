@@ -1,5 +1,6 @@
 import type { WaldeAgentClass } from './agent';
 import type { WaldeAgentProfileClass } from './agent-profile';
+import type { WaldeAgentVoice } from './agent-voice';
 import type { ConnectorUse } from './connector-use';
 import type { WaldeNoteRecipient } from './inbox';
 import type { WaldeModelCapability } from './model-capability';
@@ -42,6 +43,9 @@ export interface AgentChatDefinition {
   readonly name: string;
   readonly description: string;
   readonly handle: string;
+  /** The names of the user pools whose users reach the chat, sorted. Absent without one, and always beside `businessName`. */
+  readonly userPools?: readonly string[];
+  readonly businessName?: string;
 }
 
 /** A profile as data. */
@@ -55,4 +59,6 @@ export interface AgentProfileDefinition {
   readonly runtime: CloudJobRuntimeDescriptor;
   /** Null for a profile that only the steps of a workflow use. */
   readonly chat: AgentChatDefinition | null;
+  /** As the profile declares it, without the defaults. Absent when it declares none. */
+  readonly voice?: WaldeAgentVoice;
 }

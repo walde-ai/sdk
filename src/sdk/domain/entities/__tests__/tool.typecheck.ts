@@ -10,11 +10,13 @@ import { z } from 'zod';
 import type { Option } from '@/std';
 
 import { WaldeAgent } from '../agent';
+import type { CaseUser } from '../case/walde-case';
 import { WaldeFileView } from '../file-view';
 import { WaldeModel } from '../model-capability';
 import { WaldeStore } from '../store';
 import { WaldeTool } from '../tool';
 import type { WaldeRunPerson } from '../tool-context';
+import type { WaldeToolFile } from '../tool-files';
 
 class OrdersStore extends WaldeStore {
   static readonly kindOfOrders = 'orders';
@@ -37,9 +39,12 @@ export class GetOrder extends WaldeTool<Input, Output> {
   async handler(input: Input): Promise<Output> {
     const limit: number = input.limit;
     const person: Option<WaldeRunPerson> = this.context.run.person;
+    const customer: CaseUser | undefined = person.isSome() ? person.value.user : undefined;
     const signal: AbortSignal = this.context.signal;
+    const sheet: Promise<WaldeToolFile> = this.context.files.open('file-1');
+    const report: Promise<{ readonly id: string }> = this.context.files.add({ name: 'report.txt', contentType: 'text/plain', body: 'Paid' });
     this.context.logger.info('order read', { orderId: input.orderId });
-    void [limit, person, signal];
+    void [limit, person, customer, signal, sheet, report];
 
     const orders = this.cloud().store(OrdersStore);
     void orders.get({ orderId: input.orderId }).resolve();

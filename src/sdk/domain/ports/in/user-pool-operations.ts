@@ -9,6 +9,7 @@ import type {
 import type { WaldeUserPoolClass, WaldeUserPoolGroupName } from '@/sdk/domain/entities/user-pool';
 import type { UserPoolCapability } from '@/sdk/domain/entities/user-pool-grant';
 import type { WaldeError } from '@/sdk/domain/errors';
+import type { SiteUserAccountOperations } from './site-user-account-operations';
 
 /**
  * Terminal resolvable future shape shared by user-pool backend operations.
@@ -44,7 +45,9 @@ type CapabilityMethodName<C extends UserPoolCapability> =
                 ? 'resetPassword'
                 : C extends 'delete'
                   ? 'delete'
-                  : never;
+                  : C extends 'link-accounts'
+                    ? 'linkAccounts'
+                    : never;
 
 type AppendMethod<TAcc extends string, TMethod extends string> =
   TAcc extends '' ? TMethod : `${TAcc}().${TMethod}`;
@@ -60,6 +63,7 @@ type JoinMissingMethods<
     'revoke-sessions',
     'reset-password',
     'delete',
+    'link-accounts',
   ],
   TAcc extends string = '',
 > = TList extends readonly [
@@ -116,6 +120,7 @@ interface UserPoolVerbBundle {
   readonly resetById: unknown;
   readonly deleteByEmail: unknown;
   readonly deleteById: unknown;
+  readonly linkedAccounts: unknown;
 }
 
 type UserPoolSingleVerbCap = {
@@ -128,6 +133,7 @@ type UserPoolSingleVerbCap = {
   readonly revokeByEmail: 'revoke-sessions';
   readonly resetByEmail: 'reset-password';
   readonly deleteByEmail: 'delete';
+  readonly linkedAccounts: 'link-accounts';
 };
 
 type UserPoolSingleVerbFns<TPool extends WaldeUserPoolClass> = {
@@ -140,6 +146,7 @@ type UserPoolSingleVerbFns<TPool extends WaldeUserPoolClass> = {
   readonly revokeByEmail: () => WaldeUserPoolResolvable<void>;
   readonly resetByEmail: () => WaldeUserPoolResolvable<void>;
   readonly deleteByEmail: () => WaldeUserPoolResolvable<void>;
+  readonly linkedAccounts: () => SiteUserAccountOperations;
 };
 
 type UserPoolPairVerbCap = {
@@ -255,6 +262,8 @@ export type WaldeGrantedUserPoolUser<
   readonly signOut: 'id' extends TSelector ? TVerbs['revokeById'] : TVerbs['revokeByEmail'];
   readonly resetPassword: 'id' extends TSelector ? TVerbs['resetById'] : TVerbs['resetByEmail'];
   readonly delete: 'id' extends TSelector ? TVerbs['deleteById'] : TVerbs['deleteByEmail'];
+  /** The accounts of the user on WhatsApp and Telegram. An id needs no `read()` here, because the platform looks the user up. */
+  readonly linkedAccounts: TVerbs['linkedAccounts'];
   group(
     name: WaldeUserPoolGroupName<TPool>,
   ): WaldeGrantedUserPoolUserGroup<

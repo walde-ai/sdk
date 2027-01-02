@@ -32,6 +32,7 @@ import { modelTextOf } from '@/sdk/domain/entities/tool-outcome';
 import { ToolDefinitionReader } from '@/sdk/domain/entities/tool-definition-reader';
 import { WALDE_SDK_VERSION } from '@/sdk/version';
 
+import { HostToolFiles } from './host-tool-files';
 import { JsonTaskLogger, taskLogSiteFromEnvironment } from './json-task-logger';
 import { ToolRuntime } from './tool-runtime';
 
@@ -94,8 +95,13 @@ function bundleToolOf(tool: ComposedAgentTool, params: CreateAgentBundleParams):
     name: tool.toolName,
     description: definition.description,
     inputSchema: definition.inputJsonSchema,
-    invoke: async (input, { run, signal, ownCaseId }) => {
-      const context: WaldeToolContext = { logger: loggerOf({ taskName: params.taskName, runId: run.id, agent: params.agent.name, tool: tool.toolName }), signal, run };
+    invoke: async (input, { files, ownCaseId, run, signal }) => {
+      const context: WaldeToolContext = {
+        logger: loggerOf({ taskName: params.taskName, runId: run.id, agent: params.agent.name, tool: tool.toolName }),
+        signal,
+        run,
+        files: new HostToolFiles(files),
+      };
       bindTaskOfToolCall(context, params.taskName);
       if (ownCaseId !== undefined) {
         bindOwnCase(context, ownCaseId);

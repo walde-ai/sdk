@@ -22,7 +22,7 @@ export class SiteCloudVersionsFuture extends Future<never, never> {
   /**
    * Keeps every step from starting the version. A run that needs it is paused
    * with the reason. What runs already goes on, and so do the Cloud APIs, the
-   * schedules and the events of the task. For root users.
+   * schedules and the events of the task. It needs `version:block`.
    */
   block(params: SiteVersionBlockParams): CaseOperationFuture<SiteVersion> {
     return new CaseOperationFuture(() => this.repository.block(this.siteId, params));

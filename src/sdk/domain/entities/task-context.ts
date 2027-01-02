@@ -83,10 +83,22 @@ export interface ITaskCloud {
   events(): ITaskEvents;
 }
 
+/** The stage that a Task runs in. */
+export interface TaskSite {
+  /**
+   * The address on which visitors reach the stage, without a slash at its
+   * end: its first verified domain, or the address that Walde gave the site.
+   * Under `walde dev` it is the address of the local site. Reading it throws
+   * `WaldeConfigurationError` on a stage whose last push was made before
+   * Walde wrote the address.
+   */
+  readonly url: string;
+}
+
 /**
  * What a Task reads while it runs: the execution it belongs to, the event
- * that caused it, a logger, the outbound cloud surface, the case it works on,
- * and the signal that tells it to stop. The runtime binds one frozen context
+ * that caused it, a logger, the outbound cloud surface, the stage it runs in,
+ * the case it works on, and the signal that tells it to stop. The runtime binds one frozen context
  * per invocation and tears it down afterwards.
  */
 export interface TaskContext<TSource extends BaseTriggerSource<string, unknown> = TaskTriggerSource> {
@@ -94,6 +106,8 @@ export interface TaskContext<TSource extends BaseTriggerSource<string, unknown> 
   readonly event: TaskInvocationEvent<TSource>;
   readonly logger: ITaskLogger;
   readonly cloud: ITaskCloud;
+  /** The stage the task runs in, whose address a task gives to a person or to another service. */
+  readonly site: TaskSite;
   /** The case of the workflow's run. In a task that runs outside a workflow each post is a line of the log. */
   readonly case: TaskCase;
   /**

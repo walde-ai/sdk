@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { WaldeCaseError, WaldeConfigurationError, WaldeSystemError, WaldeUserError, WaldeWorkflowError } from '@/sdk/domain/errors';
 import type { WaldeError } from '@/sdk/domain/errors';
 import type { TaskCaseInvocation } from '@/sdk/domain/ports/out/task-case-repository';
+import { DeployedTaskAccess } from '../deployed-task-access';
 import { DeployedTaskCaseRepositoryFactory } from '../deployed-task-case-repository-factory';
 import { HttpTaskCaseRepository } from '../http-task-case-repository';
 import { ENDPOINT, json, network, type Reply, silent, text, unreachable } from './task-call-fixtures';
@@ -211,7 +212,7 @@ describe('DeployedTaskCaseRepositoryFactory', () => {
   function factory(environment: Readonly<Record<string, string>>, replies: readonly Reply[] = []) {
     const net = network(replies);
     const sign = vi.fn(async () => IDENTITY);
-    return { ...net, sign, factory: new DeployedTaskCaseRepositoryFactory({ ...net.dependencies, readEnvironment: (name) => environment[name], signer: { sign } }) };
+    return { ...net, sign, factory: new DeployedTaskCaseRepositoryFactory(new DeployedTaskAccess({ ...net.dependencies, readEnvironment: (name) => environment[name], signer: { sign } })) };
   }
 
   it.each([['a Lambda', LAMBDA], ['a container', { WALDE_ACCESS_ID: 'access-1', WALDE_API_ENDPOINT: ENDPOINT }]])('reaches the cases from %s, with one token for all invocations', async (_, environment) => {

@@ -3,7 +3,7 @@ import { z } from 'zod';
 
 import { WaldeConfigurationError, WaldeForbiddenError, WaldeValidationError } from '@/sdk/domain/errors';
 import { WaldeApi } from '@/sdk/domain/entities/api';
-import type { TaskContext, TaskExecution, ITaskLogger, ITaskCloud } from '@/sdk/domain/entities/task-context';
+import type { TaskContext, TaskExecution, ITaskLogger, ITaskCloud, TaskSite } from '@/sdk/domain/entities/task-context';
 import { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeInput } from '@/sdk/domain/entities/task-input';
 import type { WaldeInputIssue, WaldeInputSchemaResult } from '@/sdk/domain/entities/task-input';
@@ -114,6 +114,7 @@ function harnessOf(
       callerGate: overrides.callerGate ?? OPEN_TASK_CALLER_GATE,
       loggerFactory: overrides.loggerFactory ?? ((binding) => new JsonTaskLogger(binding, (line) => lines.push(line))),
       cloudFactory: overrides.cloudFactory ?? ((): ITaskCloud => ({}) as ITaskCloud),
+      siteFactory: overrides.siteFactory ?? ((): TaskSite => ({ url: 'https://shop.example.com' })),
       caseFactory: overrides.caseFactory ?? nodeTaskCaseFactory,
     },
     { taskName: overrides.taskName ?? 'echo-api', defaultTaskKind: overrides.defaultTaskKind ?? 'api' },
@@ -587,6 +588,21 @@ describe('TaskRuntime over the HTTP adapter', () => {
     expect(clouds).toEqual([marker, marker]);
   });
 
+  it('hands the handler the stage it runs in, read for each invocation', async () => {
+    class ReadsAddress extends WaldeApi<undefined, string> {
+      readonly inputSchema = WaldeInput.none();
+
+      async handler(): Promise<string> {
+        return `${this.context.site.url}/thanks`;
+      }
+    }
+    const addresses = ['http://localhost:5173', 'http://localhost:5174'];
+    const h = harnessOf(new ReadsAddress(), { siteFactory: () => ({ url: addresses.shift() ?? '' }) });
+
+    expect(await h.runtime.execute(httpEvent(undefined))).toMatchObject({ kind: 'succeeded', output: 'http://localhost:5173/thanks' });
+    expect(await h.runtime.execute(httpEvent(undefined))).toMatchObject({ kind: 'succeeded', output: 'http://localhost:5174/thanks' });
+  });
+
   it('keeps overlapping invocations isolated: each handler reads its own execution, event and completion metadata', async () => {
     const seen: Array<{ id: string; path: string; headers: unknown }> = [];
     class Slow extends WaldeApi<undefined, { id: string }> {
@@ -943,6 +959,7 @@ describe('TaskRuntime over an isolated test trigger registry', () => {
         callerGate: OPEN_TASK_CALLER_GATE,
         loggerFactory: (binding) => new JsonTaskLogger(binding, (line) => lines.push(line)),
         cloudFactory: () => ({}) as ITaskCloud,
+        siteFactory: () => ({ url: 'https://shop.example.com' }),
         caseFactory: nodeTaskCaseFactory,
       },
       { taskName: 'slow', defaultTaskKind: 'task' },

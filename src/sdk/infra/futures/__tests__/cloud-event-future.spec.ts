@@ -4,6 +4,7 @@ import { WaldeConfigurationError, WaldeValidationError } from '@/sdk/domain/erro
 import type { IEventPublisher } from '@/sdk/domain/ports/out/event-publisher';
 import { NotificationTarget } from '@/sdk/domain/entities/notification-target';
 import type { TaskExecution } from '@/sdk/domain/entities/task-context';
+import { WaldeWhatsApp } from '@/sdk/domain/entities/channel-connectors';
 import { WaldeEvent } from '@/sdk/domain/entities/walde-event';
 import type { WaldeCloudEvent } from '@/sdk/domain/entities/walde-cloud-event';
 import { WaldeCloudRelay } from '../walde-cloud-future';
@@ -55,6 +56,32 @@ describe('WaldeCloudRelay.events().emit', () => {
       'The payload of the event "lead.created" is not a plain object; an event payload is a JSON object.',
     );
     expect(publisher.published).toEqual([]);
+  });
+
+  it('refuses an event of the platform before it reads the payload, because no project defines one', () => {
+    const publisher = new RecordingPublisher();
+
+    for (const event of [WaldeWhatsApp.Message, WaldeWhatsApp.Status]) {
+      expect(() => relayOver(publisher).events().emit(event as never, {} as never)).toThrowError(
+        `The event "${event.name}" belongs to the platform; the SDK refuses to publish it, and a task can only subscribe to it.`,
+      );
+    }
+    expect(publisher.published).toEqual([]);
+  });
+
+  it('refuses the raw call for an event of the platform, and publishes any other op as before', async () => {
+    const publisher = new RecordingPublisher();
+    const emit = (op: string) => relayOver(publisher).event({ version: '1', op, target: 'site:k3v9q2m7xw1p0zr8t4yb', data: {} }).emit().resolve();
+
+    for (const { name } of [WaldeWhatsApp.Message, WaldeWhatsApp.Status]) {
+      const refused = await emit(name);
+      expect(refused.isErr() && refused.error).toBeInstanceOf(WaldeValidationError);
+      expect(refused).toMatchObject({ error: { message: `The event "${name}" belongs to the platform; the SDK refuses to publish it, and a task can only subscribe to it.` } });
+    }
+    expect(publisher.published).toEqual([]);
+
+    expect((await emit('lead.created')).isOk()).toBe(true);
+    expect(publisher.published.map(({ op }) => op)).toEqual(['lead.created']);
   });
 
   it('publishes the envelope of the contract: the name as op, the site as target, a fresh UUID, the instant, the publisher and the parsed payload', async () => {

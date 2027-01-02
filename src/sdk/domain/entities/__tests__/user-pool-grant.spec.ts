@@ -18,7 +18,7 @@ class StaffUserPool extends WaldeUserPool {}
 class LeadsStore extends WaldeStore {}
 
 describe('WaldeUserPoolGrant', () => {
-  it('accumulates all eight capabilities in canonical order, deduplicates repeats, and freezes every instance', () => {
+  it('accumulates all nine capabilities in canonical order, deduplicates repeats, and freezes every instance', () => {
     const empty = UsersUserPool.grant();
     expect(empty).toBeInstanceOf(WaldeUserPoolGrant);
     expect(empty.kind).toBe(USER_POOL_GRANT_KIND_NAME);
@@ -29,6 +29,7 @@ describe('WaldeUserPoolGrant', () => {
     expect(Object.isFrozen(empty.capabilities)).toBe(true);
 
     const chained = empty
+      .linkAccounts()
       .delete()
       .invite()
       .manageGroups()
@@ -81,7 +82,14 @@ describe('WaldeUserPoolGrant', () => {
     expect(attempt).toThrow(/\.manageGroups\(\)/);
   });
 
-  it('pins the thirteen IAM actions across the eight capabilities with no forbidden actions', () => {
+  it('puts link-accounts last and gives it no IAM action, because the platform links and not the task', () => {
+    expect(UsersUserPool.grant().linkAccounts().capabilities).toEqual(['link-accounts']);
+    expect(USER_POOL_CAPABILITIES.at(-1)).toBe('link-accounts');
+    expect(USER_POOL_CAPABILITY_IAM_ACTIONS['link-accounts']).toEqual([]);
+    expect(formatUserPoolCapabilityChain(['link-accounts', 'read'])).toBe('read().linkAccounts()');
+  });
+
+  it('pins the thirteen IAM actions across the nine capabilities with no forbidden actions', () => {
     const allActions = Object.values(USER_POOL_CAPABILITY_IAM_ACTIONS).flat();
     expect(allActions).toHaveLength(13);
     expect(new Set(allActions).size).toBe(13);

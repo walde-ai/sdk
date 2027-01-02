@@ -81,10 +81,14 @@ const RANGE: UsageBreakdownInput = { fromDt: '2026-11-01', toDt: '2026-11-21' };
 function makeRepo(): UsageRepository & {
   getSummary: ReturnType<typeof vi.fn>;
   getBreakdown: ReturnType<typeof vi.fn>;
+  listRuns: ReturnType<typeof vi.fn>;
+  getRun: ReturnType<typeof vi.fn>;
 } {
   return {
     getSummary: vi.fn().mockResolvedValue(SUMMARY),
     getBreakdown: vi.fn().mockResolvedValue(BREAKDOWN),
+    listRuns: vi.fn(),
+    getRun: vi.fn(),
   };
 }
 
@@ -113,7 +117,7 @@ describe('UsageFuture', () => {
     const repo = makeRepo();
     const future = new UsageFuture({ parent: ADMIN, usageRepo: repo });
 
-    await expect(future.resolve()).rejects.toThrow(/not directly resolvable — call summary or breakdown/);
+    await expect(future.resolve()).rejects.toThrow(/not directly resolvable — call summary, breakdown, runs or run/);
     expect(repo.getSummary).not.toHaveBeenCalled();
     expect(repo.getBreakdown).not.toHaveBeenCalled();
   });
@@ -128,6 +132,19 @@ describe('UsageFuture', () => {
     expect(repo.getSummary).toHaveBeenCalledTimes(1);
     expect(repo.getSummary).toHaveBeenCalledWith();
     expect(repo.getBreakdown).not.toHaveBeenCalled();
+  });
+
+  it('runs(query) and run(id) ride the repository reads, and a refusal answers as text that starts with its code', async () => {
+    const repo = makeRepo();
+    const usage = new UsageFuture({ parent: ADMIN, usageRepo: repo });
+    const page = { ...RANGE, runs: [], nextCursor: '' };
+    repo.listRuns.mockResolvedValue(page);
+    repo.getRun.mockRejectedValue(new Error('usage/run-not-found: this account has no such run'));
+
+    expect((await usage.runs({ ...RANGE, limit: 10 }).resolve()).unwrap()).toBe(page);
+    expect(repo.listRuns).toHaveBeenCalledWith({ ...RANGE, limit: 10 });
+    expect((await usage.run('r-1').resolve()).unwrapErr()).toBe('usage/run-not-found: this account has no such run');
+    expect(repo.getRun).toHaveBeenCalledWith('r-1');
   });
 
   it('breakdown({ fromDt, toDt }) rides the repository read with the range verbatim', async () => {

@@ -164,7 +164,7 @@ describe('WaldeDevServer: runs of workflows', () => {
     ]);
     const { body: { payload } } = await onCase({ op: 'get' });
     expect(payload).toMatchObject({ status: 'resolved' });
-  });
+  }, 20_000); // the first test of the file also loads the engine
 
   it('answers a refusal as the API of the platform does', async () => {
     write('tasks/classify.ts', CLASSIFY);

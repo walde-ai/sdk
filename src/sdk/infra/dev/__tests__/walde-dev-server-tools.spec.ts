@@ -53,7 +53,7 @@ export class GetOrder extends WaldeTool<{ orderId: string }, unknown> {
       throw new WaldeToolError('There is no order ' + input.orderId + '.');
     }
     const person = this.context.run.person;
-    return { status: order.value.status, asker: person.isSome() ? person.value.email : 'nobody' };
+    return { status: order.value.status, asker: person.isSome() ? person.value.email + ' ' + JSON.stringify(person.value.user) : 'nobody' };
   }
 }`;
 
@@ -103,7 +103,23 @@ export class GetOrder extends WaldeTool<{ orderId: string }, unknown> {
       /^Local tool: get_order {2}.*dev\/cloud\/src\/tools\/get-order\.ts {2}\(walde tool run get-order --data <json>\)$/,
     );
     const outcome = await MakeWaldeWorkspace().localTools({ port }).run({ toolName: 'get-order', data: { orderId: '1042' }, person: ANNA }).resolve();
-    expect(outcome.unwrap()).toEqual({ kind: 'succeeded', output: { status: 'shipped', asker: 'anna@example.com' }, durationMs: expect.any(Number) });
+    expect(outcome.unwrap()).toEqual({ kind: 'succeeded', output: { status: 'shipped', asker: 'anna@example.com undefined' }, durationMs: expect.any(Number) });
+  });
+
+  it.each([
+    { scope: 'pool', pool: 'members', userId: '6f1c0f0e-5b0e-4c57-9d0f-3f9f5a1c2b7d' },
+    { scope: 'walde', userId: '91b2c0f0-5b0e-4c57-9d0f-3f9f5a1c2b7d' },
+  ] as const)('tells the tool who the person is: %j', async (user) => {
+    await serveGetOrder();
+    const outcome = await MakeWaldeWorkspace().localTools({ port }).run({ toolName: 'get-order', data: { orderId: '1042' }, person: { ...ANNA, user } }).resolve();
+    expect(outcome.unwrap()).toMatchObject({ output: { asker: `anna@example.com ${JSON.stringify(user)}` } });
+  });
+
+  it.each(['u-1', null, { scope: 'pool', userId: 'u-1' }, { scope: 'site', userId: 'u-1' }, { scope: 'walde' }])('refuses a person whose user is %j', async (user) => {
+    await serveGetOrder();
+    const refused = await post('get-order', JSON.stringify({ input: { orderId: '1042' }, person: { ...ANNA, user } }));
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ code: 'invalid-body', error: 'The member "user" of the person must be { "scope": "walde", "userId" } or { "scope": "pool", "pool", "userId" }.' });
   });
 
   it('answers 200 with every other outcome, without the error itself', async () => {

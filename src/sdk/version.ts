@@ -5,4 +5,4 @@
  * stamps the dev version before it rebuilds the package. The workspace
  * scaffold pins the Walde clients a project installs to this version.
  */
-export const WALDE_SDK_VERSION = '0.13.0'; // x-release-please-version
+export const WALDE_SDK_VERSION = '0.14.0'; // x-release-please-version

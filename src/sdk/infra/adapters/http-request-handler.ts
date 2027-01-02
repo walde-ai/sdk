@@ -50,6 +50,12 @@ function toTransportError(error: unknown, url: string): WaldeError {
   return new WaldeNetworkError(REQUEST_FAILED_MESSAGE, cause, { url });
 }
 
+/** The seconds of a `Retry-After`, as a member of the error's details; none without the header, or for one that holds a date. */
+function retryAfterOf({ headers }: Response): { readonly retryAfterSeconds?: number } {
+  const value = headers?.get('retry-after') ?? '';
+  return /^\d+$/.test(value) ? { retryAfterSeconds: Number(value) } : {};
+}
+
 /**
  * Core HTTP request handler implementation. A request without a complete
  * answer and an answer with a failing status throw `WaldeNetworkError`;
@@ -133,7 +139,8 @@ export class CoreHttpRequestHandler implements HttpRequestHandler {
             statusCode: response.status,
             statusMessage: response.statusText,
             url,
-            response: parsedResponse
+            response: parsedResponse,
+            ...retryAfterOf(response)
           }
         );
       }

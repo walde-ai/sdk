@@ -25,6 +25,7 @@ import type {
   CloudTaskDescriptor,
   CloudTaskTriggerDescriptor,
   CloudUserPoolDescriptor,
+  CloudWhatsAppTemplateDescriptor,
   UnreadCloudDirectory,
   CloudWorkflowUpgradeTaskDescriptor,
 } from './cloud-descriptor-runner';
@@ -209,20 +210,23 @@ export type DeployManifestRuntime =
 export type DeployManifestFunction = DeployManifestTask;
 
 /** The manifest version the push writes. Its date is written here alone. */
-export const DEPLOY_MANIFEST_API_VERSION = '2027-01-10';
+export const DEPLOY_MANIFEST_API_VERSION = '2027-01-12';
 
 /**
- * The version of a push whose agents need something of their model. Only such
- * a push writes it, so any other still reaches a platform that does not know
- * it. Its date is written here alone.
+ * The version of a push whose agents need something of their model, when the
+ * SDK installed in the project cannot read the WhatsApp templates: the oldest
+ * version that carries the needs. A push from an SDK that reads every
+ * directory writes `DEPLOY_MANIFEST_API_VERSION` instead, which carries them
+ * too. Its date is written here alone.
  */
 export const MODEL_NEEDS_MANIFEST_API_VERSION = '2027-01-11';
 
 /** The versions a push writes: the two above, and the last one before each kind of resource a project's SDK may not know. */
-export type DeployManifestApiVersion = typeof MODEL_NEEDS_MANIFEST_API_VERSION | typeof DEPLOY_MANIFEST_API_VERSION | '2026-12-30' | '2026-12-27' | '2026-12-26' | '2026-12-24' | '2026-12-23' | '2026-12-21';
+export type DeployManifestApiVersion = typeof DEPLOY_MANIFEST_API_VERSION | typeof MODEL_NEEDS_MANIFEST_API_VERSION | '2027-01-10' | '2026-12-30' | '2026-12-27' | '2026-12-26' | '2026-12-24' | '2026-12-23' | '2026-12-21';
 
 /**
- * The deploy manifest. The version of `MODEL_NEEDS_MANIFEST_API_VERSION` adds `modelNeeds` to the
+ * The deploy manifest. The `DEPLOY_MANIFEST_API_VERSION` version carries the
+ * `whatsappTemplates`. The version of `MODEL_NEEDS_MANIFEST_API_VERSION` adds `modelNeeds` to the
  * member `agent` of a task. The `2027-01-10` version adds the task kind `human`.
  * The `2027-01-09` version adds the task kind `workflow-upgrade`. The `2027-01-07` version adds definitions of
  * `2027-01-05`, whose steps may wait for a time. The `2027-01-05` version adds
@@ -285,6 +289,8 @@ export interface DeployManifest {
   readonly workflows: readonly CompiledWorkflow[];
   /** The paths the project files its cases under, in its order; an array that may be empty. */
   readonly caseCategories: readonly string[];
+  /** The WhatsApp templates the project declares, sorted by name; an array that may be empty. */
+  readonly whatsappTemplates: readonly CloudWhatsAppTemplateDescriptor[];
 }
 
 export interface UploadDeployArtifactsInput {
@@ -310,6 +316,8 @@ export interface UploadDeployArtifactsInput {
   workflows?: readonly CompiledWorkflow[];
   /** The case categories the project declares, in its order. Always given: an empty list takes away those the site has. */
   caseCategories: readonly string[];
+  /** The WhatsApp templates the project declares; absent means none. */
+  whatsappTemplates?: readonly CloudWhatsAppTemplateDescriptor[];
   /** The directories the project's SDK could not read; absent means none. The manifest's version says nothing of what they hold. */
   unreadDirectories?: readonly UnreadCloudDirectory[];
   /** The names of the tasks that keep receiving the whole site's configuration. */
@@ -318,6 +326,22 @@ export interface UploadDeployArtifactsInput {
   sharedLambdas?: readonly PlannedSharedLambda[];
   /** The groups of the container pools; absent means none. */
   containerPools?: readonly PlannedContainerPoolGroup[];
+  /**
+   * Set for a project's first deploy: every object is written only where
+   * nobody pushed one, and the upload throws a `WaldeNewerContentKeptError` at
+   * the first one that somebody did.
+   */
+  firstDeploy?: FirstDeployCloudCode;
+}
+
+/** What a project's first deploy says about the cloud code it brings. */
+export interface FirstDeployCloudCode {
+  /**
+   * Whether the cloud code is the platform's own starter, which a later first
+   * deploy on the site may replace. False for a commit that somebody pushed
+   * before the first deploy ran.
+   */
+  readonly isStarter: boolean;
 }
 
 export interface UploadDeployArtifactsResult {

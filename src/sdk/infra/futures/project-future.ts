@@ -5,12 +5,16 @@ import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { ProjectDeploymentsRepository } from '@/sdk/domain/ports/out/project-deployments-repository';
 import type { GitHubIntegrationRepository } from '@/sdk/domain/ports/out/github-integration-repository';
+import type { StripeRepository } from '@/sdk/domain/ports/out/stripe-repository';
+import type { WhatsAppRepository } from '@/sdk/domain/ports/out/whatsapp-repository';
 
 import { requireText, validateChangeId } from './deploy-history-params';
 import { ProjectChangeFuture } from './project-change-future';
 import { ProjectChangesFuture } from './project-changes-future';
 import { ProjectStageFuture } from './project-stage-future';
 import { ProjectGitHubFuture } from './project-github-future';
+import { ProjectStripeFuture } from './stripe-future';
+import { ProjectWhatsAppFuture } from './whatsapp-future';
 
 const INITIAL_POLL_INTERVAL_MS = 500;
 const MAX_POLL_INTERVAL_MS = 5000;
@@ -24,23 +28,29 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
   private createParams?: { name: string; stages: Array<{ name: string; siteId: string }> };
   private stageData?: Record<string, unknown>;
 
-  constructor({ parent, projectsRepo, projectId, deploymentsRepo, githubRepo }: {
+  constructor({ parent, projectsRepo, projectId, deploymentsRepo, githubRepo, whatsappRepo, stripeRepo }: {
     parent: WaldeAdmin;
     projectsRepo: ProjectRepository;
     projectId?: string;
     deploymentsRepo?: ProjectDeploymentsRepository;
     githubRepo?: GitHubIntegrationRepository;
+    whatsappRepo?: WhatsAppRepository;
+    stripeRepo?: StripeRepository;
   }) {
     super({ parent });
     this.projectsRepo = projectsRepo;
     this.projectId = projectId;
     this.deploymentsRepo = deploymentsRepo;
     this.githubRepo = githubRepo;
+    this.whatsappRepo = whatsappRepo;
+    this.stripeRepo = stripeRepo;
   }
 
   private projectsRepo: ProjectRepository;
   private deploymentsRepo?: ProjectDeploymentsRepository;
   private githubRepo?: GitHubIntegrationRepository;
+  private whatsappRepo?: WhatsAppRepository;
+  private stripeRepo?: StripeRepository;
 
   setCreateOperation(params: { name: string; stages: Array<{ name: string; siteId: string }> }): void {
     this.operation = 'create';
@@ -80,6 +90,8 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
       deploymentsRepo: this.requireDeploymentsRepo(),
       projectId,
       stageName: requireText(params?.name, 'name'),
+      ...(this.whatsappRepo ? { whatsappRepo: this.whatsappRepo } : {}),
+      ...(this.stripeRepo ? { stripeRepo: this.stripeRepo } : {}),
     });
     return Object.assign(navigate, {
       add: controller.add.bind(controller),
@@ -100,6 +112,28 @@ export class ProjectFuture extends Future<Project, WaldeAdmin> {
       projectId: this.requireProjectId(),
       changeId: validateChangeId(params?.changeId, 'changeId'),
     });
+  }
+
+  /** The WhatsApp numbers of the project's stages (spec issues/2026-12-23-whatsapp-connector, spec-01). Never mediated. */
+  whatsapp(): ProjectWhatsAppFuture {
+    if (!this.projectId) {
+      throw new WaldeConfigurationError('Project ID required for WhatsApp operations');
+    }
+    if (!this.whatsappRepo) {
+      throw new WaldeConfigurationError('This admin client has no WhatsApp repository configured.');
+    }
+    return new ProjectWhatsAppFuture({ whatsappRepo: this.whatsappRepo, projectId: this.projectId });
+  }
+
+  /** The Stripe accounts of the project's stages (spec issues/2026-12-23-stripe-connector, spec-01). Never mediated. */
+  stripe(): ProjectStripeFuture {
+    if (!this.projectId) {
+      throw new WaldeConfigurationError('Project ID required for Stripe operations');
+    }
+    if (!this.stripeRepo) {
+      throw new WaldeConfigurationError('This admin client has no Stripe repository configured.');
+    }
+    return new ProjectStripeFuture({ stripeRepo: this.stripeRepo, projectId: this.projectId });
   }
 
   /**

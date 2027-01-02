@@ -27,12 +27,13 @@ const CLOUD = '/shop/dev/cloud/src';
 interface PushingCli {
   readonly pushesNotes?: boolean;
   readonly pushesModelNeeds?: boolean;
+  readonly pushesVoices?: boolean;
   readonly carriesConversations?: boolean;
 }
 
 function read(
   moduleNamespace: object, agents: Record<string, object> = { support: { Support }, 'support-chat': { SupportChat } }, agentStepInput?: CloudAgentStepInput,
-  { pushesNotes, pushesModelNeeds, carriesConversations }: PushingCli = { pushesNotes: true, pushesModelNeeds: true, carriesConversations: true },
+  { pushesNotes, pushesModelNeeds, pushesVoices, carriesConversations }: PushingCli = { pushesNotes: true, pushesModelNeeds: true, pushesVoices: true, carriesConversations: true },
 ) {
   const failures: string[] = [];
   const answer = readStepsModule({
@@ -43,6 +44,7 @@ function read(
     projectConnectors: PROJECT_CONNECTORS,
     pushesNotes,
     pushesModelNeeds,
+    pushesVoices,
     carriesConversations,
     ...(agentStepInput === undefined ? {} : { agentStepInput }),
     report: (_filePath, error) => failures.push((error as Error).message),
@@ -161,6 +163,12 @@ describe('readStepsModule', () => {
     expect(answered!.modelNeeds).toEqual([{ tool: 'read_sheet', needs: ['images'], required: true, step: 'classify' }, { tool: null, needs: ['images'], required: true, step: 'classify' }]);
     expect(read(step, undefined, undefined, { pushesNotes: true, carriesConversations: true }).failures)
       .toEqual(['The agent "support" says what it needs of its model, which this version of the Walde CLI does not know. Update the CLI.']);
+  });
+
+  it('reads a step whose profile declares a voice', () => {
+    const agent = profileClassWith({ voice: { speaker: 'masculine' } });
+    expect(read({ Classify: stepClassWith({ agent }) }, { support: { Support }, 'support-chat': { SupportChat: agent } }))
+      .toMatchObject({ failures: [], agentSteps: [{ name: 'classify', profile: 'support-chat' }] });
   });
 
   describe('the person that an agent talks with', () => {

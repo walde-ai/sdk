@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { CommandDescriptor } from '@/sdk/domain/entities/command-descriptor';
 import type { OpenItem } from '@/sdk/domain/entities/open-item';
+import { type SerializedResult, serializeResult } from '@/sdk/domain/entities/serialized-result';
 import { WaldeUnexpectedError, WaldeUsageError } from '@/sdk/domain/errors';
 import type { BackendCommunication } from '@/sdk/domain/ports/out/backend-communication';
 import { HttpOpenItemsRepository } from '@/sdk/infra/adapters/repositories/http-open-items-repo';
+import { hydrateCommand, type MediationGraph } from '@/sdk/infra/futures/hydrate-command';
 import { WaldeAdminBrowser, type WaldeAdminBrowserConfig } from '@/sdk/infra/futures/walde-admin-browser';
 import { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
 
@@ -37,6 +40,32 @@ describe('admin.openItems()', () => {
       const result = await admin.openItems().list().resolve();
       expect(result.isErr() && result.error).toBeInstanceOf(WaldeUnexpectedError);
     }
+  });
+
+  it('asks the mediator first, and the server when the mediator declines', async () => {
+    const get = vi.fn(async () => ({ items: ITEMS }));
+    const mediate = vi.fn<(command: CommandDescriptor) => Promise<SerializedResult | null>>(async () => ({ ok: true, value: [ITEMS[0]] }));
+    const openItemsRepo = new HttpOpenItemsRepository({ get } as unknown as BackendCommunication);
+    const list = () => new WaldeAdminBrowser({ openItemsRepo, mediator: { mediate } } as unknown as WaldeAdminBrowserConfig).openItems().list().resolve();
+
+    expect(await list()).toMatchObject({ value: [ITEMS[0]] });
+    expect(get).not.toHaveBeenCalled();
+    mediate.mockResolvedValueOnce({ ok: false, error: '503' });
+    const failed = await list();
+    expect(failed.isErr() && failed.error).toMatchObject({ message: '503' });
+    mediate.mockResolvedValueOnce(null);
+    expect(await list()).toMatchObject({ value: ITEMS });
+    expect(mediate.mock.calls[0]).toEqual([{ op: 'open-items.list', params: {} }]);
+  });
+
+  it('answers a host of the mediation with the same items, or with the message of the failure', async () => {
+    const get = vi.fn(async (): Promise<unknown> => ({ items: ITEMS }));
+    const openItemsRepo = new HttpOpenItemsRepository({ get } as unknown as BackendCommunication);
+    const hydrated = hydrateCommand({ op: 'open-items.list', params: {} }, { openItemsRepo } as MediationGraph);
+
+    expect(serializeResult(await hydrated.resolve())).toEqual({ ok: true, value: ITEMS });
+    get.mockRejectedValueOnce(new Error('503'));
+    expect(serializeResult(await hydrated.resolve())).toEqual({ ok: false, error: '503' });
   });
 
   it('refuses to resolve the navigation itself', async () => {

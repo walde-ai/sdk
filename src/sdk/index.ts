@@ -1,6 +1,7 @@
 // Factories
 export { WaldeAdminFactory } from './infra/factories/walde-admin-factory';
 export { WaldeAdminConfigFactory } from './infra/factories/walde-admin-config-factory';
+export type { ResolvedWaldeAdminEndpoint, WaldeAdminConfigSource } from './infra/factories/walde-admin-config-factory';
 export { MakeWaldeAdmin } from './make-walde-admin';
 export { MakeWalde } from './make-walde';
 
@@ -138,7 +139,7 @@ export type { LocalTimeResolution } from './domain/entities/resolve-local-time';
 // `WaldeEvent.define({ name, payload })`. The definition carries the brand,
 // the name and the structural schema of the payload; `readEventPayload`
 // validates a publication against it, as `events().emit` does.
-export { WaldeEvent, EVENT_BRAND, EVENT_NAME_PATTERN, isWaldeEventName, isWaldeEventDefinition, readEventPayload, EVENT_DATA_MAX_BYTES } from './domain/entities/walde-event';
+export { WaldeEvent, EVENT_BRAND, EVENT_NAME_PATTERN, PLATFORM_EVENT_NAMES, isSubscribableEventName, isWaldeEventName, isWaldeEventDefinition, readEventPayload, EVENT_DATA_MAX_BYTES } from './domain/entities/walde-event';
 export type { WaldeEventDefinition, WaldeEventDefinitionInput, EventPayloadRead } from './domain/entities/walde-event';
 export type {
   BaseTriggerSource,
@@ -158,6 +159,7 @@ export type {
   ITaskCloud,
   ITaskEvents,
   TaskContext,
+  TaskSite,
   ApiTaskContext,
 } from './domain/entities/task-context';
 export type { NewTaskCaseFile, TaskCase, TaskCaseFile } from './domain/entities/task-case';
@@ -194,6 +196,10 @@ export { SiteDeploysListFuture } from './infra/futures/site-deploys-list-future'
 export { SiteDeployFuture } from './infra/futures/site-deploy-future';
 export { SiteDeployStatusFuture } from './infra/futures/site-deploy-status-future';
 export { WaldeCloudDeployError } from './domain/errors/walde-cloud-deploy-error';
+export { WaldeNewerContentKeptError } from './domain/errors/walde-newer-content-kept-error';
+export type { WaldeKeptContent } from './domain/errors/walde-newer-content-kept-error';
+export { WaldeUploadError } from './domain/errors/walde-upload-error';
+export type { WaldeUploadFailure } from './domain/errors/walde-upload-error';
 export { WaldeCloudApiError } from './domain/errors/walde-cloud-api-error';
 export type { WaldeCloudApiErrorDetails } from './domain/errors/walde-cloud-api-error';
 export { UNCONFIRMED_DEPLOY_WARNING } from './domain/interactors/cloud/push-cloud-tasks';
@@ -318,6 +324,10 @@ export type {
   UserPoolProfileAttributes,
   RequiredUserPoolAttributeKeys,
 } from './domain/entities/pool-user';
+export type { SiteUserAccount, SiteUserAccountChannel, SiteUserLinkCode } from './domain/entities/site-user-account';
+export { SITE_USER_ACCOUNT_CHANNELS } from './domain/entities/site-user-account';
+export type { SiteUserAccountOperations } from './domain/ports/in/site-user-account-operations';
+export { SiteUserAccountOperationFuture, SiteUserAccountsFuture } from './infra/futures/site-user-accounts-future';
 export type { WaldeCloud, WaldeGrantedCloud, WaldeGrantedStore, WaldeMissingPermission } from './domain/entities/grant/walde-cloud-types';
 export type {
   WaldeStoreOperations,
@@ -361,6 +371,8 @@ export { WaldeUserPoolAccessError } from './domain/errors/walde-user-pool-access
 export type { WaldeUserPoolAccessErrorDetails } from './domain/errors/walde-user-pool-access-error';
 export { WaldeUserPoolUserError } from './domain/errors/walde-user-pool-user-error';
 export type { WaldeUserPoolUserErrorReason } from './domain/errors/walde-user-pool-user-error';
+export { WaldeSiteUserAccountError, WALDE_SITE_USER_ACCOUNT_ERROR_REASONS, isWaldeSiteUserAccountErrorReason } from './domain/errors/walde-site-user-account-error';
+export type { WaldeSiteUserAccountErrorReason } from './domain/errors/walde-site-user-account-error';
 export { readStoreModule } from './domain/interactors/cloud/read-store-module';
 export { readChartModule } from './domain/interactors/cloud/read-chart-module';
 // Charts of accounts — the authoring surface (spec issues/2026-12-17-walde-ledger
@@ -490,6 +502,7 @@ export { WaldeFileView } from './domain/entities/file-view';
 export type { WaldeFileViewRequirement } from './domain/entities/file-view';
 export type { WaldeToolListEntry } from './domain/entities/tool-list-entry';
 export type { WaldeRunPerson, WaldeToolContext, WaldeToolRun } from './domain/entities/tool-context';
+export type { NewWaldeToolFile, WaldeToolFile, WaldeToolFiles } from './domain/entities/tool-files';
 export type { ToolDefinition } from './domain/entities/tool-definition';
 export { ToolDefinitionReader } from './domain/entities/tool-definition-reader';
 export {
@@ -510,10 +523,12 @@ export { WaldeAgent, isWaldeAgentClass } from './domain/entities/agent';
 export type { WaldeAgentClass } from './domain/entities/agent';
 export { WaldeAgentProfile, isWaldeAgentProfileClass } from './domain/entities/agent-profile';
 export type { WaldeAgentChat, WaldeAgentProfileClass } from './domain/entities/agent-profile';
+export { MAX_VOICE_INSTRUCTIONS_LENGTH } from './domain/entities/agent-voice';
+export type { WaldeAgentVoice } from './domain/entities/agent-voice';
 export type { AgentChatDefinition, AgentDefinition, AgentProfileDefinition, AgentSkill } from './domain/entities/agent-definition';
 export { AgentDefinitionReader, MAX_AGENT_INSTRUCTIONS_LENGTH } from './domain/entities/agent-definition-reader';
 export type { AgentSources, NamedSkillClass } from './domain/entities/agent-definition-reader';
-export { MAX_AGENT_GOAL_LENGTH, MAX_AGENT_MODEL_LENGTH, MAX_AGENT_STEP_INPUT_LENGTH, MAX_CHAT_DESCRIPTION_LENGTH, MAX_CHAT_NAME_LENGTH } from './domain/entities/agent-limits';
+export { MAX_AGENT_GOAL_LENGTH, MAX_AGENT_MODEL_LENGTH, MAX_AGENT_STEP_INPUT_LENGTH, MAX_BUSINESS_NAME_LENGTH, MAX_CHAT_DESCRIPTION_LENGTH, MAX_CHAT_NAME_LENGTH } from './domain/entities/agent-limits';
 export { AgentProfileDefinitionReader } from './domain/entities/agent-profile-definition-reader';
 export type { AgentProfileSources } from './domain/entities/agent-profile-definition-reader';
 export { composeAgent } from './domain/entities/composed-agent';
@@ -564,6 +579,11 @@ export type { WorkflowCondition, WorkflowConditionNode, WorkflowStateReference }
 // extending `WaldeCaseCategories` in dev/cloud/src/cases/categories.ts.
 // `readCaseCategoriesModule` is what the push's generated entry calls.
 export { readCaseCategoriesModule } from './domain/interactors/cloud/read-case-categories-module';
+// `readWhatsAppTemplateModule` is what the push's generated entry calls.
+export { readWhatsAppTemplateModule } from './domain/interactors/cloud/read-whatsapp-template-module';
+export { WaldeWhatsAppTemplate } from './domain/entities/whatsapp-template';
+export type { WaldeWhatsAppTemplateClass } from './domain/entities/whatsapp-template';
+export type { WaldeWhatsAppTemplateParams } from './domain/entities/whatsapp-template-message';
 export { WaldeCaseCategories } from './domain/entities/case/case-categories';
 export type { WaldeCaseCategoriesClass } from './domain/entities/case/case-categories';
 export type { WaldeCaseCategoriesRegistry, WaldeCaseCategory } from './domain/entities/case/case-categories-registry';
@@ -612,6 +632,54 @@ export type {
 export { ConnectorUse } from './domain/entities/connector-use';
 export { ChannelConnectorUse, WaldeChannelConnector, WaldeHub, WaldeTelegram, WaldeWhatsApp } from './domain/entities/channel-connectors';
 export type { AllowedMessage, ChannelMessageLimits, ConversationChannel, WaldeWhatsAppUseOptions } from './domain/entities/channel-connectors';
+// The events of the WhatsApp numbers that a business connects: `WaldeWhatsApp.Message` and `WaldeWhatsApp.Status`.
+export type {
+  WaldeWhatsAppButton, WaldeWhatsAppContact, WaldeWhatsAppCustomer, WaldeWhatsAppCustomerMessage, WaldeWhatsAppCustomerMessageType, WaldeWhatsAppDeliveryError,
+  WaldeWhatsAppDeliveryErrorReason, WaldeWhatsAppDeliveryStatus, WaldeWhatsAppMedia, WaldeWhatsAppMessageStatus, WaldeWhatsAppNumberRef, WaldeWhatsAppTranscription,
+} from './domain/entities/whatsapp-events';
+// WhatsApp in cloud code (#2088): a task declares `WaldeWhatsApp.grant().send()` in its
+// `permissions` and answers through `this.cloud().whatsapp()`.
+export type { WaldeWhatsAppCapability, WaldeWhatsAppGrant } from './domain/entities/grant/whatsapp-grant';
+export type { WaldeGrantedWhatsApp } from './domain/entities/grant/walde-cloud-types';
+export type { WaldeWhatsAppButtonsParams, WaldeWhatsAppDocumentParams, WaldeWhatsAppImageParams, WaldeWhatsAppReplyButton } from './domain/entities/whatsapp-content';
+export type {
+  WaldeCloudWhatsAppOperations, WaldeWhatsAppMediaOperations, WaldeWhatsAppReceivedOperations, WaldeWhatsAppRecipientOperations, WaldeWhatsAppResolvable, WhatsAppNumberParams,
+} from './domain/ports/in/cloud-whatsapp-operations';
+export type { SentWhatsAppMessage, WhatsAppMediaFile } from './domain/ports/out/whatsapp-gateway';
+export { WaldeWhatsAppAccessError } from './domain/errors/walde-whatsapp-access-error';
+// Stripe in cloud code (#2090): a task declares `WaldeStripe.grant().write()` in its
+// `permissions` and calls Stripe's own client, `this.cloud().stripe(Stripe)`.
+export { WaldeStripe } from './domain/entities/stripe';
+export type { WaldeStripeEvent } from './domain/entities/stripe-events';
+export type { WaldeStripeEventType } from './domain/entities/walde-cloud-event';
+export type { WaldeStripeCapability, WaldeStripeGrant } from './domain/entities/grant/stripe-grant';
+export type { WaldeGrantedStripeAccount } from './domain/entities/grant/walde-cloud-types';
+export type { WaldeStripeCode } from './domain/entities/stripe/stripe-answer';
+export type { WaldeCloudStripeAccountOperations, WaldeStripeClass, WaldeStripeResolvable } from './domain/ports/in/cloud-stripe-operations';
+export type { WaldeStripeAccountDetails } from './domain/ports/out/stripe-gateway';
+export { WaldeStripeAccessError } from './domain/errors/walde-stripe-access-error';
+// Walde's staff in cloud code (#2486): a task declares `WaldeStaff.grant().notify()` in its
+// `permissions` and turns to them through `this.cloud().waldeStaff()`.
+export { WaldeStaff } from './domain/entities/grant/walde-staff-grant';
+export type { WaldeStaffCapability, WaldeStaffGrant } from './domain/entities/grant/walde-staff-grant';
+export type { WaldeGrantedStaff } from './domain/entities/grant/walde-cloud-types';
+export type { WaldeStaffNotificationParams } from './domain/entities/staff-notification';
+export type { WaldeCloudStaffOperations, WaldeStaffNotificationResolvable } from './domain/ports/in/cloud-walde-staff-operations';
+export type { SentStaffNotification } from './domain/ports/out/staff-notification-gateway';
+export { WaldeStaffAccessError } from './domain/errors/walde-staff-access-error';
+export { WaldeStaffNotificationError } from './domain/errors/walde-staff-notification-error';
+export type { WaldeStaffNotificationErrorReason } from './domain/errors/walde-staff-notification-error';
+
+// The usage of runs (#2556): a task declares `WaldeUsage.grant().read()` in its `permissions` and
+// reads it through `this.cloud().usage()`, and a person through `admin.usage()`.
+export { WaldeUsage } from './domain/entities/grant/walde-usage-grant';
+export type { WaldeUsageCapability, WaldeUsageGrant } from './domain/entities/grant/walde-usage-grant';
+export type { WaldeGrantedUsage } from './domain/entities/grant/walde-cloud-types';
+export type { RunDayUsage, RunModelUsage, RunUsage, RunUsagePage, RunUsageQuery } from './domain/entities/run-usage';
+export type { WaldeCloudUsageOperations, WaldeRunUsageResolvable } from './domain/ports/in/cloud-usage-operations';
+export { WaldeRunUsageAccessError } from './domain/errors/walde-run-usage-access-error';
+export { WaldeRunUsageError } from './domain/errors/walde-run-usage-error';
+export type { WaldeRunUsageErrorReason } from './domain/errors/walde-run-usage-error';
 export type { AllowedTool, ConnectorEntry, ConnectorToolKey, ConnectorToolLimits } from './domain/entities/connector-use';
 export { WaldeParam } from './domain/entities/param-limit';
 export type { BoundOperand, LimitOperand, ParamLimit, ParamLimits } from './domain/entities/param-limit';
@@ -814,6 +882,7 @@ export {
   SiteUserPoolUserDraftFuture,
   SiteUserPoolUserGroupFuture,
   SiteUserPoolCreateFuture,
+  SiteUserPoolUpdateFuture,
   SiteUserPoolGroupAddFuture,
   SiteUserPoolGroupRemoveFuture,
   SiteUserPoolDisableFuture,
@@ -821,7 +890,7 @@ export {
   SiteUserPoolResetPasswordFuture,
   SiteUserPoolDeleteFuture,
 } from './infra/futures/site-user-pool-future';
-export type { SiteUserPoolProfileInput } from './infra/futures/site-user-pool-future';
+export type { SiteUserPoolProfileInput } from './infra/futures/site-user-draft';
 // `readTaskDescriptor` is what the push's generated entry calls inside its
 // child process for every task file; it rides the same surface.
 export { readTaskDescriptor } from './domain/interactors/cloud/read-task-descriptor';
@@ -923,6 +992,31 @@ export { SiteCloudVersionsFuture } from './infra/futures/site-cloud-versions-fut
 export type { SiteVersion, SiteVersionBlock, SiteVersionBlockParams, SiteVersionListParams, SiteVersionRef } from './domain/entities/case/site-version';
 export type { SiteVersionsRepository } from './domain/ports/out/site-versions-repository';
 export { HttpSiteVersionsRepository } from './infra/adapters/repositories/http-site-versions-repo';
+// The workflow API (never mediated): the chains of `site({ id }).workflows()` and `.workflow({ name })`, and their answers.
+export { SiteWorkflowsFuture } from './infra/futures/site-workflows-future';
+export { SiteWorkflowFuture } from './infra/futures/site-workflow-future';
+export type { SiteWorkflowPlace } from './infra/futures/site-workflow-future';
+export type { SiteWorkflowsRepository } from './domain/ports/out/site-workflows-repository';
+export { HttpSiteWorkflowsRepository } from './infra/adapters/repositories/http-site-workflows-repo';
+export type {
+  WaldeCountedRuns,
+  WaldeRunFigures,
+  WaldeStepFigures,
+  WaldeWorkflowChanges,
+  WaldeWorkflowStepChange,
+  WaldeWorkflowStepDifference,
+  WaldeWorkflowSummary,
+  WaldeWorkflowVersionSummary,
+} from './domain/entities/workflow/walde-workflow-summary';
+export type {
+  WaldeWorkflowDefinition,
+  WaldeWorkflowDefinitionStep,
+  WaldeWorkflowStepAgent,
+  WaldeWorkflowStepTask,
+  WaldeWorkflowVersionDefinition,
+} from './domain/entities/workflow/walde-workflow-definition';
+export type { WaldeWorkflowRun, WaldeWorkflowRunCase, WaldeWorkflowRunGroup, WaldeWorkflowRunStep } from './domain/entities/workflow/walde-workflow-run';
+export type { WorkflowOperations, WorkflowPageParams, WorkflowRunsParams, WorkflowVersionParams } from './domain/entities/workflow/workflow-operations';
 export type { CaseAdminRepository } from './domain/ports/out/case-admin-repository';
 export { HttpCaseAdminRepository } from './infra/adapters/repositories/http-case-admin-repo';
 export {
@@ -983,7 +1077,7 @@ export { TenantProfileFuture, GetTenantProfileFuture, SetTenantProfileFuture } f
 export { UserProfileFuture, GetUserProfileFuture, SetUserProfileFuture } from './infra/futures/user-profile-future';
 export { SessionContextFuture, GetSessionContextFuture } from './infra/futures/session-context-future';
 export type { UsageAllowances, UsageAllowanceBasis, UsageAllowanceItem, UsageSummary, UsagePlatformCategory, UsageQuantities, UsageAgentLine, UsageProjectItem, UsageProjectLine, UsageWorkflowLine, UsageBreakdown, UsageBreakdownInput } from './domain/entities/usage';
-export { UsageFuture, UsageSummaryFuture, UsageBreakdownFuture } from './infra/futures/usage-future';
+export { RunUsageFuture, UsageFuture, UsageSummaryFuture, UsageBreakdownFuture } from './infra/futures/usage-future';
 export { MockupHtmlFuture } from './infra/futures/mockup-html-future';
 export { AssetBytesFuture } from './infra/futures/asset-bytes-future';
 export { BriefAssetDownloadFuture } from './infra/futures/brief-asset-download-future';
@@ -1002,7 +1096,7 @@ export type { AssetPreviewFuture, AssetPreviewsFuture } from './infra/futures/as
 export type { FrontendAssetFuture } from './infra/futures/frontend-asset-future';
 
 // Knowledge Base read-path types
-export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture,   KnowledgeBaseAttachmentDownloadFuture, KnowledgeBaseAttachmentSplitFuture } from './infra/futures/knowledge-base-future';
+export { KnowledgeBaseFuture, KnowledgeBaseSearchFuture, KnowledgeBaseFetchFuture, KnowledgeBaseAssetListFuture, KnowledgeBaseAssetDownloadFuture,   KnowledgeBaseAttachmentDownloadFuture, KnowledgeBaseAttachmentSplitFuture, KnowledgeBaseAttachmentViewFuture } from './infra/futures/knowledge-base-future';
 export type {
   KnowledgeBaseMatch,
   KnowledgeBaseObjectReference,
@@ -1027,6 +1121,9 @@ export type {
   KnowledgeBaseAttachmentSplitImageManifest,
   KnowledgeBaseAttachmentSplitPdfPage,
   KnowledgeBaseAttachmentSplitPdfManifest,
+  KnowledgeBaseAttachmentView,
+  KnowledgeBaseAttachmentViewPart,
+  KnowledgeBaseAttachmentViewRequest,
 } from './domain/entities/knowledge-base';
 export type { KnowledgeBaseRepository } from './domain/ports/out/knowledge-base-repository';
 
@@ -1046,6 +1143,7 @@ export type { BackgroundTaskAgent, ChatAttachment, ContextItem, OpeningDisplay, 
 
 // Interfaces
 export type { CredentialsProvider } from './domain/ports/out/credentials-provider';
+export type { CredentialsFailure, CredentialsFailureCode, CredentialsResult } from './domain/entities/credentials-failure';
 export type { TokenProvider } from './domain/ports/in/token-provider';
 export type { WorkspaceConfigRepo } from './domain/ports/out/workspace-config-repo';
 export type { CertificateAssociationsResult, CertificateAssociation, CertificateAssociationReason } from './domain/ports/out/site-repository';
@@ -1201,6 +1299,12 @@ export type {
   BillingInvoicesInput,
 } from './domain/entities/billing';
 export { WaldeWorkflowRequestError } from './domain/errors/walde-workflow-request-error';
+export type { ChatCallLine, ReconnectVoiceCallInput, StartedVoiceCall, StartVoiceCallInput, VoiceCall, VoiceCallDetail, VoiceCallLine, VoiceCallPreparation, VoiceCallTarget } from './domain/entities/voice-call';
+export { WaldeCallError, WALDE_CALL_ERROR_REASONS, isWaldeCallErrorReason } from './domain/errors/walde-call-error';
+export type { WaldeCallErrorReason } from './domain/errors/walde-call-error';
+export { CallFuture, CallOperationFuture, CallsFuture } from './infra/futures/calls-future';
+export type { VoiceCallsRepository } from './domain/ports/out/voice-calls-repository';
+export { HttpVoiceCallsRepository, CALLS_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-voice-calls-repo';
 export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './domain/errors/walde-billing-error';
 export type { WaldeBillingErrorReason } from './domain/errors/walde-billing-error';
 export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './infra/futures/billing-params';
@@ -1230,7 +1334,35 @@ export type { BillingStandingRepository } from './domain/ports/out/billing-stand
 export { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';
 
 // Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
-export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './domain/entities/open-item';
+export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState, WhatsAppAttentionOpenItem, WhatsAppAttentionReason, StripeAttentionOpenItem } from './domain/entities/open-item';
+
+// The signed-in person's own record — admin.me(); never mediated
+export type { Me, PersonName } from './domain/entities/me';
+export { MeFuture, MeOperationFuture } from './infra/futures/me-future';
+export { WaldeMeError, WALDE_ME_ERROR_CODES, isWaldeMeErrorCode } from './domain/errors/walde-me-error';
+export type { WaldeMeErrorCode } from './domain/errors/walde-me-error';
+export type { MeRepository } from './domain/ports/out/me-repository';
+export { HttpMeRepository, ME_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-me-repo';
+export { OwnAccess } from './domain/entities/own-access';
+
+// The people of the account and what each may do — admin.members() and admin.member({ email }); never mediated
+export { PROJECT_PERMISSIONS, ACCOUNT_PERMISSIONS, PROJECT_ROLES } from './domain/entities/member-permissions';
+export type { ProjectPermission, AccountPermission, ProjectRole } from './domain/entities/member-permissions';
+export type { Member, InvitedMember, MemberInvitation, MemberAccess, MemberAccessInput, AccessLine, AccessLineInput } from './domain/entities/member';
+export { MembersFuture } from './infra/futures/members-future';
+export { MemberFuture, MemberProjectFuture, MemberEveryProjectFuture, MemberAccountFuture, MemberOperationFuture } from './infra/futures/member-future';
+export { WaldeMemberError, WALDE_MEMBER_ERROR_REASONS, isWaldeMemberErrorReason } from './domain/errors/walde-member-error';
+export type { WaldeMemberErrorReason } from './domain/errors/walde-member-error';
+export type { MembersRepository, StatedAccess, StatedAccessLine } from './domain/ports/out/members-repository';
+export { HttpMembersRepository, MEMBERS_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-members-repo';
+
+// The linked accounts — admin.linkedAccounts() and admin.linkedAccount({ channel, accountId }); never mediated
+export type { DefaultAgentSetting, LinkedAccount, LinkedAccountKey, LinkedAccountPolicy, LinkedAccountRouting } from './domain/entities/linked-account';
+export { LinkedAccountFuture, LinkedAccountOperationFuture, LinkedAccountsFuture } from './infra/futures/linked-accounts-future';
+export { WaldeLinkedAccountError, WALDE_LINKED_ACCOUNT_ERROR_REASONS, isWaldeLinkedAccountErrorReason } from './domain/errors/walde-linked-account-error';
+export type { WaldeLinkedAccountErrorReason } from './domain/errors/walde-linked-account-error';
+export type { LinkedAccountsRepository } from './domain/ports/out/linked-accounts-repository';
+export { HttpLinkedAccountsRepository, LINKED_ACCOUNTS_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-linked-accounts-repo';
 
 // The Inbox — admin.inbox() and the pages of admin.chats({ limit, cursor, query }); never mediated
 export type { InboxNote, InboxNoteDetail, InboxNotesPage } from './domain/entities/inbox-note';
@@ -1265,3 +1397,40 @@ export { GitHubFuture, GitHubOperationFuture, GitHubAuthorizationFuture, GitHubI
 export { ProjectGitHubFuture } from './infra/futures/project-github-future';
 export type { GitHubIntegrationRepository } from './domain/ports/out/github-integration-repository';
 export { HttpGitHubRepository, GITHUB_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-github-repo';
+
+// The tenant's own WhatsApp numbers — admin.whatsapp(), project({ id }).whatsapp() and stage({ name }).whatsapp() (spec issues/2026-12-23-whatsapp-connector, spec-01); never mediated
+export type {
+  WhatsAppNumber,
+  WhatsAppNumberState,
+  WhatsAppNumberProblem,
+  WhatsAppNumberQuality,
+  WhatsAppStage,
+  WhatsAppTemplateReview,
+  WhatsAppTemplateStatus,
+  WhatsAppSignup,
+  WhatsAppConnectInput,
+  WhatsAppUseInput,
+} from './domain/entities/whatsapp';
+export { formatPhoneNumber } from './domain/entities/phone-number';
+export { WaldeWhatsAppError, WALDE_WHATSAPP_ERROR_REASONS, isWaldeWhatsAppErrorReason } from './domain/errors/walde-whatsapp-error';
+export type { WaldeWhatsAppErrorReason } from './domain/errors/walde-whatsapp-error';
+export { WhatsAppFuture, WhatsAppNumbersFuture, WhatsAppNumberFuture, WhatsAppNumberTemplatesFuture, WhatsAppOperationFuture, ProjectWhatsAppFuture, StageWhatsAppFuture } from './infra/futures/whatsapp-future';
+export type { WhatsAppRepository } from './domain/ports/out/whatsapp-repository';
+export { HttpWhatsAppRepository, WHATSAPP_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-whatsapp-repo';
+
+// The tenant's own Stripe accounts — admin.stripe(), project({ id }).stripe() and stage({ name }).stripe() (spec issues/2026-12-23-stripe-connector, spec-01); never mediated
+export type {
+  StripeConnection,
+  StripeConnectionMode,
+  StripeConnectionProblem,
+  StripeConnectionState,
+  StripeKeysInput,
+  StripeOverview,
+  StripeStage,
+  StripeUseInput,
+} from './domain/entities/stripe-connection';
+export { WaldeStripeError, WALDE_STRIPE_ERROR_REASONS, isWaldeStripeErrorReason } from './domain/errors/walde-stripe-error';
+export type { WaldeStripeErrorReason } from './domain/errors/walde-stripe-error';
+export { StripeFuture, StripeConnectionsFuture, StripeConnectionFuture, StripeOperationFuture, ProjectStripeFuture, StageStripeFuture } from './infra/futures/stripe-future';
+export type { StripeRepository } from './domain/ports/out/stripe-repository';
+export { HttpStripeRepository, STRIPE_UNSUPPORTED_MESSAGE } from './infra/adapters/repositories/http-stripe-repo';

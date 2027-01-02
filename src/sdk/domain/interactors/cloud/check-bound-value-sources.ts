@@ -1,4 +1,6 @@
+import type { AgentProfileDefinition } from '@/sdk/domain/entities/agent-definition';
 import { stepTaskNameOf } from '@/sdk/domain/entities/agent-task-name';
+import { cloudFileError } from '@/sdk/domain/entities/cloud-class-file';
 import { connectorToolLabelOf } from '@/sdk/domain/entities/connector-naming';
 import type { ConnectorEntry } from '@/sdk/domain/entities/connector-use';
 import { type BoundOperand, boundOperandsOf } from '@/sdk/domain/entities/declared-limit-rules';
@@ -53,6 +55,14 @@ export function warnAboutBoundValueChats({ agents, profiles }: BoundValueChats):
       + 'To let people open the chat, write the value into the limit, or allow the tool in a step.',
     ];
   });
+}
+
+/** Refuses the profile of a user pool whose agent needs a bound value: the message of a pool user starts the chat, and brings none. */
+export function checkBoundValueOfPools({ name, chat }: Pick<AgentProfileDefinition, 'name' | 'chat'>, { filePath, connectors }: { readonly filePath: string; readonly connectors: readonly ConnectorEntry[] }): void {
+  const [value] = chat?.userPools === undefined ? [] : boundValuesOf(connectors);
+  if (value !== undefined) {
+    throw cloudFileError(filePath, `profile "${name}" cannot answer the users of a user pool. ${subjectOf(value)} takes the bound value "${value.operand.name}", which only code can give when it starts the chat.`);
+  }
 }
 
 /** A bound value with the limit it is in. */

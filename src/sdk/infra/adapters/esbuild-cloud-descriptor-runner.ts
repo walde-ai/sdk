@@ -76,6 +76,7 @@ function buildEntrySource(input: {
   agentStepInput: CloudDescriptorRunInput['agentStepInput'];
   feedFilePaths: readonly string[];
   caseCategoriesFilePaths: readonly string[];
+  whatsappTemplateFilePaths: readonly string[];
   workflowFilePaths: readonly string[];
   workflowVersionsFilePaths: readonly string[];
   userPoolFilePaths: readonly string[];
@@ -86,7 +87,7 @@ function buildEntrySource(input: {
   const lines: string[] = [
     `const sdk = require(${quote(input.sdkEntryPath)});`,
     "const fs = require('node:fs');",
-    'const output = { stores: [], charts: [], ledgers: [], files: [], tools: [], skills: [], connectors: [], agents: [], agentProfiles: [], agentSteps: [], feeds: [], workflows: [], caseCategories: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
+    'const output = { stores: [], charts: [], ledgers: [], files: [], tools: [], skills: [], connectors: [], agents: [], agentProfiles: [], agentSteps: [], feeds: [], workflows: [], caseCategories: [], whatsappTemplates: [], userPools: [], tasks: [], taskFiles: {}, userPoolFiles: {}, storeFiles: {}, presetApis: [], presetUserPools: [], failures: [] };',
     'const loadedChartClasses = [];',
     'const loadedTools = [];',
     'const loadedSkills = [];',
@@ -280,7 +281,7 @@ function buildEntrySource(input: {
       'function readAgents() {',
       '  try {',
       `    const projectConnectors = ${projectConnectors};`,
-      '    const read = sdk.readAgentsModule({ files: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, report });',
+      '    const read = sdk.readAgentsModule({ files: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, pushesVoices: true, report });',
       '    output.agents.push(...read.agents);',
       '    output.agentProfiles.push(...read.profiles);',
       '  } catch (error) {',
@@ -313,7 +314,7 @@ function buildEntrySource(input: {
       'function readSteps() {',
       '  try {',
       `    const projectConnectors = ${projectConnectors};`,
-      `    const read = sdk.readStepsModule({ files: stepModules, agentFiles: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, carriesConversations: true, report, agentStepInput: ${agentStepInput} });`,
+      `    const read = sdk.readStepsModule({ files: stepModules, agentFiles: agentModules, projectTools: loadedTools, projectSkills: loadedSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, pushesVoices: true, carriesConversations: true, report, agentStepInput: ${agentStepInput} });`,
       '    output.agentSteps.push(...read.agentSteps);',
       '    loadedSteps.push(...read.classes);',
       // An older SDK of the project has no such steps and answers no list of them.
@@ -495,6 +496,20 @@ function buildEntrySource(input: {
     );
   });
 
+  input.whatsappTemplateFilePaths.forEach((filePath, index): void => {
+    const loader = `loadWhatsAppTemplate${index}`;
+    loaders.push(loader);
+    lines.push(
+      `function ${loader}() {`,
+      '  try {',
+      `    output.whatsappTemplates.push(sdk.readWhatsAppTemplateModule(() => require(${quote(filePath)}), ${quote(filePath)}));`,
+      '  } catch (error) {',
+      `    report(${quote(filePath)}, error);`,
+      '  }',
+      '}',
+    );
+  });
+
   // Workflows load after tasks and steps: the class of a step is one the
   // project's task or step files exported, compared by identity, and so is the
   // class of the case categories. The reader is the project's and may be older
@@ -608,6 +623,7 @@ export const DIRECTORY_READERS: Readonly<Record<UnreadCloudDirectory, string>> =
   connectors: 'readConnectorModule',
   workflows: 'readWorkflowModule',
   cases: 'readCaseCategoriesModule',
+  templates: 'readWhatsAppTemplateModule',
 });
 
 /**
@@ -626,6 +642,7 @@ const DIRECTORY_DECLARATIONS: Partial<Record<UnreadCloudDirectory, readonly { re
   connectors: [{ names: /\bWaldeConnector\b/, declares: 'a connector', kind: 'connectors' }],
   workflows: [{ names: /\bWaldeWorkflow\b/, declares: 'a workflow', kind: 'workflows' }],
   cases: [{ names: /\bWaldeCaseCategories\b/, declares: 'case categories', kind: 'case categories' }],
+  templates: [{ names: /\bWaldeWhatsAppTemplate\b/, declares: 'a WhatsApp template', kind: 'WhatsApp templates' }],
 });
 
 /** The files of each directory an older project SDK may have no reader for. */
@@ -639,6 +656,7 @@ function filesByDirectory(input: CloudDescriptorRunInput): Readonly<Record<Unrea
     connectors: input.connectorFilePaths ?? [],
     workflows: [...(input.workflowFilePaths ?? []), ...(input.workflowVersionsFilePaths ?? [])],
     cases: input.caseCategoriesFilePaths ?? [],
+    templates: input.whatsappTemplateFilePaths ?? [],
   };
 }
 
@@ -711,6 +729,7 @@ function parseOutput(outputPath: string, storesDirectoryPath: string): CloudDesc
     feeds: Array.isArray(candidate.feeds) ? candidate.feeds : [],
     workflows: Array.isArray(candidate.workflows) ? candidate.workflows : [],
     caseCategories: Array.isArray(candidate.caseCategories) ? candidate.caseCategories : [],
+    whatsappTemplates: Array.isArray(candidate.whatsappTemplates) ? candidate.whatsappTemplates : [],
     userPools: candidate.userPools,
     tasks: candidate.tasks,
     taskFiles: candidate.taskFiles as Record<string, string>,
@@ -763,6 +782,7 @@ export class EsbuildCloudDescriptorRunner implements ICloudDescriptorRunner {
         agentStepInput: input.agentStepInput,
         feedFilePaths: unreadDirectories.includes('feeds') ? [] : input.feedFilePaths ?? [],
         caseCategoriesFilePaths: unreadDirectories.includes('cases') ? [] : input.caseCategoriesFilePaths ?? [],
+        whatsappTemplateFilePaths: unreadDirectories.includes('templates') ? [] : input.whatsappTemplateFilePaths ?? [],
         workflowFilePaths: unreadDirectories.includes('workflows') ? [] : input.workflowFilePaths ?? [],
         workflowVersionsFilePaths: unreadDirectories.includes('workflows') ? [] : input.workflowVersionsFilePaths ?? [],
         userPoolFilePaths: input.userPoolFilePaths,

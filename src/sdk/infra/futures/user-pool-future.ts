@@ -32,6 +32,7 @@ export class UserPoolFuture<TPool extends WaldeUserPoolClass> extends Future<
     this.dependencies = {
       engineFactory: params.engineFactory,
       grants: params.grants,
+      openAccounts: params.openAccounts,
     };
     this.definition = params.definition;
   }

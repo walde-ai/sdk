@@ -36,6 +36,7 @@ export function mapRawPoolUserSummary<TPool extends WaldeUserPoolClass>(
     email: raw.email,
     emailVerified: raw.emailVerified,
     name,
+    language: raw.language === undefined ? none() : some(raw.language),
     status: raw.status,
     enabled: raw.enabled,
     attributes,

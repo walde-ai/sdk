@@ -67,7 +67,7 @@ export type WaldeUser<TPool extends WaldeUserPoolParam = DefaultUserPoolName> = 
 /** A Walde user, a person who signs in to the hub, named by email address. */
 export type WaldeUserByEmail = { readonly kind: 'email'; readonly email: string };
 
-/** The Walde user that a field of an agent step's input names. */
+/** The user that a field of an agent step's input names. */
 export type WaldeUserFromInput = { readonly kind: 'input'; readonly field: string };
 
 /** The root user of the site's tenant. */
@@ -82,6 +82,7 @@ export type WaldeRecipient = WaldeUserByEmail | WaldeUserFromInput;
 /**
  * The ways to name a Walde user of the site's own tenant. They answer plain
  * data: whether such a user exists is found out when the person is needed.
+ * Only `fromInput` can also mean a user of one of the site's pools.
  * The type of the same name is somebody else: a signed-in user of one of the
  * site's pools.
  */
@@ -90,7 +91,12 @@ export const WaldeUser = Object.freeze({
   email(email: string): WaldeUserByEmail {
     return Object.freeze({ kind: 'email' as const, email });
   },
-  /** The user in a field of the step's input: an email address, or `{ scope: 'walde', userId }`, the form in which a case names its sender. */
+  /**
+   * The user in a field of the step's input: an email address, or
+   * `{ scope: 'walde', userId }`, the form in which a case names its sender.
+   * An agent that writes on WhatsApp or Telegram takes a user of one of the
+   * site's user pools too, as `{ scope: 'pool', pool, userId }`.
+   */
   fromInput(field: string): WaldeUserFromInput {
     return Object.freeze({ kind: 'input' as const, field });
   },

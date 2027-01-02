@@ -37,7 +37,7 @@ export class CheckAgentBundles {
     if (built === undefined) {
       throw new WaldeSystemError('The push holds no bundle of an agent task', undefined, { taskName });
     }
-    const load = await this.loader.load(built.bundle);
+    const load = await this.loader.load(await built.bundle.read());
     if (load.kind === 'loaded') {
       return null;
     }

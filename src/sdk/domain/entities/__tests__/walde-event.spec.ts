@@ -1,3 +1,4 @@
+import { STRIPE_EVENT_TYPES, stripeEventName } from '../walde-cloud-event';
 import { describe, expect, it } from 'vitest';
 
 import { WaldeValidationError } from '@/sdk/domain/errors';
@@ -7,8 +8,11 @@ import {
   EVENT_DATA_MAX_BYTES,
   EVENT_NAME_MAX_LENGTH,
   EVENT_NAME_PATTERN,
+  PLATFORM_EVENT_NAMES,
   RESERVED_OP_PREFIXES,
   WaldeEvent,
+  definePlatformEvent,
+  isSubscribableEventName,
   isWaldeEventDefinition,
   isWaldeEventName,
   readEventPayload,
@@ -44,6 +48,18 @@ describe('WaldeEvent', () => {
     expect(reservedOpPrefixOf('walde.schedule.tick')).toBe('walde.');
     expect(reservedOpPrefixOf('notification.admin')).toBe('notification.');
     expect(reservedOpPrefixOf('lead.created')).toBeUndefined();
+  });
+
+  it('lets a task subscribe to the events of WhatsApp and of Stripe, and to no other name of the platform', () => {
+    expect(PLATFORM_EVENT_NAMES).toEqual(['walde.whatsapp.message', 'walde.whatsapp.status', ...STRIPE_EVENT_TYPES.map(stripeEventName)]);
+    for (const name of [...PLATFORM_EVENT_NAMES, 'lead.created']) {
+      expect(isSubscribableEventName(name)).toBe(true);
+    }
+    for (const name of ['walde.schedule.tick', 'walde.probe', 'walde.whatsapp', 'walde.whatsapp.message.v2', 'walde.stripe', 'walde.stripe.payout.paid', 'walde.stripe.payment_intent.succeeded', 'notification.admin', 'Lead', 7, undefined]) {
+      expect(isSubscribableEventName(name)).toBe(false);
+    }
+    // They are no application events, so a project neither defines nor publishes them.
+    expect(PLATFORM_EVENT_NAMES.some((name) => isWaldeEventName(name))).toBe(false);
   });
 
   it('tells a definition from a hand-written literal by its brand', () => {
@@ -112,6 +128,14 @@ describe('WaldeEvent.define', () => {
     expect(() => WaldeEvent.define({ name: 'lead.created', payload: undefined as unknown as typeof schema })).toThrowError(
       'The event "lead.created" declares no payload schema; pass the schema of its payload as `payload`, as a zod schema.',
     );
+  });
+
+  it('refuses the events a task may subscribe to as well, which the platform defines', () => {
+    for (const name of PLATFORM_EVENT_NAMES) {
+      expect(() => WaldeEvent.define({ name, payload: schema })).toThrowError(`The event name "${name}" is reserved to the platform`);
+      expect(definePlatformEvent({ name, payload: schema }).name).toBe(name);
+    }
+    expect(() => definePlatformEvent({ name: 'walde.probe', payload: schema })).toThrowError(WaldeValidationError);
   });
 
   it('is a value the entry points export, beside its type-level companion', () => {

@@ -30,15 +30,27 @@ export interface AppSyncFeedPublisherDependencies {
   readonly logger: ITaskLogger;
 }
 
-/** What one attempt found: accepted, or a failure and the pauses before the attempts that may help, none for a final one. */
+/**
+ * What one attempt found: accepted, or a failure with the HTTP status, null
+ * without an answer, and the pauses before the attempts that may help, none
+ * for a final one.
+ */
 type AttemptOutcome =
   | { readonly kind: 'accepted' }
-  | { readonly kind: 'failed'; readonly reason: WaldeFeedPublishErrorReason; readonly retryDelaysMs: readonly number[]; readonly detail: string; readonly cause: Error | undefined };
+  | { readonly kind: 'failed'; readonly reason: WaldeFeedPublishErrorReason; readonly retryDelaysMs: readonly number[]; readonly status: number | null; readonly detail: string; readonly cause: Error | undefined };
 
 const NO_RETRY: readonly number[] = Object.freeze([]);
 
-function failed(reason: WaldeFeedPublishErrorReason, retryDelaysMs: readonly number[], detail: string, cause?: Error): AttemptOutcome {
-  return { kind: 'failed', reason, retryDelaysMs, detail, cause };
+/**
+ * AWS can refuse a right for a while after the policy that gives it. The
+ * deploy waits for that before the new code runs, so a 403 here is a delay
+ * longer than its wait, or a right that is missing. It is not tried again:
+ * the pauses would have to outlast a minute, with a caller waiting.
+ */
+const NOT_ALLOWED_DETAIL = 'AWS does not let this task publish to the feed (HTTP 403). A right that a push has just added can take a few minutes to work';
+
+function failed(reason: WaldeFeedPublishErrorReason, retryDelaysMs: readonly number[], status: number | null, detail: string, cause?: Error): AttemptOutcome {
+  return { kind: 'failed', reason, retryDelaysMs, status, detail, cause };
 }
 
 /** The first refusal in the `failed` list of a 200 answer, which AppSync uses for an event it did not take. */
@@ -86,7 +98,7 @@ export class AppSyncFeedPublisher implements IFeedPublisher {
   private async attempt(publication: FeedPublication): Promise<AttemptOutcome> {
     const { host, signer, now } = this.dependencies;
     if (host === undefined || host === '') {
-      return failed('unavailable', NO_RETRY, 'WALDE_FEEDS_HOST is not set; the deploy sets it for a site with feeds');
+      return failed('unavailable', NO_RETRY, null, 'WALDE_FEEDS_HOST is not set; the deploy sets it for a site with feeds');
     }
     const body = JSON.stringify({
       channel: feedChannelPath({ feed: publication.feed, generation: feedGenerationAt(now().getTime()), params: publication.params }),
@@ -103,31 +115,31 @@ export class AppSyncFeedPublisher implements IFeedPublisher {
       return this.read(response.status, await response.text());
     } catch (error) {
       const cause = error instanceof Error ? error : new Error(String(error));
-      return failed('unavailable', FEED_PUBLISH_RETRY_DELAYS_MS, cause.message, cause);
+      return failed('unavailable', FEED_PUBLISH_RETRY_DELAYS_MS, null, cause.message, cause);
     }
   }
 
   private read(status: number, body: string): AttemptOutcome {
     if (status >= 200 && status < 300) {
       const refusal = refusedEvent(body);
-      return refusal === null ? { kind: 'accepted' } : failed('refused', NO_RETRY, refusal);
+      return refusal === null ? { kind: 'accepted' } : failed('refused', NO_RETRY, status, refusal);
     }
     if (status === 403) {
-      return failed('refused', NO_RETRY, 'HTTP 403');
+      return failed('refused', NO_RETRY, status, NOT_ALLOWED_DETAIL);
     }
     if (status === 429) {
-      return failed('throttled', FEED_PUBLISH_RETRY_DELAYS_MS, 'HTTP 429');
+      return failed('throttled', FEED_PUBLISH_RETRY_DELAYS_MS, status, 'HTTP 429');
     }
     // A 401 is a feed, and a 404 a site, that AppSync does not serve yet.
     if (status === 401 || status === 404) {
-      return failed('unavailable', FEED_NOT_SERVED_RETRY_DELAYS_MS, `HTTP ${status}`);
+      return failed('unavailable', FEED_NOT_SERVED_RETRY_DELAYS_MS, status, `HTTP ${status}`);
     }
-    return failed('unavailable', status >= 500 ? FEED_PUBLISH_RETRY_DELAYS_MS : NO_RETRY, `HTTP ${status}`);
+    return failed('unavailable', status >= 500 ? FEED_PUBLISH_RETRY_DELAYS_MS : NO_RETRY, status, `HTTP ${status}`);
   }
 
   private report(publication: FeedPublication, outcome: Extract<AttemptOutcome, { kind: 'failed' }>, attempts: number): WaldeFeedPublishError {
     const { feed, envelope } = publication;
-    this.dependencies.logger.warn('feed.publish.failed', { feed, reason: outcome.reason, attempts, messageId: envelope.id });
+    this.dependencies.logger.warn('feed.publish.failed', { feed, reason: outcome.reason, status: outcome.status, attempts, messageId: envelope.id });
     return new WaldeFeedPublishError(
       outcome.reason,
       `The message to the feed "${feed}" was not accepted after ${attempts} ${attempts === 1 ? 'attempt' : 'attempts'}: ${outcome.detail}.`,

@@ -42,6 +42,11 @@ function modelNeedsOf({ modelNeeds }: Pick<CloudAgentDescriptor, 'modelNeeds'>):
   return modelNeeds === undefined ? {} : { modelNeeds };
 }
 
+/** The member of a task's source that says how the agent sounds; none for a profile that declares no voice, whose entry stays as it was. */
+function voiceOf({ voice }: Pick<CloudAgentProfileDescriptor, 'voice'>): Pick<CloudAgentProfileDescriptor, 'voice'> {
+  return voice === undefined ? {} : { voice };
+}
+
 function skillsOf(agent: CloudAgentDescriptor, skills: CloudDescriptor['skills']): BundleAgentInput['skills'] {
   return agent.skills.map((skillName) => {
     const { name, className, filePath, description, text } = required(skills.find((skill) => skill.name === skillName), `the skill "${skillName}"`);
@@ -61,7 +66,7 @@ function taskOf(profile: CloudAgentProfileDescriptor, descriptor: AgentsOfDescri
   return {
     agent,
     common: { kind: AGENT_TASK_KIND, triggers: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, environment: [], runtime: profile.runtime },
-    source: { agent: agent.name, profile: profile.name, model: profile.model },
+    source: { agent: agent.name, profile: profile.name, model: profile.model, ...voiceOf(profile) },
     bundle: {
       agent: { name: agent.name, className: agent.className, filePath: agent.filePath, connectors: agent.connectors },
       profile: { name: profile.name, className: profile.className, filePath: profile.filePath },

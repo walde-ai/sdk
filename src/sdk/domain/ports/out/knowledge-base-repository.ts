@@ -8,6 +8,8 @@ import {
   KnowledgeBaseAttachmentUpload,
   KnowledgeBaseAttachmentDownload,
   KnowledgeBaseAttachmentSplit,
+  KnowledgeBaseAttachmentView,
+  KnowledgeBaseAttachmentViewRequest,
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
@@ -82,4 +84,13 @@ export interface KnowledgeBaseRepository {
    * already stored under `{refKey}.views/{viewKey}/`).
    */
   splitChatAttachment(projectId: string, params: { chatId: string; refKey: string; tileSide: number; overlapPercent: number }): Promise<KnowledgeBaseAttachmentSplit>;
+
+  /**
+   * Shows a durable chat attachment as a model can read it: a Word document
+   * and an Excel workbook as text, and an iPhone photo as an image. Null when
+   * the platform opens no file of this format, and for an API that knows no
+   * views. Resolves with the `POST /v1/projects/{id}/attachments/split`
+   * endpoint of the API.
+   */
+  viewChatAttachment(projectId: string, request: KnowledgeBaseAttachmentViewRequest): Promise<KnowledgeBaseAttachmentView | null>;
 }

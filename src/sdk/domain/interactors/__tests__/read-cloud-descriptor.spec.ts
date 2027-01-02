@@ -687,6 +687,22 @@ describe('ReadCloudDescriptor case categories', () => {
   });
 });
 
+describe('ReadCloudDescriptor WhatsApp templates', () => {
+  it('sorts them by name, and has none when the runner predates them', async () => {
+    const template = (name: string) => ({ name, category: 'UTILITY', variables: [], bodies: [{ language: 'en', body: 'Ready.' }] });
+    const runner = new CapturingRunner({ ...outputWith([]), whatsappTemplates: [template('order-ready'), template('booking')] });
+
+    expect((await new ReadCloudDescriptor(runner).execute(INPUT)).whatsappTemplates.map(({ name }) => name)).toEqual(['booking', 'order-ready']);
+    expect((await new ReadCloudDescriptor(new CapturingRunner(outputWith([]))).execute(INPUT)).whatsappTemplates).toEqual([]);
+  });
+
+  it('warns of a templates directory that the SDK of the project cannot read', async () => {
+    const { warnings } = await new ReadCloudDescriptor(new CapturingRunner({ ...outputWith([]), unreadDirectories: ['templates'] })).execute(INPUT);
+
+    expect(warnings).toContain('dev/cloud/src/templates was not read: the @walde.ai/sdk installed in dev/cloud does not support WhatsApp templates. If this folder declares WhatsApp templates, update the package and push again.');
+  });
+});
+
 describe('ReadCloudDescriptor workflows', () => {
   const WORKFLOWS = '/shop/dev/cloud/src/workflows';
   const ALWAYS = { kind: 'recorded', node: { kind: 'always' } } as const;

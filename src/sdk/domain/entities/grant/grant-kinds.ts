@@ -2,6 +2,10 @@ import { STORE_GRANT_KIND } from '../store-grant';
 import { CASE_GRANT_KIND } from './case-grant';
 import { CHART_GRANT_KIND } from './chart-grant';
 import { LEDGER_GRANT_KIND } from './ledger-grant';
+import { STRIPE_GRANT_KIND } from './stripe-grant';
+import { WALDE_STAFF_GRANT_KIND } from './walde-staff-grant';
+import { WALDE_USAGE_GRANT_KIND } from './walde-usage-grant';
+import { WHATSAPP_GRANT_KIND } from './whatsapp-grant';
 import { FILES_GRANT_KIND } from '../files-grant';
 import { FEED_GRANT_KIND } from '../feed-grant';
 import {
@@ -34,6 +38,8 @@ export interface WaldeGrantKind {
   readonly noun: string;
   /** Optional mapping from wire capability name to fluent builder method name. */
   readonly capabilityMethod?: (capability: string) => string;
+  /** The class that a project calls `grant()` on, when that is not the resource itself. */
+  readonly grantedBy?: string;
 }
 
 /**
@@ -60,6 +66,10 @@ export const GRANT_KINDS: readonly WaldeGrantKind[] = Object.freeze([
   FILES_GRANT_KIND,
   FEED_GRANT_KIND,
   CASE_GRANT_KIND,
+  WHATSAPP_GRANT_KIND,
+  STRIPE_GRANT_KIND,
+  WALDE_STAFF_GRANT_KIND,
+  WALDE_USAGE_GRANT_KIND,
 ]);
 
 /**

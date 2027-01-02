@@ -162,7 +162,7 @@ export class FindUndeclaredEnvironmentReads {
             if (!declaredElsewhere || ownNames.has(read.name)) {
               continue;
             }
-            bundleText ??= Buffer.from(bundle.bundle).toString('utf8');
+            bundleText ??= Buffer.from(await bundle.bundle.read()).toString('utf8');
             if (!bundleText.includes(read.name)) {
               continue;
             }

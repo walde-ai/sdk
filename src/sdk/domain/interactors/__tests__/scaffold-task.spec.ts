@@ -362,12 +362,64 @@ describe('ScaffoldTask: an event trigger', () => {
     expect(exists('dev/cloud/src/tasks')).toBe(false);
   });
 
+  it('subscribes to an event of the platform through the definition of the SDK, and writes no definition file', async () => {
+    for (const { name, stem, eventName, definition, payload } of [
+      { name: 'AnswerCustomer', stem: 'answer-customer', eventName: 'walde.whatsapp.message', definition: 'WaldeWhatsApp.Message', payload: 'WaldeWhatsAppCustomerMessage' },
+      { name: 'ReadStatus', stem: 'read-status', eventName: 'walde.whatsapp.status', definition: 'WaldeWhatsApp.Status', payload: 'WaldeWhatsAppMessageStatus' },
+    ]) {
+      const result = await new ScaffoldTask(repo).execute({ name, kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-whatsapp', eventName } });
+
+      expect(result.unwrap().trigger).toEqual({ kind: 'event', id: 'on-whatsapp', description: eventName, eventName });
+      const task = read(`dev/cloud/src/tasks/${stem}.ts`);
+      expect(task).toContain("import { WaldeTask, WaldeTrigger, WaldeWhatsApp } from '@walde.ai/sdk';");
+      expect(task).toContain(`import type { EventTriggerSource, ${payload} } from '@walde.ai/sdk';`);
+      expect(task).toContain(`export class ${name} extends WaldeTask<${payload}, void, EventTriggerSource<${payload}>> {`);
+      expect(task).toContain(`readonly inputSchema = ${definition}.payload;`);
+      expect(task).toContain(`WaldeTrigger.event('on-whatsapp', ${definition}),`);
+      expect(read('dev/cloud/src/tasks/index.ts')).toContain(`export { ${name} } from './${stem}';`);
+    }
+    expect(exists('dev/cloud/src/contracts')).toBe(false);
+    const answering = read('dev/cloud/src/tasks/answer-customer.ts');
+    expect(answering).toContain('readonly permissions = [WaldeWhatsApp.grant().send()] as const;');
+    expect(answering).toContain('// Under `walde dev`: walde whatsapp receive "Hello" --from +393335550123');
+    expect(answering).toContain('await whatsapp.to(message.customer.id).text(answer).resolve();');
+  });
+
+  it('subscribes to an event of Stripe by the type that Stripe gives it', async () => {
+    const eventName = 'walde.stripe.payment-intent.payment-failed';
+    (await new ScaffoldTask(repo).execute({ name: 'TellTheShop', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-failure', eventName } })).unwrap();
+
+    const task = read('dev/cloud/src/tasks/tell-the-shop.ts');
+    expect(task).toContain("import { WaldeStripe, WaldeTask, WaldeTrigger } from '@walde.ai/sdk';");
+    expect(task).toContain("import type { EventTriggerSource, WaldeStripeEvent } from '@walde.ai/sdk';");
+    expect(task).toContain("readonly inputSchema = WaldeStripe.event('payment_intent.payment_failed').payload;");
+    expect(task).toContain("WaldeTrigger.event('on-failure', WaldeStripe.event('payment_intent.payment_failed')),");
+    expect(exists('dev/cloud/src/contracts')).toBe(false);
+  });
+
+  it('writes a task that reads a paid checkout with the client of Stripe', async () => {
+    const eventName = 'walde.stripe.checkout.session.completed';
+    const { trigger } = (await new ScaffoldTask(repo).execute({ name: 'FulfilOrder', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-paid', eventName } })).unwrap();
+    expect(trigger).toEqual({ kind: 'event', id: 'on-paid', description: eventName, eventName });
+
+    const task = read('dev/cloud/src/tasks/fulfil-order.ts');
+    expect(task).toContain("import Stripe from 'stripe';");
+    expect(task).toContain("const Paid = WaldeStripe.event('checkout.session.completed');");
+    expect(task).toContain('readonly inputSchema = Paid.payload;');
+    expect(task).toContain("WaldeTrigger.event('on-paid', Paid),");
+    expect(task).toContain('readonly permissions = [WaldeStripe.grant().read()] as const;');
+    expect(task).toContain('checkout.sessions.retrieve(event.objectId');
+    expect(exists('dev/cloud/src/contracts')).toBe(false);
+  });
+
   it('refuses a malformed event name and one of a namespace reserved to the platform, before touching the disk', async () => {
     const malformed = await new ScaffoldTask(repo).execute({ name: 'OnLead', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-lead', eventName: 'Lead.Created' } });
     expect(malformed.unwrapErr()).toContain('--event must be an event name matching ^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*$ and at most 64 characters; received "Lead.Created".');
 
     const reserved = await new ScaffoldTask(repo).execute({ name: 'OnLead', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-lead', eventName: 'notification.admin' } });
     expect(reserved.unwrapErr()).toBe('walde task create --event "notification.admin" names an event of the "notification." namespace, which belongs to the platform.');
+    const ofPlatform = await new ScaffoldTask(repo).execute({ name: 'OnLead', kind: 'task', targetPath: workspaceDir, trigger: { kind: 'event', id: 'on-lead', eventName: 'walde.whatsapp.other' } });
+    expect(ofPlatform.unwrapErr()).toContain('names an event of the "walde." namespace, which belongs to the platform.');
     expect(exists('dev')).toBe(false);
   });
 });

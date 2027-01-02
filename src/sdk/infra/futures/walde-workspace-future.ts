@@ -29,12 +29,14 @@ import { FileStoresWorkspaceFuture, FilesWorkspaceFuture } from './files-workspa
 import type { FileStoresWorkspaceParams, FilesWorkspaceParams } from './files-workspace-future';
 import { ScaffoldTool } from '@/sdk/domain/interactors/workspace/scaffold-tool';
 import { ScaffoldSkill } from '@/sdk/domain/interactors/workspace/scaffold-skill';
+import { ScaffoldWhatsAppTemplate } from '@/sdk/domain/interactors/workspace/scaffold-whatsapp-template';
 import { CheckAgents } from '@/sdk/domain/interactors/workspace/check-agents';
 import { ScaffoldAgent } from '@/sdk/domain/interactors/workspace/scaffold-agent';
 import { ScaffoldAgentProfile } from '@/sdk/domain/interactors/workspace/scaffold-agent-profile';
 import { AgentProfileWorkspaceFuture, type AgentProfileWorkspaceParams, AgentWorkspaceFuture, type AgentWorkspaceParams } from './agent-workspace-future';
 import { AgentsWorkspaceFuture, type AgentsWorkspaceParams } from './agents-workspace-future';
 import { SkillWorkspaceFuture, type SkillWorkspaceParams } from './skill-workspace-future';
+import { WhatsAppTemplateWorkspaceFuture, type WhatsAppTemplateWorkspaceParams } from './whatsapp-template-workspace-future';
 import { ToolWorkspaceFuture, type ToolWorkspaceParams } from './tool-workspace-future';
 import { FindLegacyStoreAccess } from '@/sdk/domain/interactors/workspace/find-legacy-store-access';
 import type { ICloudDescriptorRunner } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
@@ -43,6 +45,7 @@ import {
   CLOUD_DESCRIPTOR_TIMEOUT_MS,
   EsbuildCloudDescriptorRunner,
 } from '@/sdk/infra/adapters/esbuild-cloud-descriptor-runner';
+import { BuiltUiCheckFuture, type BuiltUiCheckParams } from './built-ui-check-future';
 import { CloudWorkspaceFuture, type CloudWorkspaceParams } from './cloud-workspace-future';
 import { StoreWorkspaceFuture, type StoreWorkspaceParams } from './store-workspace-future';
 import {
@@ -59,6 +62,7 @@ import {
 } from './user-pools-workspace-future';
 import { LocalTriggersFuture, type LocalTriggersParams } from './local-triggers-future';
 import { LocalEventsFuture, type LocalEventsParams } from './local-events-future';
+import { LocalWhatsAppFuture, type LocalWhatsAppParams } from './local-whatsapp-future';
 import { LocalToolsFuture, type LocalToolsParams } from './local-tools-future';
 import { LocalFeedsFuture, type LocalFeedsParams } from './local-feeds-future';
 import { LocalTasksFuture, type LocalTasksParams } from './local-tasks-future';
@@ -66,6 +70,7 @@ import { LOCAL_DEV_SERVER_PORT, LocalTriggerHttpClient } from '@/sdk/infra/adapt
 import { LocalWorkflowsHttpClient } from '@/sdk/infra/adapters/local-workflows-http-client';
 import { LocalWorkflowsFuture, type LocalWorkflowsParams } from './local-workflows-future';
 import { LocalEventsHttpClient } from '@/sdk/infra/adapters/local-events-http-client';
+import { LocalWhatsAppHttpClient } from '@/sdk/infra/adapters/local-whatsapp-http-client';
 import { LocalToolsHttpClient } from '@/sdk/infra/adapters/local-tools-http-client';
 import { LocalFeedHttpClient } from '@/sdk/infra/adapters/local-feed-http-client';
 
@@ -113,6 +118,7 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   private readonly syncCaseCategoriesRegistryInteractor: SyncCaseCategoriesRegistry;
   private readonly scaffoldToolInteractor: ScaffoldTool;
   private readonly scaffoldSkillInteractor: ScaffoldSkill;
+  private readonly scaffoldWhatsAppTemplateInteractor: ScaffoldWhatsAppTemplate;
   private readonly scaffoldAgentInteractor: ScaffoldAgent;
   private readonly scaffoldAgentProfileInteractor: ScaffoldAgentProfile;
   private readonly checkAgentsInteractor: CheckAgents;
@@ -145,6 +151,7 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
     this.readPresetUserPoolsInteractor = new ReadPresetUserPools(scaffoldingRepo, this.descriptorRunner);
     this.scaffoldToolInteractor = new ScaffoldTool(scaffoldingRepo);
     this.scaffoldSkillInteractor = new ScaffoldSkill(scaffoldingRepo);
+    this.scaffoldWhatsAppTemplateInteractor = new ScaffoldWhatsAppTemplate(scaffoldingRepo);
     this.scaffoldAgentInteractor = new ScaffoldAgent(scaffoldingRepo);
     this.scaffoldAgentProfileInteractor = new ScaffoldAgentProfile(scaffoldingRepo);
     this.checkAgentsInteractor = new CheckAgents(scaffoldingRepo, this.descriptorRunner);
@@ -153,6 +160,15 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
 
   scaffoldProject(params: ScaffoldProjectParams): ScaffoldProjectFuture {
     return new ScaffoldProjectFuture(this.scaffoldProjectWorkspace, params);
+  }
+
+  /**
+   * Checks a built UI folder before a push: it errs for a folder that
+   * `uploadUiFromFolder` would refuse, and tells whether the folder looks like
+   * a source folder, all of which would become public.
+   */
+  checkBuiltUi(params: BuiltUiCheckParams): BuiltUiCheckFuture {
+    return new BuiltUiCheckFuture(params);
   }
 
   /**
@@ -237,6 +253,14 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
   }
 
   /**
+   * A WhatsApp template to scaffold: `whatsappTemplate({ name, path }).scaffold().resolve()`
+   * writes `dev/cloud/src/templates/<name>.ts`, whose text is still to be written.
+   */
+  whatsappTemplate(params: WhatsAppTemplateWorkspaceParams): WhatsAppTemplateWorkspaceFuture {
+    return new WhatsAppTemplateWorkspaceFuture(this.scaffoldWhatsAppTemplateInteractor, params);
+  }
+
+  /**
    * An agent to scaffold: `agent({ name, path }).scaffold().resolve()` writes
    * `dev/cloud/src/agents/<name>.ts` with an agent the push accepts.
    */
@@ -308,7 +332,7 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
    * `dev/cloud/.walde/user-pools/<name>/`, used by `walde user ... --local`.
    */
   localUserPool(params: LocalUserPoolWorkspaceParams): LocalUserPoolFuture {
-    return new LocalUserPoolFuture(params, this.descriptorRunner);
+    return new LocalUserPoolFuture(params, this.descriptorRunner, this.checkAgentsInteractor);
   }
 
   /**
@@ -346,6 +370,16 @@ export class WaldeWorkspaceFuture extends Future<WaldeWorkspaceFuture, never> {
       { port },
       new LocalEventsHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }),
     );
+  }
+
+  /**
+   * WhatsApp of the running `walde dev`:
+   * `localWhatsApp({ port }).receive(message).resolve()` delivers a message of
+   * a customer to the tasks that receive them, used by `walde whatsapp receive`.
+   */
+  localWhatsApp(params: LocalWhatsAppParams): LocalWhatsAppFuture {
+    const port = params.port ?? LOCAL_DEV_SERVER_PORT;
+    return new LocalWhatsAppFuture({ port }, new LocalWhatsAppHttpClient({ baseUrl: `http://127.0.0.1:${port}`, fetchImpl: fetch }));
   }
 
   /**

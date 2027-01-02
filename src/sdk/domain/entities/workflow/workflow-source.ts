@@ -108,7 +108,8 @@ export interface WorkflowHumanStepSource extends WorkflowClassStepSource {
 export interface WorkflowHuman {
   /** The JSON Schema of the output on its input side, by which the platform checks what `reply` makes of a reply. */
   readonly outputSchema: JsonSchemaDocument;
-  readonly channels: readonly ['whatsapp'];
+  /** Where the person can be asked. */
+  readonly channels: readonly 'whatsapp'[];
   /** In the order of the buttons. Empty when the person answers in their own words. */
   readonly choices: readonly WorkflowChoice[];
   /** What fills each field of the output. */

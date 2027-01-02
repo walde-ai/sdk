@@ -93,6 +93,7 @@ describe('HttpStepCaseFiles.upload', () => {
   it.each([
     [400, 'invalid-file'],
     [409, 'too-many-files'],
+    [409, 'upload-limit'],
     [409, 'step-ended'],
   ])('answers the refusal %i case/%s of the platform as it is, at once', async (code, reason) => {
     const { files, calls } = filesOver([json(code, { message: `case/${reason}: The sentence.` })]);

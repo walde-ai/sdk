@@ -3,6 +3,7 @@ import { createHash, randomInt } from 'crypto';
 import { type Option, type Result, err, none, ok, some } from '@/std';
 import { SrpVerifierFactory } from '@/sdk/domain/entities/auth/srp-verifier-factory';
 import { mapCognitoUserStatus } from '@/sdk/domain/entities/pool-user';
+import { USER_LANGUAGE_ATTRIBUTE, userLanguageOf } from '@/sdk/domain/entities/user-language';
 import {
   userPoolUsername,
   type WaldeUserPoolPasswordPolicy,
@@ -154,6 +155,7 @@ function recordToRawSummary(record: LocalUserPoolUserRecord): RawPoolUserSummary
     email: record.attributes.email ?? record.username,
     emailVerified: record.attributes.email_verified === 'true',
     name: record.attributes.name,
+    language: userLanguageOf(record.attributes[USER_LANGUAGE_ATTRIBUTE]),
     status: mapCognitoUserStatus(record.status),
     enabled: record.enabled,
     attributes: customAttributes,
@@ -305,6 +307,9 @@ export class LocalFileUserPoolAdminEngine implements IUserPoolAdminEngine {
       if (input.name !== undefined) {
         storedAttributes['name'] = input.name;
       }
+      if (input.language !== undefined) {
+        storedAttributes[USER_LANGUAGE_ATTRIBUTE] = input.language;
+      }
       for (const [attrName, attrValue] of Object.entries(input.attributes)) {
         storedAttributes[`${USER_POOL_COGNITO_ATTRIBUTE_PREFIX}${attrName}`] = attrValue;
       }
@@ -342,6 +347,9 @@ export class LocalFileUserPoolAdminEngine implements IUserPoolAdminEngine {
       const nextAttributes: Record<string, string> = { ...found.value.attributes };
       if (input.name !== undefined) {
         nextAttributes['name'] = input.name;
+      }
+      if (input.language !== undefined) {
+        nextAttributes[USER_LANGUAGE_ATTRIBUTE] = input.language;
       }
       for (const [attrName, attrValue] of Object.entries(input.attributes)) {
         nextAttributes[`${USER_POOL_COGNITO_ATTRIBUTE_PREFIX}${attrName}`] = attrValue;

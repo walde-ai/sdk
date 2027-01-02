@@ -23,7 +23,7 @@ export interface IWaldeWSSession {
     /**
      * The values that the limits of the agent's connectors take, by name.
      * They come from your code, never from what a person or a model wrote, and
-     * only a root user of the tenant may give any. Absent means none.
+     * only a member with `siteAgent:setValues` may give any. Absent means none.
      */
     boundValues?: Readonly<Record<string, unknown>>;
     /**

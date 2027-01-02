@@ -259,6 +259,37 @@ export class SubmitLead extends WaldeApi<{ email: string }, { published: boolean
     expect(fs.existsSync(path.join(root, 'ran'))).toBe(false);
   });
 
+  it('delivers a message of a WhatsApp customer to the task that subscribes to it, and refuses one with a member missing', async () => {
+    write('tasks/answer-customer.ts', `
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { WaldeTask, WaldeTrigger, WaldeWhatsApp } from '${SDK_ENTRY}';
+import type { EventTriggerSource, WaldeWhatsAppCustomerMessage } from '${SDK_ENTRY}';
+
+export class AnswerCustomer extends WaldeTask<WaldeWhatsAppCustomerMessage, void, EventTriggerSource<WaldeWhatsAppCustomerMessage>> {
+  readonly inputSchema = WaldeWhatsApp.Message.payload;
+  readonly triggers = [WaldeTrigger.event('on-whatsapp', WaldeWhatsApp.Message)];
+
+  async handler({ text, transcription }: WaldeWhatsAppCustomerMessage): Promise<void> {
+    fs.mkdirSync('${path.join(root, 'ran')}', { recursive: true });
+    fs.writeFileSync('${path.join(root, 'ran/answer-customer.json')}', JSON.stringify({ text, transcription, trigger: this.context.event.source.triggerId }));
+  }
+}`);
+    await start().start();
+    const message = {
+      messageId: 'wamid.A', sentAt: '2026-12-23T09:14:02Z', number: { identifier: 'default', phoneNumber: '+390230561180' },
+      customer: { id: 'IT.1', phoneNumber: '', name: 'Giulia' }, type: 'audio', text: 'Vorrei due pani',
+      media: { id: 'm-1', mimeType: 'audio/ogg', fileName: '' }, button: null, quotedMessageId: '', transcription: { status: 'ready' },
+    };
+
+    const delivered = await emit('walde.whatsapp.message', JSON.stringify(message));
+    expect(delivered).toMatchObject({ status: 200, document: { delivered: [{ task: 'answer-customer', triggerId: 'on-whatsapp', outcome: { kind: 'succeeded' } }] } });
+    expect(JSON.parse(fs.readFileSync(path.join(root, 'ran/answer-customer.json'), 'utf8'))).toEqual({ text: 'Vorrei due pani', transcription: { status: 'ready' }, trigger: 'on-whatsapp' });
+
+    const refused = await emit('walde.whatsapp.message', JSON.stringify({ ...message, customer: undefined }));
+    expect(refused).toMatchObject({ document: { delivered: [{ task: 'answer-customer', outcome: { kind: 'rejected' } }] } });
+  });
+
   it('runs an event trigger from the trigger route with the body as the event payload, and refuses a delivery without one', async () => {
     await start().start();
 

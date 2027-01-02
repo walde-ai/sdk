@@ -4,8 +4,8 @@ import { WaldeUserError } from './walde-user-error';
  * Why a billing request was refused (spec issues/2026-12-19-stripe-billing):
  * the `billing/<reason>` codes of the customer billing routes without their
  * prefix, spec-01's billing details codes, and `forbidden` for a caller that
- * lacks `home.billing.read` or `home.billing.manage` (only account owners
- * manage billing). Spec-03 adds the four `auto-top-up-*` reasons; spec-04
+ * lacks `home.billing.read` or `home.billing.manage` or the
+ * permission behind it. Spec-03 adds the four `auto-top-up-*` reasons; spec-04
  * adds `nothing-overdue`, `due-changed` (with `dueEurcent` in its details),
  * `settle-in-progress`, and `account-closing`.
  */

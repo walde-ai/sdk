@@ -13,6 +13,10 @@ import type { WaldeFeedClass } from '@/sdk/domain/entities/feed';
 import type { WaldeFeedOperations } from '@/sdk/domain/ports/in/feed-operations';
 import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
 import type { WaldeCloudCaseOperations, WaldeCloudCasesOperations } from '@/sdk/domain/ports/in/cloud-case-operations';
+import type { WaldeCloudStripeAccountOperations, WaldeStripeClass } from '@/sdk/domain/ports/in/cloud-stripe-operations';
+import type { WaldeCloudStaffOperations } from '@/sdk/domain/ports/in/cloud-walde-staff-operations';
+import type { WaldeCloudUsageOperations } from '@/sdk/domain/ports/in/cloud-usage-operations';
+import type { WaldeCloudWhatsAppOperations, WhatsAppNumberParams } from '@/sdk/domain/ports/in/cloud-whatsapp-operations';
 
 /**
  * Runtime handler client returned behind `WaldeApi.cloud()`.
@@ -26,6 +30,11 @@ export interface IWaldeHandlerCloud {
   feed<TFeedClass extends WaldeFeedClass>(feedClass: TFeedClass, params?: unknown): WaldeFeedOperations<InstanceType<TFeedClass>>;
   cases(): WaldeCloudCasesOperations;
   case(address: CaseParams): WaldeCloudCaseOperations;
+  whatsapp(params?: WhatsAppNumberParams): WaldeCloudWhatsAppOperations;
+  stripe<TClient>(stripeClass: WaldeStripeClass<TClient>): TClient;
+  stripeAccount(): WaldeCloudStripeAccountOperations;
+  waldeStaff(): WaldeCloudStaffOperations;
+  usage(): WaldeCloudUsageOperations;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     poolClass: TPoolClass,
   ): WaldeUserPoolOperations<TPoolClass>;

@@ -5,7 +5,7 @@ import {
 } from '@aws-sdk/client-cognito-identity-provider';
 import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provider';
 import { Credentials } from '@/sdk/domain/entities';
-import { WaldeUnexpectedError, WaldeAuthenticationError, WaldeError, WaldeNetworkError } from '@/sdk/domain/errors';
+import { WaldeCredentialsError, WaldeUnexpectedError, WaldeError, WaldeNetworkError } from '@/sdk/domain/errors';
 
 /** The AWS SDK puts the HTTP status on every error of a request that got an answer. */
 function gotAnswer(error: Error): boolean {
@@ -16,7 +16,7 @@ function gotAnswer(error: Error): boolean {
 function toRefreshError(thrown: unknown): WaldeError {
   const error = thrown instanceof Error ? thrown : new Error(String(thrown));
   if (error.name === 'NotAuthorizedException') {
-    return new WaldeAuthenticationError('Refresh token has expired');
+    return new WaldeCredentialsError('refresh-token-refused', 'Refresh token has expired');
   }
   const message = `Failed to refresh tokens: ${error.message}`;
   return gotAnswer(error) ? new WaldeUnexpectedError(message, error) : new WaldeNetworkError(message, error);

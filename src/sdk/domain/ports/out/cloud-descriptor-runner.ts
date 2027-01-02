@@ -1,6 +1,7 @@
 import type { AgentChatDefinition } from '@/sdk/domain/entities/agent-definition';
 import type { AgentStepDefinition } from '@/sdk/domain/entities/agent-step-definition';
 import type { AGENT_TASK_KIND } from '@/sdk/domain/entities/agent-task-name';
+import type { WaldeAgentVoice } from '@/sdk/domain/entities/agent-voice';
 import type { AgentToolSource, ComposedAgentNote } from '@/sdk/domain/entities/composed-agent';
 import type { SkillDefinition } from '@/sdk/domain/entities/skill-definition';
 import type { ToolDefinition } from '@/sdk/domain/entities/tool-definition';
@@ -26,6 +27,7 @@ import type { WaldeUserPoolMfa, WaldeUserPoolPasswordPolicy } from '@/sdk/domain
 import type { CompiledWorkflow } from '@/sdk/domain/entities/workflow/compiled-workflow';
 import type { WORKFLOW_UPGRADE_TASK_KIND } from '@/sdk/domain/entities/workflow/workflow-upgrade-task';
 import type { WorkflowSource } from '@/sdk/domain/entities/workflow/workflow-source';
+import type { WhatsAppTemplateContent } from '@/sdk/domain/entities/whatsapp-template-rules';
 
 /**
  * One store of the descriptor: the platform settings a store declares, the
@@ -179,6 +181,8 @@ export interface CloudAgentProfileDescriptor {
   readonly runtime: CloudJobRuntimeDescriptor;
   /** Null for a profile that offers no chat. */
   readonly chat: AgentChatDefinition | null;
+  /** As declared, without the defaults. Absent when the profile declares none, and from an SDK older than the member. */
+  readonly voice?: WaldeAgentVoice;
   /** The profile file, as an absolute path. */
   readonly filePath: string;
   /** The name the file exports the class under. */
@@ -431,6 +435,8 @@ interface CloudAgentTaskProfile {
   readonly noteRecipient?: WaldeNoteRecipient;
   /** What its runs need of the model; absent when they need nothing. */
   readonly modelNeeds?: readonly AgentModelNeed[];
+  /** The voice that the profile declares; absent when it declares none. */
+  readonly voice?: WaldeAgentVoice;
 }
 
 /** What a task runs that is the chat of a profile. */
@@ -493,6 +499,8 @@ export interface CloudDescriptor {
   readonly workflowUpgrades: readonly CloudWorkflowUpgrade[];
   /** The case categories the project declares, in its order; empty without the file. */
   readonly caseCategories: readonly string[];
+  /** The WhatsApp templates the project declares, sorted by name. */
+  readonly whatsappTemplates: readonly CloudWhatsAppTemplateDescriptor[];
   readonly userPools: readonly CloudUserPoolDescriptor[];
   readonly tasks: readonly CloudTaskDescriptor[];
   /**
@@ -515,6 +523,11 @@ export interface CloudDescriptor {
   readonly presetApis: readonly CloudPresetApiSource[];
   /** The user pools presets contribute, each with its preset file; sorted by pool name. */
   readonly presetUserPools: readonly CloudPresetUserPoolSource[];
+}
+
+/** A WhatsApp template of `dev/cloud/src/templates`, named by its file. */
+export interface CloudWhatsAppTemplateDescriptor extends WhatsAppTemplateContent {
+  readonly name: string;
 }
 
 /**
@@ -593,6 +606,8 @@ export interface CloudDescriptorRunInput {
   workflowVersionsFilePaths?: readonly string[];
   /** Every file of the cases directory, as absolute paths; absent or empty when it is missing. */
   caseCategoriesFilePaths?: readonly string[];
+  /** The WhatsApp template files to read, as absolute paths; absent or empty when the templates directory is missing. */
+  whatsappTemplateFilePaths?: readonly string[];
   /**
    * The preset files to read, as absolute paths: every `.ts` file directly
    * under the presets directory. Empty, or absent, when it is missing.
@@ -607,7 +622,7 @@ export interface CloudDescriptorRunInput {
 }
 
 /** A directory of the cloud package an older project SDK has no reader for. */
-export type UnreadCloudDirectory = 'tools' | 'skills' | 'feeds' | 'agents' | 'steps' | 'connectors' | 'workflows' | 'cases';
+export type UnreadCloudDirectory = 'tools' | 'skills' | 'feeds' | 'agents' | 'steps' | 'connectors' | 'workflows' | 'cases' | 'templates';
 
 /**
  * What the child process reports. The project's installed SDK writes it, and
@@ -645,6 +660,8 @@ export interface CloudDescriptorRunOutput {
   workflows?: WorkflowSource[];
   /** The case categories read; a runner that predates them may omit the list. */
   caseCategories?: string[];
+  /** The WhatsApp templates read; a runner that predates them may omit the list. */
+  whatsappTemplates?: CloudWhatsAppTemplateDescriptor[];
   userPools: RawCloudUserPoolDescriptor[];
   tasks: RawCloudTaskDescriptor[];
   /**

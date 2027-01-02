@@ -17,6 +17,7 @@ import {
   type WaldeError,
   toWaldeError,
 } from '@/sdk/domain/errors';
+import type { CheckAgents } from '@/sdk/domain/interactors/workspace/check-agents';
 import { ReadCloudDescriptor } from '@/sdk/domain/interactors/cloud/read-cloud-descriptor';
 import type {
   CloudUserPoolDescriptor,
@@ -35,8 +36,19 @@ import {
   LocalFileUserPoolAdminEngine,
   type IUserPoolAdminLog,
 } from '@/sdk/infra/dev/local-file-user-pool-admin-engine';
+import { LOCAL_DEV_SERVER_PORT } from '@/sdk/infra/adapters/local-trigger-http-client';
+import { businessNameOfPool, LocalSiteUserAccounts } from '@/sdk/infra/dev/local-site-user-accounts';
 import { LocalUserPoolStore } from '@/sdk/infra/dev/local-user-pool-store';
-import type { SiteUserPoolProfileInput } from './site-user-pool-future';
+import { SiteUserAccountsFuture } from './site-user-accounts-future';
+import {
+  assertDraftLanguage,
+  changesOfDraft,
+  draftWithGroups,
+  draftWithProfile,
+  EMPTY_SITE_USER_DRAFT,
+  type SiteUserDraft,
+  type SiteUserPoolProfileInput,
+} from './site-user-draft';
 
 export interface LocalUserPoolWorkspaceParams {
   /** Absolute path to the workspace root (contains `walde.json`). */
@@ -45,11 +57,14 @@ export interface LocalUserPoolWorkspaceParams {
   readonly name: string;
   /** Optional log port receiving local-auth output lines. Defaults to console. */
   readonly log?: IUserPoolAdminLog;
+  /** The port `walde dev` serves on, for the address of a link code: 3001 unless the developer started it elsewhere. */
+  readonly port?: number;
 }
 
 interface LocalUserPoolContext {
   readonly params: LocalUserPoolWorkspaceParams;
   readonly runner: ICloudDescriptorRunner;
+  readonly agents: Pick<CheckAgents, 'execute'>;
 }
 
 function descriptorToDefinition(pool: CloudUserPoolDescriptor): UserPoolDefinition {
@@ -80,6 +95,7 @@ function rawToSiteUserSummary(raw: RawPoolUserSummary): SiteUserSummary {
     email: raw.email,
     emailVerified: raw.emailVerified,
     name: raw.name ?? '',
+    language: raw.language ?? '',
     status: raw.status,
     enabled: raw.enabled,
     attributes: Object.freeze({ ...raw.attributes }),
@@ -184,7 +200,7 @@ function validateStringAttributes(
 async function openLocalPoolEngine(
   ctx: LocalUserPoolContext,
 ): Promise<
-  Result<{ readonly definition: UserPoolDefinition; readonly engine: LocalFileUserPoolAdminEngine }, WaldeError>
+  Result<{ readonly definition: UserPoolDefinition; readonly store: LocalUserPoolStore; readonly engine: LocalFileUserPoolAdminEngine }, WaldeError>
 > {
   try {
     const cloudDir = path.join(ctx.params.path, 'dev', 'cloud');
@@ -225,7 +241,7 @@ async function openLocalPoolEngine(
       store,
       log: ctx.params.log ?? new ConsoleUserPoolAdminLog(),
     });
-    return ok({ definition, engine });
+    return ok({ definition, store, engine });
   } catch (error) {
     return err(toWaldeError(error));
   }
@@ -240,7 +256,7 @@ async function openLocalPoolEngine(
 export class LocalUserPoolFuture extends Future<never, never> {
   private readonly ctx: LocalUserPoolContext;
 
-  constructor(params: LocalUserPoolWorkspaceParams, runner: ICloudDescriptorRunner) {
+  constructor(params: LocalUserPoolWorkspaceParams, runner: ICloudDescriptorRunner, agents: Pick<CheckAgents, 'execute'>) {
     super({ parent: undefined as never });
     if (!params.path || params.path.trim().length === 0) {
       throw new WaldeValidationError('Workspace path is required for local user pool operations.');
@@ -248,7 +264,7 @@ export class LocalUserPoolFuture extends Future<never, never> {
     if (!params.name || params.name.trim().length === 0) {
       throw new WaldeValidationError('Pool name is required for local user pool operations.');
     }
-    this.ctx = { params, runner };
+    this.ctx = { params, runner, agents };
   }
 
   users(): LocalUserPoolUsersFuture {
@@ -308,21 +324,15 @@ export class LocalUserPoolUserFuture extends Future<never, never> {
   }
 
   profile(values: SiteUserPoolProfileInput): LocalUserPoolUserDraftFuture {
-    return new LocalUserPoolUserDraftFuture(
-      this.ctx,
-      this.selector,
-      values.name ?? '',
-      { ...(values.attributes ?? {}) },
-      [],
-    );
+    return new LocalUserPoolUserDraftFuture(this.ctx, this.selector, draftWithProfile(EMPTY_SITE_USER_DRAFT, values));
   }
 
   groups(...names: string[]): LocalUserPoolUserDraftFuture {
-    return new LocalUserPoolUserDraftFuture(this.ctx, this.selector, '', {}, [...names]);
+    return new LocalUserPoolUserDraftFuture(this.ctx, this.selector, draftWithGroups(EMPTY_SITE_USER_DRAFT, names));
   }
 
   create(): LocalUserPoolCreateFuture {
-    return new LocalUserPoolCreateFuture(this.ctx, this.selector, '', {}, []);
+    return new LocalUserPoolCreateFuture(this.ctx, this.selector, EMPTY_SITE_USER_DRAFT);
   }
 
   group(name: string): LocalUserPoolUserGroupFuture {
@@ -345,10 +355,34 @@ export class LocalUserPoolUserFuture extends Future<never, never> {
     return new LocalUserPoolDeleteFuture(this.ctx, this.selector);
   }
 
+  /** The accounts that a page of `walde dev` links, which stands for a phone. */
+  linkedAccounts(): SiteUserAccountsFuture {
+    return new SiteUserAccountsFuture(async () => {
+      const opened = await openLocalPoolEngine(this.ctx);
+      if (opened.isErr()) {
+        throw opened.error;
+      }
+      const { params: { path: targetPath, port = LOCAL_DEV_SERVER_PORT }, agents } = this.ctx;
+      const { definition, store } = opened.value;
+      return new LocalSiteUserAccounts({
+        users: store,
+        businessName: async (pool) => {
+          const checked = await agents.execute({ targetPath });
+          if (checked.isErr()) {
+            throw checked.error;
+          }
+          return businessNameOfPool(checked.value.profiles, pool);
+        },
+        port,
+        now: () => new Date(),
+      }, validateSelector(this.selector, definition.name));
+    });
+  }
+
   async resolve(): Promise<Result<never, WaldeError>> {
     return err(
       new WaldeValidationError(
-        'Specify a local user operation such as .create(), .group(...), .disable(), .enable(), .resetPassword(), or .delete().',
+        'Specify a local user operation such as .create(), .profile(...).update(), .group(...), .disable(), .enable(), .resetPassword(), .delete(), or .linkedAccounts().',
       ),
     );
   }
@@ -358,45 +392,30 @@ export class LocalUserPoolUserDraftFuture extends Future<never, never> {
   constructor(
     private readonly ctx: LocalUserPoolContext,
     private readonly selector: SiteUserSelector,
-    private readonly nameValue: string,
-    private readonly attributesValue: Readonly<Record<string, string>>,
-    private readonly groupsValue: readonly string[],
+    private readonly draft: SiteUserDraft,
   ) {
     super({ parent: undefined as never });
   }
 
   profile(values: SiteUserPoolProfileInput): LocalUserPoolUserDraftFuture {
-    return new LocalUserPoolUserDraftFuture(
-      this.ctx,
-      this.selector,
-      values.name !== undefined ? values.name : this.nameValue,
-      { ...this.attributesValue, ...(values.attributes ?? {}) },
-      this.groupsValue,
-    );
+    return new LocalUserPoolUserDraftFuture(this.ctx, this.selector, draftWithProfile(this.draft, values));
   }
 
   groups(...names: string[]): LocalUserPoolUserDraftFuture {
-    return new LocalUserPoolUserDraftFuture(
-      this.ctx,
-      this.selector,
-      this.nameValue,
-      this.attributesValue,
-      [...this.groupsValue, ...names],
-    );
+    return new LocalUserPoolUserDraftFuture(this.ctx, this.selector, draftWithGroups(this.draft, names));
   }
 
   create(): LocalUserPoolCreateFuture {
-    return new LocalUserPoolCreateFuture(
-      this.ctx,
-      this.selector,
-      this.nameValue,
-      this.attributesValue,
-      this.groupsValue,
-    );
+    return new LocalUserPoolCreateFuture(this.ctx, this.selector, this.draft);
+  }
+
+  /** Changes the name and the language of the user, and leaves alone what profile() did not name. */
+  update(): LocalUserPoolUpdateFuture {
+    return new LocalUserPoolUpdateFuture(this.ctx, this.selector, this.draft);
   }
 
   async resolve(): Promise<Result<never, WaldeError>> {
-    return err(new WaldeValidationError('Call .create().resolve() on a local user draft.'));
+    return err(new WaldeValidationError('Call .create().resolve() or .update().resolve() on a local user draft.'));
   }
 }
 
@@ -428,9 +447,7 @@ export class LocalUserPoolCreateFuture extends Future<SiteUserCreateResult, neve
   constructor(
     private readonly ctx: LocalUserPoolContext,
     private readonly selector: SiteUserSelector,
-    private readonly nameValue: string,
-    private readonly attributesValue: Readonly<Record<string, string>>,
-    private readonly groupsValue: readonly string[],
+    private readonly draft: SiteUserDraft,
   ) {
     super({ parent: undefined as never });
   }
@@ -449,15 +466,18 @@ export class LocalUserPoolCreateFuture extends Future<SiteUserCreateResult, neve
 
     try {
       const normalized = validateSelector(this.selector, definition.name);
-      const attributes = validateStringAttributes(definition, this.attributesValue);
-      const uniqueGroups = [...new Set(this.groupsValue)];
+      assertDraftLanguage(this.draft);
+      const { groups, language, name = '' } = this.draft;
+      const attributes = validateStringAttributes(definition, this.draft.attributes);
+      const uniqueGroups = [...new Set(groups)];
       for (const groupName of uniqueGroups) {
         validateGroup(definition, groupName);
       }
 
       const created = await engine.createUser({
         email: normalized.value,
-        name: this.nameValue.length > 0 ? this.nameValue : undefined,
+        name: name.length > 0 ? name : undefined,
+        language,
         attributes,
       });
       if (created.isErr()) {
@@ -478,6 +498,31 @@ export class LocalUserPoolCreateFuture extends Future<SiteUserCreateResult, neve
         user: rawToSiteUserSummary(created.value),
         groups: Object.freeze(uniqueGroups),
       });
+    } catch (error) {
+      return err(toWaldeError(error));
+    }
+  }
+}
+
+export class LocalUserPoolUpdateFuture extends Future<void, never> {
+  constructor(
+    private readonly ctx: LocalUserPoolContext,
+    private readonly selector: SiteUserSelector,
+    private readonly draft: SiteUserDraft,
+  ) {
+    super({ parent: undefined as never });
+  }
+
+  async resolve(): Promise<Result<void, WaldeError>> {
+    const opened = await openLocalPoolEngine(this.ctx);
+    if (opened.isErr()) {
+      return err(opened.error);
+    }
+    const { definition, engine } = opened.value;
+    try {
+      const identity = validateSelector(this.selector, definition.name);
+      const { language, name } = changesOfDraft(this.draft);
+      return await engine.updateUserAttributes({ identity, name, language, attributes: {} });
     } catch (error) {
       return err(toWaldeError(error));
     }

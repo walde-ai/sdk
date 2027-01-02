@@ -8,7 +8,7 @@ import { isNoInputSchema } from '@/sdk/domain/entities/task-input';
 import type { WaldeInputSchema, WaldeInputSchemaResult } from '@/sdk/domain/entities/task-input';
 import { outputSchemaOf, refusedOutputMessage } from '@/sdk/domain/entities/task-output';
 import { errorLogFields, thrownText, toError } from '@/sdk/domain/entities/thrown-error';
-import type { ITaskCloud, ITaskLogger, TaskContext, TaskKind } from '@/sdk/domain/entities/task-context';
+import type { ITaskCloud, ITaskLogger, TaskContext, TaskKind, TaskSite } from '@/sdk/domain/entities/task-context';
 import type { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeTrigger } from '@/sdk/domain/entities/task-trigger';
 import type { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
@@ -73,10 +73,14 @@ export type TaskLoggerFactory = (binding: TaskLoggerBinding) => ITaskLogger;
 /** Builds the outbound cloud surface of one invocation. */
 export type TaskCloudFactory = () => ITaskCloud;
 
+/** Reads the stage of one invocation. */
+export type TaskSiteFactory = () => TaskSite;
+
 /**
  * What the runtime depends on: the adapters of the transports it routes to,
  * the provider that binds the context, the gate that decides who is
- * calling, and the factories of the logger, the cloud surface and the case.
+ * calling, and the factories of the logger, the cloud surface, the stage and
+ * the case.
  * Nothing in it names a transport.
  */
 export interface TaskRuntimeDependencies<TSource extends BaseTriggerSource<string, unknown>> {
@@ -87,6 +91,7 @@ export interface TaskRuntimeDependencies<TSource extends BaseTriggerSource<strin
   readonly callerGate: ITaskCallerGate;
   readonly loggerFactory: TaskLoggerFactory;
   readonly cloudFactory: TaskCloudFactory;
+  readonly siteFactory: TaskSiteFactory;
   readonly caseFactory: TaskCaseFactory;
 }
 
@@ -366,6 +371,7 @@ export class TaskRuntime<
       event,
       logger,
       cloud: this.deps.cloudFactory(),
+      site: this.deps.siteFactory(),
     };
     logger.info('Task invoked', { triggerSource: event.source, ...(triggerId !== undefined ? { triggerId } : {}) });
 

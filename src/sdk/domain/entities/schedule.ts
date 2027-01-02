@@ -116,8 +116,8 @@ export interface WaldeScheduleBuilder {
   once(local: string): WaldeScheduleOnceStep;
   /**
    * A six-field cron expression (`cron('0 9 ? * MON-FRI *')`), the escape
-   * hatch of the calendar forms. Walde checks its shape; the platform stays
-   * the judge of its meaning.
+   * hatch of the calendar forms. Walde checks its shape and the range of
+   * its numbers; the platform stays the judge of its meaning.
    */
   cron(expression: string): WaldeScheduleCronStep;
 }

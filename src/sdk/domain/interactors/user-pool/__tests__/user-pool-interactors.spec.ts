@@ -66,6 +66,7 @@ interface StoredFakeUser {
   email: string;
   emailVerified: boolean;
   name: string | undefined;
+  language: string | undefined;
   status: 'unconfirmed' | 'confirmed' | 'invited' | 'reset-required' | 'unknown';
   enabled: boolean;
   groups: string[];
@@ -99,6 +100,7 @@ class InMemoryFakeEngine implements IUserPoolAdminEngine {
       email: user.email,
       emailVerified: user.emailVerified,
       name: user.name,
+      language: user.language,
       status: user.status,
       enabled: user.enabled,
       attributes: { ...user.attributes },
@@ -155,6 +157,7 @@ class InMemoryFakeEngine implements IUserPoolAdminEngine {
       email: input.email,
       emailVerified: true,
       name: input.name,
+      language: input.language,
       status: 'invited',
       enabled: true,
       groups: [],
@@ -176,6 +179,9 @@ class InMemoryFakeEngine implements IUserPoolAdminEngine {
     }
     if (input.name !== undefined) {
       found.name = input.name;
+    }
+    if (input.language !== undefined) {
+      found.language = input.language;
     }
     found.attributes = { ...found.attributes, ...input.attributes };
     return ok(undefined);
@@ -387,6 +393,7 @@ describe('User pool backend interactors and runtime guard', () => {
       definition,
       email: 'Alice@Example.COM',
       name: 'Alice',
+      language: 'it',
       attributes: { department: 'Engineering', seats: '12', isVip: 'true' },
       groups: ['admin', 'editor'],
     });
@@ -397,6 +404,7 @@ describe('User pool backend interactors and runtime guard', () => {
     expect(alice.username).toBe('alice@example.com');
     expect(alice.emailVerified).toBe(true);
     expect(alice.name.isSome() && alice.name.value).toBe('Alice');
+    expect(alice.language).toEqual(some('it'));
     expect(alice.groups).toEqual(['admin', 'editor']);
     expect(alice.attributes.department).toBe('Engineering');
     expect(alice.attributes.seats.isSome() && alice.attributes.seats.value).toBe(12);
@@ -445,6 +453,7 @@ describe('User pool backend interactors and runtime guard', () => {
           definition,
           identity: { by: 'email', value: 'Alice@Example.com' },
           name: 'Alice Updated',
+          language: 'en',
           attributes: { seats: '20' },
         })
       ).isOk(),
@@ -550,12 +559,45 @@ describe('User pool backend interactors and runtime guard', () => {
     expect(fake.users.get('sub-1')?.groups).toEqual(['admin']);
   });
 
+  it('writes the language of a user, and leaves alone what a profile does not name', async () => {
+    const fake = new InMemoryFakeEngine();
+    const pool = new UserPoolFuture<typeof UsersUserPool>({
+      definition,
+      engineFactory: () => ({ engineOf: async () => ok(fake) }),
+      grants: fullGrants,
+      openAccounts: { execute: () => { throw new Error('no account is asked for here'); } },
+    });
+    const anna = pool.user({ email: 'anna@example.com' });
+
+    const created = await anna.profile({ name: 'Anna', attributes: { department: 'Sales' } }).create().resolve();
+    expect(created.unwrap().language).toEqual(none());
+
+    expect((await anna.profile({ language: 'it' }).update().resolve()).isOk()).toBe(true);
+    expect(fake.calls.at(-1)).toEqual({
+      op: 'updateUserAttributes',
+      args: { identity: { by: 'email', value: 'anna@example.com' }, name: undefined, language: 'it', attributes: {} },
+    });
+    const read = (await anna.get().resolve()).unwrap();
+    expect(read.isSome() && [read.value.name, read.value.language]).toEqual([some('Anna'), some('it')]);
+  });
+
+  it.each(['', 'IT', 'ita', 'it-IT', 39])('refuses the language %j', (language) => {
+    const pool = new UserPoolFuture<typeof UsersUserPool>({
+      definition,
+      engineFactory: () => ({ engineOf: async () => ok(new InMemoryFakeEngine()) }),
+      grants: fullGrants,
+      openAccounts: { execute: () => { throw new Error('no account is asked for here'); } },
+    });
+    expect(() => pool.user({ email: 'anna@example.com' }).profile({ language } as never)).toThrow('"language" is two small letters, such as "it".');
+  });
+
   it('validates selectors, limits, groups, profiles, and required attributes eagerly on UserPoolFuture', () => {
     const fake = new InMemoryFakeEngine();
     const future = new UserPoolFuture<typeof UsersUserPool>({
       definition,
       engineFactory: () => ({ engineOf: async () => ok(fake) }),
       grants: fullGrants,
+      openAccounts: { execute: () => { throw new Error('no account is asked for here'); } },
     });
 
     expect(() => future.user({ email: 'bad-email' })).toThrow(WaldeValidationError);

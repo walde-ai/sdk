@@ -7,6 +7,20 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 
+/** What sets a value of the configuration: the caller, a file of the workspace, a file of the home folder, or the SDK's default. */
+export type WaldeAdminConfigSource = 'provided' | 'workspace' | 'home' | 'default';
+
+/** The endpoint of a configuration and where it comes from. */
+export interface ResolvedWaldeAdminEndpoint {
+  readonly endpoint: string;
+  readonly source: WaldeAdminConfigSource;
+}
+
+interface ConfigLayer {
+  readonly source: WaldeAdminConfigSource;
+  readonly config: WaldeAdminConfig;
+}
+
 /**
  * Factory for creating complete Walde configuration
  */
@@ -81,6 +95,19 @@ export class WaldeAdminConfigFactory {
   }
 
   /**
+   * The layers of a configuration in the order they win. The files of a stage
+   * are `walde.<stage>.json`; the files without a stage add nothing to them.
+   */
+  private static layers(providedConfig: PartialWaldeAdminConfigData, stage: string | undefined): readonly ConfigLayer[] {
+    return [
+      { source: 'provided', config: new StaticWaldeAdminConfig(providedConfig) },
+      { source: 'workspace', config: this.getWorkspaceConfig(stage) },
+      { source: 'home', config: this.getHomeConfig(stage) },
+      { source: 'default', config: DefaultWaldeAdminConfig.create() },
+    ];
+  }
+
+  /**
    * Load and merge configuration from all sources with stage support.
    *
    * `providedConfig` is the highest-priority layer and is intended to
@@ -93,29 +120,27 @@ export class WaldeAdminConfigFactory {
    * variables take precedence over file-based configuration.
    */
   public static create(providedConfig: PartialWaldeAdminConfigData = {}, stage?: string): WaldeAdminConfigData {
-    // Merge configs: provided > workspace > home > default
-    let finalConfig = new StaticWaldeAdminConfig(providedConfig)
-      .merge(this.getWorkspaceConfig(stage))
-      .merge(this.getHomeConfig(stage))
-      .merge(DefaultWaldeAdminConfig.create());
-
-    // If stage is specified and config is incomplete, fallback to default files
-    if (stage) {
-      const stageConfigResult = finalConfig.promote();
-      if (stageConfigResult.isErr()) {
-        finalConfig = finalConfig
-          .merge(this.getWorkspaceConfig())
-          .merge(this.getHomeConfig())
-          .merge(DefaultWaldeAdminConfig.create());
-      }
-    }
-
-    // Promote to complete configuration
-    const completeConfigResult = finalConfig.promote();
+    const [provided, ...others] = this.layers(providedConfig, stage).map(({ config }) => config);
+    const completeConfigResult = others.reduce((merged, config) => merged.merge(config), provided).promote();
     if (completeConfigResult.isErr()) {
       throw new WaldeUnexpectedError(completeConfigResult.unwrapErr(), new Error('Config promotion failed'));
     }
 
     return completeConfigResult.unwrap();
+  }
+
+  /**
+   * The endpoint `create` uses for the same input, and the layer that sets it.
+   * A caller that talks to a person can say with it that a stage has no
+   * endpoint of its own (`default`). The SDK itself prints nothing.
+   */
+  public static resolveEndpoint(providedConfig: PartialWaldeAdminConfigData, stage: string | undefined): ResolvedWaldeAdminEndpoint {
+    for (const { source, config } of this.layers(providedConfig, stage)) {
+      const endpoint = config.endpoint ?? null; // a JSON file can hold null, which `merge` skips too
+      if (endpoint !== null) {
+        return { endpoint, source };
+      }
+    }
+    throw new WaldeUnexpectedError('Missing required configuration: endpoint', new Error('No layer sets an endpoint'));
   }
 }

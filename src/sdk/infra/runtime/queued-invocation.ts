@@ -6,7 +6,7 @@ import {
   SCHEDULE_TICK_OP,
   WALDE_PROBE_ATTRIBUTE,
 } from '@/sdk/domain/entities/walde-cloud-event';
-import { EVENT_NAME_PATTERN, isWaldeEventName, reservedOpPrefixOf } from '@/sdk/domain/entities/walde-event';
+import { EVENT_NAME_PATTERN, isSubscribableEventName, reservedOpPrefixOf } from '@/sdk/domain/entities/walde-event';
 import type { BaseTriggerSource, EventTriggerSource, ScheduleTriggerSource } from '@/sdk/domain/entities/task-invocation';
 import type {
   IInvocationAdapter,
@@ -237,8 +237,8 @@ export type QueuedEnvelopeDecode =
 /**
  * Parses a record's body as the envelope of the adapter's class. A body that
  * is not the `2026-06-22` envelope, or whose `op` is not of the class —
- * `walde.schedule.tick` for a schedule, an application event name for an
- * event — answers `malformed-payload`. `data` is a JSON object when present.
+ * `walde.schedule.tick` for a schedule, an application event name or one of
+ * `PLATFORM_EVENT_NAMES` for an event — answers `malformed-payload`. `data` is a JSON object when present.
  */
 export function decodeQueuedEnvelope(kind: QueuedTriggerKind, body: string): QueuedEnvelopeDecode {
   let parsed: unknown;
@@ -264,7 +264,7 @@ export function decodeQueuedEnvelope(kind: QueuedTriggerKind, body: string): Que
       return { ok: false, message: 'The schedule tick names no site target.' };
     }
   } else {
-    if (!isWaldeEventName(parsed.op)) {
+    if (!isSubscribableEventName(parsed.op)) {
       const reserved = reservedOpPrefixOf(parsed.op);
       return {
         ok: false,

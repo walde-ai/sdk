@@ -87,6 +87,7 @@ describe('CognitoUserPoolAdminEngine', () => {
             { Name: 'email', Value: 'alice@example.com' },
             { Name: 'email_verified', Value: 'true' },
             { Name: 'name', Value: 'Alice' },
+            { Name: 'locale', Value: 'it' },
             { Name: 'custom:plan', Value: 'pro' },
           ],
         };
@@ -125,6 +126,7 @@ describe('CognitoUserPoolAdminEngine', () => {
       email: 'alice@example.com',
       emailVerified: true,
       name: 'Alice',
+      language: 'it',
       status: 'confirmed',
       enabled: true,
       attributes: { plan: 'pro' },
@@ -189,6 +191,7 @@ describe('CognitoUserPoolAdminEngine', () => {
           { Name: 'email', Value: 'bob@example.com' },
           { Name: 'email_verified', Value: 'true' },
           { Name: 'name', Value: 'Bob' },
+          { Name: 'locale', Value: 'en-GB' },
           { Name: 'custom:plan', Value: 'starter' },
         ],
       },
@@ -204,10 +207,13 @@ describe('CognitoUserPoolAdminEngine', () => {
     const created = await engine.createUser({
       email: 'bob@example.com',
       name: 'Bob',
+      language: 'en',
       attributes: { plan: 'starter' },
     });
     expect(created.isOk()).toBe(true);
     expect(created.unwrap().status).toBe('invited');
+    // A form that nobody set as a language of Walde is no language.
+    expect(created.unwrap().language).toBeUndefined();
     expect(sent[0].input).toEqual({
       UserPoolId: 'eu-central-1_abc123',
       Username: 'bob@example.com',
@@ -215,11 +221,24 @@ describe('CognitoUserPoolAdminEngine', () => {
         { Name: 'email', Value: 'bob@example.com' },
         { Name: 'email_verified', Value: 'true' },
         { Name: 'name', Value: 'Bob' },
+        { Name: 'locale', Value: 'en' },
         { Name: 'custom:plan', Value: 'starter' },
       ],
     });
     expect(sent[0].input).not.toHaveProperty('TemporaryPassword');
     expect(sent[0].input).not.toHaveProperty('MessageAction');
+  });
+
+  it('writes only the language when an update names nothing else', async () => {
+    const { mod, sent } = makeFakeModule(async () => ({}));
+    const engine = new CognitoUserPoolAdminEngine({ poolName: 'users', userPoolId: 'eu-central-1_abc123', region: 'eu-central-1', moduleLoader: async () => mod });
+
+    const updated = await engine.updateUserAttributes({ identity: { by: 'email', value: 'bob@example.com' }, name: undefined, language: 'it', attributes: {} });
+
+    expect(updated.isOk()).toBe(true);
+    expect(sent.map(({ commandName, input }) => [commandName, input])).toEqual([
+      ['AdminUpdateUserAttributesCommand', { UserPoolId: 'eu-central-1_abc123', Username: 'bob@example.com', UserAttributes: [{ Name: 'locale', Value: 'it' }] }],
+    ]);
   });
 
   it('maps UserNotFoundException, UsernameExistsException, missing group, and AccessDeniedException cleanly', async () => {
@@ -251,6 +270,7 @@ describe('CognitoUserPoolAdminEngine', () => {
     const exists = await engine.createUser({
       email: 'dup@example.com',
       name: undefined,
+      language: undefined,
       attributes: {},
     });
     expect(exists.isErr()).toBe(true);

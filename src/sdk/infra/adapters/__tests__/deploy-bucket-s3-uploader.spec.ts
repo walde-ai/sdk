@@ -4,11 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import { DeployBucketCredentials } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
 import type { CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
-import type { CloudTaskDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import type { AgentModelNeed } from '@/sdk/domain/entities/model-capability';
+import type { CloudTaskDescriptor, UnreadCloudDirectory } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 import { DeployBucketS3Uploader, UPLOAD_CONCURRENCY } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
 import type { CompiledWorkflow } from '@/sdk/domain/entities/workflow/compiled-workflow';
 import { DEPLOY_MANIFEST_API_VERSION, MODEL_NEEDS_MANIFEST_API_VERSION, type DeployManifest } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import { WaldeSystemError } from '@/sdk/domain/errors';
+import { bundleContentsOf } from '@/sdk/domain/ports/out/__tests__/bundle-contents-of';
 
 interface CapturedPut {
   Bucket: string;
@@ -43,13 +45,13 @@ const CREDENTIALS: DeployBucketCredentials = {
 const GZIP_CREDENTIALS: DeployBucketCredentials = { ...CREDENTIALS, bundleEncodings: ['raw', 'gzip'] };
 
 function bundle(name: string, lambdaName: string): CloudTaskBundle {
-  return { name, lambdaName, hash: `sha256:${name}`, bundle: new TextEncoder().encode(`// ${name}`), sharedLambda: false, sourceFilePaths: [], builtinImports: [] };
+  return { name, lambdaName, hash: `sha256:${name}`, bundle: bundleContentsOf(`// ${name}`), sharedLambda: false, sourceFilePaths: [], builtinImports: [] };
 }
 
 /** A bundle whose bytes compress, as an esbuild output does. */
 function largeBundle(name: string): CloudTaskBundle {
   const code = `// ${name}\n${'module.exports.answer = function answer() { return 42; };\n'.repeat(200)}`;
-  return { name, lambdaName: `site-1-${name}`, hash: `sha256:${name}`, bundle: new TextEncoder().encode(code), sharedLambda: false, sourceFilePaths: [], builtinImports: [] };
+  return { name, lambdaName: `site-1-${name}`, hash: `sha256:${name}`, bundle: bundleContentsOf(code), sharedLambda: false, sourceFilePaths: [], builtinImports: [] };
 }
 
 function apiDescriptor(name: string) {
@@ -93,6 +95,10 @@ function manifestOf(puts: CapturedPut[]): DeployManifest {
   return JSON.parse(manifestPut.Body as string) as DeployManifest;
 }
 
+const TEMPLATE = {
+  name: 'order-ready', category: 'UTILITY', variables: [{ name: 'order', example: '4821' }], bodies: [{ language: 'en', body: 'Your order {{order}} is ready.' }],
+};
+
 describe('DeployBucketS3Uploader', () => {
   it('writes the bundles unchanged and the current manifest carrying the case categories in the project\'s order, the step contracts, the connectors, the agents, the workflows, the feeds and the file stores sorted by name, the ledgers, the charts, the store sort keys and indexes, kind, triggers, permissions, auth and pool federation settings without read/write or exportComplete', async () => {
     const captured = capturingS3ClientFactory();
@@ -114,6 +120,7 @@ describe('DeployBucketS3Uploader', () => {
       credentials: CREDENTIALS,
       tasksWithSiteEnvironment: new Set(['contact-form']),
       caseCategories: ['orders/new', 'orders', 'complaints'],
+      whatsappTemplates: [TEMPLATE],
       charts: [{ name: 'italian-gaap', terminationProtection: true, properties: { version: '2026-12-19', jsonSchema: { type: 'object' }, complete: false } }],
       ledgers: [{ name: 'budget', chart: 'italian-gaap', terminationProtection: false }, { name: 'books', chart: 'italian-gaap', terminationProtection: true }],
       files: [
@@ -196,10 +203,11 @@ describe('DeployBucketS3Uploader', () => {
 
     const manifest = manifestOf(captured.puts);
     expect(manifest).toEqual({
-      apiVersion: '2027-01-10',
+      apiVersion: '2027-01-12',
       agents: [],
       workflows: [],
       caseCategories: ['orders/new', 'orders', 'complaints'],
+      whatsappTemplates: [TEMPLATE],
       runtimes: [
         { kind: 'dedicated', tasks: ['contact-form'], memoryMb: 512, timeoutSeconds: 30 },
         { kind: 'dedicated', tasks: ['greet-api'], memoryMb: 1024, timeoutSeconds: 20 },
@@ -307,14 +315,16 @@ describe('DeployBucketS3Uploader', () => {
     await expect(upload([stepBundle])).rejects.toThrow('of an agent step has no definition hash');
   });
 
-  it.each([
-    [undefined, DEPLOY_MANIFEST_API_VERSION],
-    [[{ tool: 'read_sheet', needs: ['images' as const], required: true, step: null }], MODEL_NEEDS_MANIFEST_API_VERSION],
-  ])('writes the version that carries the needs of a model for a push with some alone: %j', async (modelNeeds, apiVersion) => {
+  it.each<[string, readonly AgentModelNeed[] | undefined, readonly UnreadCloudDirectory[]]>([
+    [DEPLOY_MANIFEST_API_VERSION, undefined, []],
+    [DEPLOY_MANIFEST_API_VERSION, [{ tool: 'read_sheet', needs: ['images'], required: true, step: null }], []],
+    [MODEL_NEEDS_MANIFEST_API_VERSION, [{ tool: 'read_sheet', needs: ['images'], required: true, step: null }], ['templates']],
+    ['2027-01-10', undefined, ['templates']],
+  ])('writes the version %s for a push whose agents need %j and whose SDK left %j unread', async (apiVersion, modelNeeds, unreadDirectories) => {
     const captured = capturingS3ClientFactory();
     await new DeployBucketS3Uploader(captured.factory as never).upload({
       bundles: [{ ...bundle('walde-chat-support', 'site-1-support'), agentDefinitionHash: 'sha256:support' }],
-      credentials: CREDENTIALS, tasksWithSiteEnvironment: new Set(), stores: [], userPools: [], caseCategories: [],
+      credentials: CREDENTIALS, tasksWithSiteEnvironment: new Set(), stores: [], userPools: [], caseCategories: [], unreadDirectories,
       tasks: [{
         name: 'walde-chat-support', kind: 'agent', triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, environment: [], connectors: [],
         runtime: { kind: 'job', size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 },
@@ -345,6 +355,27 @@ describe('DeployBucketS3Uploader', () => {
     expect(manifest.tasks[0]).toMatchObject({ kind: 'agent', environmentDelivery: 'declared', triggers: [], agent: agentTask('day').agent });
     expect(manifest.runtimes[0]).toEqual({ kind: 'job', tasks: ['walde-chat-day'], size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 });
     await expect(upload([bundle('walde-chat-day', 'site-1-day')])).rejects.toThrow('has no definition hash');
+  });
+
+  it.each([[undefined], [{}], [{ speaker: 'masculine' as const }], [{ instructions: 'Slowly.' }]])('writes the voice %j of a profile in the same version of the manifest', async (voice) => {
+    const captured = capturingS3ClientFactory();
+    const agent = { source: 'chat' as const, agent: 'support', profile: 'day', model: 'openai/gpt', chat: { name: 'day', description: 'Helps.', handle: 'day' }, ...(voice === undefined ? {} : { voice }) };
+    const upload = async (declared: typeof agent): Promise<ReturnType<typeof manifestOf>> => {
+      captured.puts.length = 0;
+      await new DeployBucketS3Uploader(captured.factory as never).upload({
+        bundles: [{ ...bundle('walde-chat-day', 'site-1-day'), agentDefinitionHash: 'sha256:support' }], credentials: CREDENTIALS, tasksWithSiteEnvironment: new Set(), stores: [], userPools: [], caseCategories: [],
+        tasks: [{
+          name: 'walde-chat-day', kind: 'agent', triggers: [], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, environment: [], connectors: [],
+          runtime: { kind: 'job', size: 'c1.medium', timeoutSeconds: 3600, diskGb: 20 }, agent: declared,
+        }],
+      });
+      return manifestOf(captured.puts);
+    };
+    const { voice: _voice, ...silent } = agent as typeof agent & { voice?: unknown };
+    const [manifest, without] = [await upload(agent), await upload(silent as typeof agent)];
+    expect(manifest.tasks[0].agent).toStrictEqual(agent);
+    expect(without.tasks[0].agent).not.toHaveProperty('voice');
+    expect(manifest.apiVersion).toBe(without.apiVersion);
   });
 
   it('writes each connector with its instructions and tools beside the case categories, and a tool as a task without triggers', async () => {
@@ -427,10 +458,11 @@ describe('DeployBucketS3Uploader', () => {
       tasks: [{ name: 'greet-api', kind: 'api', triggers: [{ kind: 'http-api', routeName: 'greet-api' }], permissions: [], auth: PUBLIC_CLOUD_API_AUTH_RULE, runtime: DEFAULT_RUNTIME }],
     });
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2027-01-10');
+    expect(manifest.apiVersion).toBe('2027-01-12');
     expect(manifest.agents).toEqual([]);
     expect(manifest.workflows).toEqual([]);
     expect(manifest.caseCategories).toEqual([]);
+    expect(manifest.whatsappTemplates).toEqual([]);
     expect(manifest.files).toEqual([]);
     expect(manifest.feeds).toEqual([]);
     expect(manifest.charts).toEqual([]);
@@ -508,13 +540,13 @@ describe('DeployBucketS3Uploader', () => {
     // The bundles are compressed and sent side by side, in no fixed order.
     const bundlePuts = captured.puts.filter((put) => put.Key !== 'deploy-manifest.json').sort((left, right) => (left.Key! < right.Key! ? -1 : 1));
     expect(bundlePuts.map((put) => put.Key)).toEqual(['lambdas/contact-form/bundle.js', 'lambdas/greet-api/bundle.js']);
-    bundlePuts.forEach((put, index) => {
+    for (const [index, put] of bundlePuts.entries()) {
       const body = Buffer.from(put.Body as Uint8Array);
       expect([body[0], body[1]]).toEqual([0x1f, 0x8b]);
-      expect(body.length).toBeLessThan(bundles[index].bundle.length);
-      expect(gunzipSync(body).equals(Buffer.from(bundles[index].bundle))).toBe(true);
+      expect(body.length).toBeLessThan(bundles[index].bundle.size);
+      expect(gunzipSync(body).equals(Buffer.from(await bundles[index].bundle.read()))).toBe(true);
       expect(put.ContentType).toBe('application/gzip');
-    });
+    }
     const manifest = manifestOf(captured.puts);
     expect(manifest.tasks.map((task) => task.hash)).toEqual(['sha256:contact-form', 'sha256:greet-api']);
     expect(captured.puts[captured.puts.length - 1].Key).toBe('deploy-manifest.json');
@@ -533,7 +565,7 @@ describe('DeployBucketS3Uploader', () => {
       tasks: [apiDescriptor('contact-form')],
     });
     expect(captured.puts[0].Key).toBe('lambdas/contact-form/bundle.js');
-    expect(captured.puts[0].Body).toBe(bundles[0].bundle);
+    expect(captured.puts[0].Body).toBe(await bundles[0].bundle.read());
     expect(captured.puts[0].ContentType).toBe('application/javascript');
   });
 
@@ -594,7 +626,7 @@ describe('DeployBucketS3Uploader: the triggers of a plain task', () => {
     });
 
     const manifest = manifestOf(captured.puts);
-    expect(manifest.apiVersion).toBe('2027-01-10');
+    expect(manifest.apiVersion).toBe('2027-01-12');
     expect(manifest.tasks).toEqual([{
       name: 'sync-crm',
       kind: 'task',

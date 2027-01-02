@@ -1,6 +1,6 @@
 import { WaldeValidationError } from '@/sdk/domain/errors';
 import { formatIssueList } from './input-issues';
-import { EVENT_DATA_MAX_BYTES } from './walde-cloud-event';
+import { EVENT_DATA_MAX_BYTES, PLATFORM_EVENT_NAMES } from './walde-cloud-event';
 import type { ApplicationEventData } from './walde-cloud-event';
 import type { WaldeInputIssue, WaldeInputSchema, WaldeInputSchemaResult } from './task-input';
 
@@ -25,6 +25,9 @@ export const EVENT_NAME_MAX_LENGTH = 64;
 /** The largest serialized `data` an envelope carries, re-exported beside the event that enforces it on a publication. */
 export { EVENT_DATA_MAX_BYTES } from './walde-cloud-event';
 
+/** The events of the platform that a Task may subscribe to, re-exported beside the rule that admits them. */
+export { PLATFORM_EVENT_NAMES } from './walde-cloud-event';
+
 /**
  * The op prefixes reserved to the platform: the notifications and the
  * platform's own events, the schedule tick among them. An application event
@@ -44,13 +47,28 @@ export interface WaldeEventDefinition<TPayload = unknown> {
   readonly payload: WaldeInputSchema<TPayload>;
 }
 
-/** Whether `name` is a well-formed event name the platform lets an application subscribe to or publish. */
+/** Whether `name` is a well-formed name of an application event, which a project defines, publishes, and subscribes to. */
 export function isWaldeEventName(name: unknown): name is string {
   return typeof name === 'string'
     && name.length > 0
     && name.length <= EVENT_NAME_MAX_LENGTH
     && EVENT_NAME_PATTERN.test(name)
     && !RESERVED_OP_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
+
+/** Whether `name` is one of the platform's own events that a Task may subscribe to. */
+export function isPlatformEventName(name: unknown): name is string {
+  return typeof name === 'string' && PLATFORM_EVENT_NAMES.includes(name);
+}
+
+/** Why the SDK refuses to publish an event of the platform. */
+export function platformEventRefusalOf(name: string): string {
+  return `The event "${name}" belongs to the platform; the SDK refuses to publish it, and a task can only subscribe to it.`;
+}
+
+/** Whether a Task may subscribe to `name`: an application event, or one of `PLATFORM_EVENT_NAMES`. */
+export function isSubscribableEventName(name: unknown): name is string {
+  return isWaldeEventName(name) || isPlatformEventName(name);
 }
 
 /** The reserved prefix `op` starts with, or undefined for an application event. */
@@ -118,6 +136,18 @@ export namespace WaldeEvent {
   }
 }
 
+/**
+ * Defines an event that the platform publishes. The entry points of the SDK
+ * do not export it: a project defines its own events with `WaldeEvent.define`,
+ * which refuses these names.
+ */
+export function definePlatformEvent<TPayload>(input: WaldeEventDefinitionInput<TPayload>): WaldeEventDefinition<TPayload> {
+  if (!isPlatformEventName(input.name)) {
+    throw new WaldeValidationError(`The event "${input.name}" is not one of the platform's: ${PLATFORM_EVENT_NAMES.join(', ')}.`, { eventName: input.name });
+  }
+  return Object.freeze({ [EVENT_BRAND]: true as const, name: input.name, payload: input.payload });
+}
+
 /** What reading a payload against a definition's schema answers: the parsed payload, or a refusal with its issues. */
 export type EventPayloadRead =
   | { readonly ok: true; readonly data: ApplicationEventData }
@@ -125,7 +155,8 @@ export type EventPayloadRead =
 
 /**
  * Reads the payload of a publication against the definition's schema, as
- * `events().emit(definition, payload)` does when the future is created: a
+ * `events().emit(definition, payload)` does when the future is created: an
+ * event of the platform is refused, because no project defines one, a
  * payload that is not a plain object is refused before the schema sees it,
  * one the schema refuses is refused with its issues, and one that parses
  * to more than sixty-four KiB serialized is refused, since no queue would
@@ -134,6 +165,9 @@ export type EventPayloadRead =
  */
 export function readEventPayload(definition: WaldeEventDefinition<unknown>, payload: unknown): EventPayloadRead {
   const refuse = (message: string, issues: readonly WaldeInputIssue[]): EventPayloadRead => ({ ok: false, message, issues });
+  if (isPlatformEventName(definition.name)) {
+    return refuse(platformEventRefusalOf(definition.name), []);
+  }
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
     return refuse(`The payload of the event "${definition.name}" is not a plain object; an event payload is a JSON object.`, []);
   }

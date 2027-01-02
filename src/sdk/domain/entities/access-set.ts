@@ -39,12 +39,16 @@ export interface AccessDeclarer {
 /** The capabilities of each grant kind, in the order the manifest carries them. */
 export const ACCESS_CAPABILITY_ORDER: Readonly<Record<string, readonly string[]>> = Object.freeze({
   store: Object.freeze(['read', 'write']),
-  'user-pool': Object.freeze(['read', 'invite', 'update-profile', 'manage-groups', 'suspend', 'revoke-sessions', 'reset-password', 'delete']),
+  'user-pool': Object.freeze(['read', 'invite', 'update-profile', 'manage-groups', 'suspend', 'revoke-sessions', 'reset-password', 'delete', 'link-accounts']),
   chart: Object.freeze(['read', 'manage']),
   ledger: Object.freeze(['read', 'post']),
   files: Object.freeze(['read', 'write']),
   feed: Object.freeze(['publish']),
   case: Object.freeze(['read', 'write', 'manage', 'runs', 'delete']),
+  whatsapp: Object.freeze(['send']),
+  stripe: Object.freeze(['read', 'write', 'refund']),
+  'walde-staff': Object.freeze(['notify']),
+  usage: Object.freeze(['read']),
 });
 
 /** By UTF-16 code unit, never by locale: the order must be the same on every machine. */

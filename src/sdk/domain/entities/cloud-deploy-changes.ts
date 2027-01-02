@@ -32,6 +32,8 @@ export interface CloudDeployChanges {
   readonly caseCategoriesAdded: number;
   /** The paths that left the project; the cases under them stay there. */
   readonly caseCategoriesRemoved: number;
+  /** The WhatsApp templates with a text, in any language, that the deploy sent to Meta. */
+  readonly whatsappTemplatesSubmitted: number;
   readonly authorizersCreated: number;
   readonly authorizersUpdated: number;
   readonly authorizersDeleted: number;
@@ -61,6 +63,7 @@ export const EMPTY_CLOUD_DEPLOY_CHANGES: CloudDeployChanges = Object.freeze({
   workflowsRetired: 0,
   caseCategoriesAdded: 0,
   caseCategoriesRemoved: 0,
+  whatsappTemplatesSubmitted: 0,
   authorizersCreated: 0,
   authorizersUpdated: 0,
   authorizersDeleted: 0,
@@ -89,12 +92,13 @@ const PHRASES: ReadonlyArray<{ key: keyof CloudDeployChanges; singular: string; 
   { key: 'workflowsRetired', singular: 'workflow retired', plural: 'workflows retired' },
   { key: 'caseCategoriesAdded', singular: 'case category added', plural: 'case categories added' },
   { key: 'caseCategoriesRemoved', singular: 'case category removed', plural: 'case categories removed' },
+  { key: 'whatsappTemplatesSubmitted', singular: 'WhatsApp template sent to Meta for review', plural: 'WhatsApp templates sent to Meta for review' },
 ];
 
 /**
  * One line naming what a deploy changed: the non-zero counts of tasks,
- * stores, file stores, connectors, agents, feeds, user pools, workflows and
- * case categories in that order, joined with ` · `
+ * stores, file stores, connectors, agents, feeds, user pools, workflows,
+ * case categories and WhatsApp templates in that order, joined with ` · `
  * (`4 tasks deployed · 1 store created · 1 file store created`), or
  * `no resource changes` when all of them are zero. The authorizer counts are
  * not named.

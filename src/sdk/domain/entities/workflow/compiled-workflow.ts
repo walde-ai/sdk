@@ -72,7 +72,7 @@ export type CompiledWorkflowWait =
   | { readonly kind: 'until'; readonly path: WorkflowConditionPath };
 
 /** What the steps of every kind have. */
-interface CompiledWorkflowStepMembers {
+export interface CompiledWorkflowStepMembers {
   readonly key: string;
   readonly reads: readonly CompiledWorkflowRead[];
   /** The output fields the state declares. None for a loop, which only collects. */

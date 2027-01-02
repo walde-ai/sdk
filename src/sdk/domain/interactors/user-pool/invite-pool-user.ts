@@ -18,6 +18,7 @@ export interface InvitePoolUserInput {
   readonly definition: UserPoolDefinition;
   readonly email: string;
   readonly name: string | undefined;
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
   readonly groups: readonly string[];
 }
@@ -70,6 +71,7 @@ export class InvitePoolUser {
     const createdResult = await engineResult.value.createUser({
       email: lowerEmail,
       name: input.name,
+      language: input.language,
       attributes: input.attributes,
     });
     if (createdResult.isErr()) {

@@ -124,7 +124,12 @@ export interface CreateTaskContextParams<TSource extends BaseTriggerSource<strin
   readonly tenantId?: string;
   /** The site the context's application events are published for; `test-site` when omitted. */
   readonly siteId?: string;
+  /** The address the context gives as `site.url`; `https://test-site.example` when omitted. */
+  readonly siteUrl?: string;
 }
+
+/** The address of the stage in a test that names none. */
+const TEST_SITE_URL = 'https://test-site.example';
 
 /** A context whose logger and case can be read back in a test. */
 export type RecordingTaskContext<TSource extends BaseTriggerSource<string, unknown>> = TaskContext<TSource> & {
@@ -162,6 +167,7 @@ export function createTaskContext<TSource extends BaseTriggerSource<string, unkn
       () => ({ publisher, tenantId, siteId, source: params.taskName }),
       () => getActiveConfigurationSource(),
     ),
+    site: Object.freeze({ url: params.siteUrl ?? TEST_SITE_URL }),
     case: new RecordingTaskCase({ logger, isStep: params.source.kind === 'workflow-step' }),
     // `invokeTask` binds a signal of its own, as the runtime does for every invocation.
     signal: new AbortController().signal,
@@ -305,6 +311,7 @@ function runtimeOf<TOutput, TSource extends BaseTriggerSource<string, unknown>>(
     callerGate: params.callerGate ?? OPEN_TASK_CALLER_GATE,
     loggerFactory: () => params.context.logger,
     cloudFactory: () => params.context.cloud,
+    siteFactory: () => params.context.site,
     caseFactory: caseFactoryOf(params.context),
   };
   return new TaskRuntime<unknown, TOutput, TSource>(task, dependencies, {
@@ -705,6 +712,7 @@ export async function invokeConnectorTool<TConnector extends WaldeConnector, TKe
       () => ({ publisher: new RecordingEventPublisher(), tenantId: 'test-tenant', siteId: 'test-site', source: taskName }),
       () => getActiveConfigurationSource(),
     ),
+    siteFactory: () => Object.freeze({ url: TEST_SITE_URL }),
     caseFactory: () => new RecordingTaskCase({ logger, isStep: false }).openRun(logger),
   }, { taskName, defaultTaskKind: 'connector-tool' });
   const { outcome } = (await runtime.handle(invocation)) as ConnectorCallAnswer;

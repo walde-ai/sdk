@@ -2,6 +2,7 @@ import { promisify } from 'util';
 import { gzip } from 'zlib';
 
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import type { PutObjectCommandInput, PutObjectCommandOutput } from '@aws-sdk/client-s3';
 
 import { UiUploadCredentials } from '@/sdk/domain/entities';
 import { DeployBucketCredentials } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
@@ -10,6 +11,7 @@ import { IDeployBucketUploader, UploadDeployArtifactsInput, UploadDeployArtifact
 import { S3ClientFactory } from '@/sdk/domain/ports/out/s3-client-factory';
 import { debugLog } from '@/std';
 import { WaldeSystemError } from '@/sdk/domain/errors';
+import { putFirstDeployObject } from '@/sdk/infra/adapters/put-first-deploy-object';
 import type { DeployManifest, DeployManifestAgent, DeployManifestAgentSource, DeployManifestRuntime, DeployManifestStore, DeployManifestTask } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { CloudTaskBundle } from '@/sdk/domain/ports/out/bundle-builder';
 import type { CloudAgentTaskSource } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
@@ -67,7 +69,7 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
   async upload(input: UploadDeployArtifactsInput): Promise<UploadDeployArtifactsResult> {
     // The manifest is assembled before anything reaches the bucket, so a
     // push that cannot be described uploads nothing. The manifest carries the
-    // case categories, the agents whose tasks it holds, the connectors with their tools and instructions, the compiled workflows, the feeds, the file stores with their settings, the ledgers, the charts of accounts and each store's settings (its sort key and
+    // WhatsApp templates, the case categories, the agents whose tasks it holds, the connectors with their tools and instructions, the compiled workflows, the feeds, the file stores with their settings, the ledgers, the charts of accounts and each store's settings (its sort key and
     // indexes included, the empty string standing for no sort key) and exported
     // schema (dropping the descriptor-only `exportComplete` flag), the user
     // pools with their identity providers and OAuth callback path, and, per task, its kind, its triggers of every kind, its merged `permissions`,
@@ -153,6 +155,12 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       workflows: [...(input.workflows ?? [])]
         .sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)),
       caseCategories: input.caseCategories,
+      whatsappTemplates: (input.whatsappTemplates ?? []).map(({ name, category, variables, bodies }) => ({
+        name,
+        category,
+        variables: variables.map((variable) => ({ name: variable.name, example: variable.example })),
+        bodies: bodies.map((text) => ({ language: text.language, body: text.body })),
+      })),
       tasks: input.bundles.map((bundle): DeployManifestTask => {
         const descriptor = this.descriptorOf(bundle, input.tasks);
         return {
@@ -215,6 +223,15 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
 
     const client = this.createS3Client(input.credentials);
 
+    // The bucket keeps the manifest of the last push, and a deploy applies the
+    // manifest it finds there. Writing each object of a first deploy only
+    // where nobody pushed one therefore orders it before every other push: one
+    // that came earlier refuses it, and one that comes later overwrites it.
+    const { firstDeploy } = input;
+    const put = async (object: PutObjectCommandInput): Promise<PutObjectCommandOutput> => (firstDeploy === undefined
+      ? await client.send(new PutObjectCommand(object))
+      : await putFirstDeployObject({ client, object, isStarter: firstDeploy.isStarter }));
+
     const compress = input.credentials.bundleEncodings.includes('gzip');
     // The tasks of a shared Lambda have one bundle, uploaded once under the
     // Lambda's name; its prefix can never meet a task's `lambdas/<task>/`.
@@ -223,7 +240,7 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       bundle,
     ]));
     await forEachBounded([...objects], UPLOAD_CONCURRENCY, async ([key, bundle]): Promise<void> => {
-      // `bundle.bundle` is a single self-contained JavaScript file produced by
+      // The bundle is a single self-contained JavaScript file produced by
       // esbuild (see BundleBuilder), the source artifact for a user task
       // Lambda. It is NOT a ZIP: the SDK only produces the source artifact, the
       // same way `packages/api/build-lambdas.js` produces
@@ -236,31 +253,32 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       // platform's deploy inflates gzip, which its upload credentials say,
       // the bytes travel gzip and the deploy inflates them by their magic
       // bytes; the manifest's hash stays over the raw bundle either way.
+      const code = await bundle.bundle.read();
       const body = compress
-        ? await gzipAsync(bundle.bundle, { level: BUNDLE_GZIP_LEVEL })
-        : bundle.bundle;
-      await client.send(new PutObjectCommand({
+        ? await gzipAsync(code, { level: BUNDLE_GZIP_LEVEL })
+        : code;
+      await put({
         Bucket: input.credentials.bucketName,
         Key: key,
         Body: body,
         ContentType: compress ? 'application/gzip' : 'application/javascript',
-      }));
+      });
       debugLog('Deploy bundle uploaded', {
         bucketName: input.credentials.bucketName,
         key,
         encoding: compress ? 'gzip' : 'raw',
-        bundleBytes: bundle.bundle.length,
+        bundleBytes: bundle.bundle.size,
         uploadedBytes: body.length,
       });
     });
 
     // The manifest is the last write, after every bundle's PUT answered.
-    const manifestUpload = await client.send(new PutObjectCommand({
+    const manifestUpload = await put({
       Bucket: input.credentials.bucketName,
       Key: 'deploy-manifest.json',
       Body: JSON.stringify(manifest, null, 2),
       ContentType: 'application/json',
-    }));
+    });
 
     debugLog('Deploy manifest uploaded', {
       bucketName: input.credentials.bucketName,
@@ -277,6 +295,7 @@ export class DeployBucketS3Uploader implements IDeployBucketUploader {
       feedNames: manifest.feeds.map(feed => feed.name),
       workflowNames: manifest.workflows.map(workflow => workflow.name),
       caseCategoryCount: manifest.caseCategories.length,
+      whatsappTemplateNames: manifest.whatsappTemplates.map(template => template.name),
       functionNames: manifest.tasks.map(task => task.name),
       manifestEtag: manifestUpload.ETag ?? '',
     });

@@ -12,6 +12,7 @@ export interface UpdatePoolUserProfileInput {
   readonly definition: UserPoolDefinition;
   readonly identity: UserPoolAdminIdentity;
   readonly name: string | undefined;
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
 }
 
@@ -31,6 +32,7 @@ export class UpdatePoolUserProfile {
     return await engineResult.value.updateUserAttributes({
       identity: normalizeEngineIdentity(input.identity),
       name: input.name,
+      language: input.language,
       attributes: input.attributes,
     });
   }

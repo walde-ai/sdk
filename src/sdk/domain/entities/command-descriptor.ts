@@ -14,7 +14,8 @@ export type CommandOperation =
   | 'estimates.get'
   | 'content.list'
   | 'formats.list'
-  | 'sites.get';
+  | 'sites.get'
+  | 'open-items.list';
 
 /**
  * A serialized, structured-cloneable description of one SDK read operation,

@@ -1,7 +1,7 @@
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
 import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provider';
 import { Credentials } from '@/sdk/domain/entities';
-import { WaldeAuthenticationError } from '@/sdk/domain/errors';
+import { WaldeCredentialsError } from '@/sdk/domain/errors';
 
 /**
  * Interactor for refreshing authentication credentials
@@ -19,7 +19,7 @@ export class RefreshCredentials {
     const currentCredentials = await this.credentialsProvider.retrieve();
     
     if (!currentCredentials.refreshToken) {
-      throw new WaldeAuthenticationError('No refresh token available');
+      throw new WaldeCredentialsError('no-credentials', 'No refresh token available');
     }
 
     const refreshedCredentials = await this.tokenRefreshProvider.refreshTokens(

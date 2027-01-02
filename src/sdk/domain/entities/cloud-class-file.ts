@@ -14,6 +14,8 @@ export interface ReadClassOfFileInput<TClass> {
   /** The base class the file's class extends, as the messages name it. */
   readonly baseClassName: string;
   readonly isClass: (value: unknown) => value is TClass;
+  /** What the directory holds, for one in which projects may keep other files; a refusal of such a file ends with it. */
+  readonly directoryRule?: string;
 }
 
 /** An error of a file of the cloud code: the message starts with the file, relative to the project. */
@@ -26,12 +28,15 @@ export function cloudFileLoadError(filePath: string, error: unknown): WaldeConfi
   return cloudFileError(filePath, `${FILE_NOT_LOADED}: ${error instanceof Error ? error.message : String(error)}`);
 }
 
-/** The name a file gives its class: the file's name without its extension, 1 to 60 lowercase letters, digits, or inner dashes. */
-export function nameOfClassFile(filePath: string): string {
+/**
+ * The name a file gives its class: the file's name without its extension, 1 to 60 lowercase letters, digits, or inner dashes.
+ * The refusal ends with the rule of the directory, where it has one, and otherwise asks for another name.
+ */
+export function nameOfClassFile(filePath: string, directoryRule?: string): string {
   const fileName = filePath.split(/[\\/]/).pop() ?? '';
   const name = fileName.endsWith(SOURCE_FILE_EXTENSION) ? fileName.slice(0, -SOURCE_FILE_EXTENSION.length) : '';
   if (!RESOURCE_NAME_PATTERN.test(name)) {
-    throw cloudFileError(filePath, 'The file name must have 1 to 60 lowercase letters, digits, or inner dashes. Rename the file.');
+    throw cloudFileError(filePath, `The file name must have 1 to 60 lowercase letters, digits, or inner dashes. ${directoryRule ?? 'Rename the file.'}`);
   }
   return name;
 }
@@ -41,15 +46,15 @@ export function nameOfClassFile(filePath: string): string {
  * export, and named the PascalCase form of the file.
  */
 export function readClassOfFile<TClass extends { readonly name: string }>(input: ReadClassOfFileInput<TClass>): TClass {
-  const { moduleNamespace, filePath, baseClassName, isClass } = input;
-  const name = nameOfClassFile(filePath);
+  const { moduleNamespace, filePath, baseClassName, isClass, directoryRule } = input;
+  const name = nameOfClassFile(filePath, directoryRule);
   const defaultExport = (moduleNamespace as { default?: unknown }).default;
   if (isClass(defaultExport)) {
     throw cloudFileError(filePath, `The class "${defaultExport.name}" is the default export; export it by name.`);
   }
   const classes = [...new Set(Object.values(moduleNamespace).filter(isClass))];
   if (classes.length === 0) {
-    throw cloudFileError(filePath, `The file exports no class that extends ${baseClassName}.`);
+    throw cloudFileError(filePath, `The file exports no class that extends ${baseClassName}.${directoryRule === undefined ? '' : ` ${directoryRule}`}`);
   }
   if (classes.length > 1) {
     const names = classes.map((candidate) => `"${candidate.name}"`).join(', ');

@@ -8,10 +8,16 @@ import type {
   SiteUserSelector,
 } from '@/sdk/domain/ports/out/site-user-pool-repository';
 
-export interface SiteUserPoolProfileInput {
-  readonly name?: string;
-  readonly attributes?: Readonly<Record<string, string>>;
-}
+import { SiteUserAccountsFuture } from './site-user-accounts-future';
+import {
+  assertDraftLanguage,
+  changesOfDraft,
+  draftWithGroups,
+  draftWithProfile,
+  EMPTY_SITE_USER_DRAFT,
+  type SiteUserDraft,
+  type SiteUserPoolProfileInput,
+} from './site-user-draft';
 
 export interface SiteUserPoolFutureParams {
   readonly repo: SiteUserPoolRepository;
@@ -100,27 +106,15 @@ export class SiteUserPoolUserFuture extends Future<never, never> {
   }
 
   profile(values: SiteUserPoolProfileInput): SiteUserPoolUserDraftFuture {
-    return new SiteUserPoolUserDraftFuture(
-      this.params,
-      this.selector,
-      values.name ?? '',
-      { ...(values.attributes ?? {}) },
-      [],
-    );
+    return new SiteUserPoolUserDraftFuture(this.params, this.selector, draftWithProfile(EMPTY_SITE_USER_DRAFT, values));
   }
 
   groups(...names: string[]): SiteUserPoolUserDraftFuture {
-    return new SiteUserPoolUserDraftFuture(
-      this.params,
-      this.selector,
-      '',
-      {},
-      [...names],
-    );
+    return new SiteUserPoolUserDraftFuture(this.params, this.selector, draftWithGroups(EMPTY_SITE_USER_DRAFT, names));
   }
 
   create(): SiteUserPoolCreateFuture {
-    return new SiteUserPoolCreateFuture(this.params, this.selector, '', {}, []);
+    return new SiteUserPoolCreateFuture(this.params, this.selector, EMPTY_SITE_USER_DRAFT);
   }
 
   group(name: string): SiteUserPoolUserGroupFuture {
@@ -143,8 +137,14 @@ export class SiteUserPoolUserFuture extends Future<never, never> {
     return new SiteUserPoolDeleteFuture(this.params, this.selector);
   }
 
+  /** The accounts on WhatsApp and Telegram from which the user talks with the agent of the site. */
+  linkedAccounts(): SiteUserAccountsFuture {
+    const { poolName, repo, siteId } = this.params;
+    return new SiteUserAccountsFuture(() => repo.linkedAccountsOf({ siteId, poolName, user: this.selector }));
+  }
+
   async resolve(): Promise<Result<never, string>> {
-    return err('Specify a user operation such as .create(), .group(...), .disable(), .enable(), .resetPassword(), or .delete().');
+    return err('Specify a user operation such as .create(), .profile(...).update(), .group(...), .disable(), .enable(), .resetPassword(), .delete(), or .linkedAccounts().');
   }
 }
 
@@ -152,45 +152,30 @@ export class SiteUserPoolUserDraftFuture extends Future<never, never> {
   constructor(
     private readonly params: SiteUserPoolFutureParams,
     private readonly selector: SiteUserSelector,
-    private readonly nameValue: string,
-    private readonly attributesValue: Readonly<Record<string, string>>,
-    private readonly groupsValue: readonly string[],
+    private readonly draft: SiteUserDraft,
   ) {
     super({ parent: undefined as never });
   }
 
   profile(values: SiteUserPoolProfileInput): SiteUserPoolUserDraftFuture {
-    return new SiteUserPoolUserDraftFuture(
-      this.params,
-      this.selector,
-      values.name !== undefined ? values.name : this.nameValue,
-      { ...this.attributesValue, ...(values.attributes ?? {}) },
-      this.groupsValue,
-    );
+    return new SiteUserPoolUserDraftFuture(this.params, this.selector, draftWithProfile(this.draft, values));
   }
 
   groups(...names: string[]): SiteUserPoolUserDraftFuture {
-    return new SiteUserPoolUserDraftFuture(
-      this.params,
-      this.selector,
-      this.nameValue,
-      this.attributesValue,
-      [...this.groupsValue, ...names],
-    );
+    return new SiteUserPoolUserDraftFuture(this.params, this.selector, draftWithGroups(this.draft, names));
   }
 
   create(): SiteUserPoolCreateFuture {
-    return new SiteUserPoolCreateFuture(
-      this.params,
-      this.selector,
-      this.nameValue,
-      this.attributesValue,
-      this.groupsValue,
-    );
+    return new SiteUserPoolCreateFuture(this.params, this.selector, this.draft);
+  }
+
+  /** Changes the name and the language of the user, and leaves alone what profile() did not name. */
+  update(): SiteUserPoolUpdateFuture {
+    return new SiteUserPoolUpdateFuture(this.params, this.selector, this.draft);
   }
 
   async resolve(): Promise<Result<never, string>> {
-    return err('Call .create().resolve() on a site user draft.');
+    return err('Call .create().resolve() or .update().resolve() on a site user draft.');
   }
 }
 
@@ -220,9 +205,7 @@ export class SiteUserPoolCreateFuture extends Future<SiteUserCreateResult, never
   constructor(
     private readonly params: SiteUserPoolFutureParams,
     private readonly selector: SiteUserSelector,
-    private readonly nameValue: string,
-    private readonly attributesValue: Readonly<Record<string, string>>,
-    private readonly groupsValue: readonly string[],
+    private readonly draft: SiteUserDraft,
   ) {
     super({ parent: undefined as never });
   }
@@ -232,15 +215,38 @@ export class SiteUserPoolCreateFuture extends Future<SiteUserCreateResult, never
       return err('user-pool/identity: create() requires an email selector.');
     }
     try {
+      assertDraftLanguage(this.draft);
+      const { attributes, groups, language = '', name = '' } = this.draft;
       const created = await this.params.repo.create({
         siteId: this.params.siteId,
         poolName: this.params.poolName,
         email: this.selector.value,
-        name: this.nameValue,
-        attributes: this.attributesValue,
-        groups: this.groupsValue,
+        name,
+        language,
+        attributes,
+        groups,
       });
       return ok(created);
+    } catch (error) {
+      return err(errorMessageOf(error));
+    }
+  }
+}
+
+export class SiteUserPoolUpdateFuture extends Future<void, never> {
+  constructor(
+    private readonly params: SiteUserPoolFutureParams,
+    private readonly selector: SiteUserSelector,
+    private readonly draft: SiteUserDraft,
+  ) {
+    super({ parent: undefined as never });
+  }
+
+  async resolve(): Promise<Result<void, string>> {
+    const { poolName, repo, siteId } = this.params;
+    try {
+      await repo.update({ siteId, poolName, user: this.selector, ...changesOfDraft(this.draft) });
+      return ok(undefined);
     } catch (error) {
       return err(errorMessageOf(error));
     }

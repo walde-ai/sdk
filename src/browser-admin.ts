@@ -74,7 +74,7 @@ export type { UserConversationSummary, ConversationsListInput } from './sdk/doma
 // Usage — the tenant's wallet and statement reads on the browser admin
 // (spec issues/2026-11-14-plan-included-usage); the reads are never
 // mediated, so no usage repository joins the mediation graph's exports
-export { UsageFuture, UsageSummaryFuture, UsageBreakdownFuture } from './sdk/infra/futures/usage-future';
+export { RunUsageFuture, UsageFuture, UsageSummaryFuture, UsageBreakdownFuture } from './sdk/infra/futures/usage-future';
 export type {
   UsageAllowances,
   UsageAllowanceBasis,
@@ -89,12 +89,24 @@ export type {
   UsageBreakdown,
   UsageBreakdownInput,
 } from './sdk/domain/entities/usage';
+export type { RunDayUsage, RunModelUsage, RunUsage, RunUsagePage, RunUsageQuery } from './sdk/domain/entities/run-usage';
 
 // Task error lookup — admin site task error futures and types (never mediated)
 export type { SiteTaskError } from './sdk/domain/entities/site-task-error';
 export { TASK_ERROR_ID_PATTERN } from './sdk/domain/entities/site-task-error';
 export { SiteTaskErrorsFuture } from './sdk/infra/futures/site-task-errors-future';
 export { SiteTaskErrorFindFuture } from './sdk/infra/futures/site-task-error-find-future';
+
+// The people of the account and what each may do (never mediated)
+export { PROJECT_PERMISSIONS, ACCOUNT_PERMISSIONS, PROJECT_ROLES } from './sdk/domain/entities/member-permissions';
+export type { ProjectPermission, AccountPermission, ProjectRole } from './sdk/domain/entities/member-permissions';
+export type { Member, InvitedMember, MemberInvitation, MemberAccess, MemberAccessInput, AccessLine, AccessLineInput } from './sdk/domain/entities/member';
+export { OwnAccess } from './sdk/domain/entities/own-access';
+export { MembersFuture } from './sdk/infra/futures/members-future';
+export { MemberFuture, MemberProjectFuture, MemberEveryProjectFuture, MemberAccountFuture, MemberOperationFuture } from './sdk/infra/futures/member-future';
+export { WaldeMemberError, WALDE_MEMBER_ERROR_REASONS, isWaldeMemberErrorReason } from './sdk/domain/errors/walde-member-error';
+export type { WaldeMemberErrorReason } from './sdk/domain/errors/walde-member-error';
+export type { StatedAccess, StatedAccessLine } from './sdk/domain/ports/out/members-repository';
 
 // Store browser — admin site store futures and types (never mediated)
 export type { SiteStoreSummary, SiteStoreIndexSummary, SiteStoreIndexStatus, SiteStorePage, SiteStoreDocument } from './sdk/domain/entities/site-store';
@@ -179,6 +191,31 @@ export type {
 } from './sdk/domain/entities/case/case-operations';
 export type { BlockedExecution, BlockedExecutionsParams, CaseOfExecution, ReleaseBlockedParams, ReleasedExecution } from './sdk/domain/entities/case/blocked-execution';
 export type { SiteVersionRef } from './sdk/domain/entities/case/site-version';
+// The workflow API (never mediated): the chains of `site({ id }).workflows()` and `.workflow({ name })`, and their answers.
+export { SiteWorkflowsFuture } from './sdk/infra/futures/site-workflows-future';
+export { SiteWorkflowFuture } from './sdk/infra/futures/site-workflow-future';
+export type { SiteWorkflowPlace } from './sdk/infra/futures/site-workflow-future';
+export type { SiteWorkflowsRepository } from './sdk/domain/ports/out/site-workflows-repository';
+export { HttpSiteWorkflowsRepository } from './sdk/infra/adapters/repositories/http-site-workflows-repo';
+export type {
+  WaldeCountedRuns,
+  WaldeRunFigures,
+  WaldeStepFigures,
+  WaldeWorkflowChanges,
+  WaldeWorkflowStepChange,
+  WaldeWorkflowStepDifference,
+  WaldeWorkflowSummary,
+  WaldeWorkflowVersionSummary,
+} from './sdk/domain/entities/workflow/walde-workflow-summary';
+export type {
+  WaldeWorkflowDefinition,
+  WaldeWorkflowDefinitionStep,
+  WaldeWorkflowStepAgent,
+  WaldeWorkflowStepTask,
+  WaldeWorkflowVersionDefinition,
+} from './sdk/domain/entities/workflow/walde-workflow-definition';
+export type { WaldeWorkflowRun, WaldeWorkflowRunCase, WaldeWorkflowRunGroup, WaldeWorkflowRunStep } from './sdk/domain/entities/workflow/walde-workflow-run';
+export type { WorkflowOperations, WorkflowPageParams, WorkflowRunsParams, WorkflowVersionParams } from './sdk/domain/entities/workflow/workflow-operations';
 export type { CaseAdminRepository } from './sdk/domain/ports/out/case-admin-repository';
 export { HttpCaseAdminRepository } from './sdk/infra/adapters/repositories/http-case-admin-repo';
 export { SiteStoresListFuture } from './sdk/infra/futures/site-stores-list-future';
@@ -342,6 +379,12 @@ export type {
   BillingInvoicesInput,
 } from './sdk/domain/entities/billing';
 export { WaldeWorkflowRequestError } from './sdk/domain/errors/walde-workflow-request-error';
+export type { ChatCallLine, ReconnectVoiceCallInput, StartedVoiceCall, StartVoiceCallInput, VoiceCall, VoiceCallDetail, VoiceCallLine, VoiceCallPreparation, VoiceCallTarget } from './sdk/domain/entities/voice-call';
+export { WaldeCallError, WALDE_CALL_ERROR_REASONS, isWaldeCallErrorReason } from './sdk/domain/errors/walde-call-error';
+export type { WaldeCallErrorReason } from './sdk/domain/errors/walde-call-error';
+export { CallFuture, CallOperationFuture, CallsFuture } from './sdk/infra/futures/calls-future';
+export type { VoiceCallsRepository } from './sdk/domain/ports/out/voice-calls-repository';
+export { HttpVoiceCallsRepository, CALLS_UNSUPPORTED_MESSAGE } from './sdk/infra/adapters/repositories/http-voice-calls-repo';
 export { WaldeBillingError, WALDE_BILLING_ERROR_REASONS, isWaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
 export type { WaldeBillingErrorReason } from './sdk/domain/errors/walde-billing-error';
 export { mintBillingRequestId, BILLING_REQUEST_ID_PATTERN, BILLING_INVOICES_MAX_LIMIT } from './sdk/infra/futures/billing-params';
@@ -371,7 +414,7 @@ export type { BillingStandingRepository } from './sdk/domain/ports/out/billing-s
 export { HttpBillingStandingRepository } from './sdk/infra/adapters/repositories/http-billing-standing-repo';
 
 // Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
-export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './sdk/domain/entities/open-item';
+export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState, WhatsAppAttentionOpenItem, WhatsAppAttentionReason, StripeAttentionOpenItem } from './sdk/domain/entities/open-item';
 
 // The Inbox — admin.inbox() and the pages of admin.chats({ limit, cursor, query }); never mediated
 export type { InboxNote, InboxNoteDetail, InboxNotesPage } from './sdk/domain/entities/inbox-note';
@@ -380,6 +423,9 @@ export type { ListPageInput } from './sdk/domain/entities/list-page';
 export { OpenItemsFuture, OpenItemsListFuture } from './sdk/infra/futures/open-items-future';
 export type { OpenItemsRepository } from './sdk/domain/ports/out/open-items-repository';
 export { HttpOpenItemsRepository } from './sdk/infra/adapters/repositories/http-open-items-repo';
+
+// The devices with notifications — admin.pushDevices(); never mediated
+export type { PushDevice, PushDeviceInput, PushEvents, PushSubscriptionInput } from './sdk/domain/entities/push-device';
 
 // GitHub — the result types and the error of admin.github() and project({ id }).github() (spec issues/2026-12-18-github-integration, spec-02); never mediated
 export type {
@@ -406,3 +452,40 @@ export { GitHubFuture, GitHubOperationFuture, GitHubAuthorizationFuture, GitHubI
 export { ProjectGitHubFuture } from './sdk/infra/futures/project-github-future';
 export type { GitHubIntegrationRepository } from './sdk/domain/ports/out/github-integration-repository';
 export { HttpGitHubRepository, GITHUB_UNSUPPORTED_MESSAGE } from './sdk/infra/adapters/repositories/http-github-repo';
+
+// The tenant's own WhatsApp numbers — admin.whatsapp(), project({ id }).whatsapp() and stage({ name }).whatsapp() (spec issues/2026-12-23-whatsapp-connector, spec-01); never mediated
+export type {
+  WhatsAppNumber,
+  WhatsAppNumberState,
+  WhatsAppNumberProblem,
+  WhatsAppNumberQuality,
+  WhatsAppStage,
+  WhatsAppTemplateReview,
+  WhatsAppTemplateStatus,
+  WhatsAppSignup,
+  WhatsAppConnectInput,
+  WhatsAppUseInput,
+} from './sdk/domain/entities/whatsapp';
+export { formatPhoneNumber } from './sdk/domain/entities/phone-number';
+export { WaldeWhatsAppError, WALDE_WHATSAPP_ERROR_REASONS, isWaldeWhatsAppErrorReason } from './sdk/domain/errors/walde-whatsapp-error';
+export type { WaldeWhatsAppErrorReason } from './sdk/domain/errors/walde-whatsapp-error';
+export { WhatsAppFuture, WhatsAppNumbersFuture, WhatsAppNumberFuture, WhatsAppNumberTemplatesFuture, WhatsAppOperationFuture, ProjectWhatsAppFuture, StageWhatsAppFuture } from './sdk/infra/futures/whatsapp-future';
+export type { WhatsAppRepository } from './sdk/domain/ports/out/whatsapp-repository';
+export { HttpWhatsAppRepository, WHATSAPP_UNSUPPORTED_MESSAGE } from './sdk/infra/adapters/repositories/http-whatsapp-repo';
+
+// The tenant's own Stripe accounts — admin.stripe(), project({ id }).stripe() and stage({ name }).stripe() (spec issues/2026-12-23-stripe-connector, spec-01); never mediated
+export type {
+  StripeConnection,
+  StripeConnectionMode,
+  StripeConnectionProblem,
+  StripeConnectionState,
+  StripeKeysInput,
+  StripeOverview,
+  StripeStage,
+  StripeUseInput,
+} from './sdk/domain/entities/stripe-connection';
+export { WaldeStripeError, WALDE_STRIPE_ERROR_REASONS, isWaldeStripeErrorReason } from './sdk/domain/errors/walde-stripe-error';
+export type { WaldeStripeErrorReason } from './sdk/domain/errors/walde-stripe-error';
+export { StripeFuture, StripeConnectionsFuture, StripeConnectionFuture, StripeOperationFuture, ProjectStripeFuture, StageStripeFuture } from './sdk/infra/futures/stripe-future';
+export type { StripeRepository } from './sdk/domain/ports/out/stripe-repository';
+export { HttpStripeRepository, STRIPE_UNSUPPORTED_MESSAGE } from './sdk/infra/adapters/repositories/http-stripe-repo';

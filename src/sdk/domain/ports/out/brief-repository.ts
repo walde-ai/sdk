@@ -45,7 +45,13 @@ export interface BriefRepository {
    * object's metadata); the confirming `assetAdd` carries the returned
    * `refKey` as its `uploadRefKey`.
    */
-  requestAssetUpload(briefId: string, contentType: string): Promise<BriefAssetUploadTarget>;
+  requestAssetUpload(request: BriefAssetUploadRequest): Promise<BriefAssetUploadTarget>;
+}
+
+export interface BriefAssetUploadRequest {
+  readonly briefId: string;
+  readonly contentType: string;
+  readonly sizeBytes: number;
 }
 
 export interface BriefAssetUploadTarget {

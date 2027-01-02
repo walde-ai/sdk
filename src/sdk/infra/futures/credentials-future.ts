@@ -1,9 +1,10 @@
-import { Future, Result, ok, err } from '@/std';
+import { Future, ok, err } from '@/std';
 import type { WaldeAdmin } from './walde-admin-future';
 import { Credentials } from '@/sdk/domain/entities';
+import type { CredentialsFailure, CredentialsFailureCode, CredentialsResult } from '@/sdk/domain/entities/credentials-failure';
 import { GetCredentials } from '@/sdk/domain/interactors/get-credentials';
 import { RefreshCredentials } from '@/sdk/domain/interactors/refresh-credentials';
-import { WaldeConfigurationError, WaldeUsageError } from '@/sdk/domain/errors';
+import { WaldeCredentialsError, WaldeUsageError } from '@/sdk/domain/errors';
 
 /**
  * Threshold in milliseconds (5 minutes) for auto-refresh
@@ -40,6 +41,19 @@ async function getValidCredentials(parent: WaldeAdmin): Promise<Credentials> {
   }
 }
 
+/**
+ * The failure of a step, with the text of the error and the code beside it.
+ * The code is not enumerable, so that for a caller who compares, prints or
+ * serializes the result it stays the `Err` with a text.
+ */
+function credentialsFailure(error: any): CredentialsFailure {
+  const code: CredentialsFailureCode = error instanceof WaldeCredentialsError ? error.code : 'other';
+  return Object.defineProperty(err(error.message), 'code', { value: code, enumerable: false }) as CredentialsFailure;
+}
+
+/** A `Future<string, WaldeAdmin>` whose failure has a code; the two types are interchangeable. */
+export type CredentialsTokenFuture = { resolve(): Promise<CredentialsResult<string>> } & Future<string, WaldeAdmin>;
+
 export class CredentialsFuture extends Future<Credentials, WaldeAdmin> {
   private operation: 'get' | 'refresh' | 'getToken' | null = null;
 
@@ -59,11 +73,11 @@ export class CredentialsFuture extends Future<Credentials, WaldeAdmin> {
     return future;
   }
 
-  getToken(): Future<string, WaldeAdmin> {
+  getToken(): CredentialsTokenFuture {
     return new TokenFuture({ parent: this.parent });
   }
 
-  async resolve(): Promise<Result<Credentials, any>> {
+  async resolve(): Promise<CredentialsResult<Credentials>> {
     try {
       const config = this.parent.getConfig();
       
@@ -81,7 +95,7 @@ export class CredentialsFuture extends Future<Credentials, WaldeAdmin> {
         throw new WaldeUsageError('No operation specified');
       }
     } catch (error: any) {
-      return err(error.message);
+      return credentialsFailure(error);
     }
   }
 }
@@ -91,17 +105,17 @@ class TokenFuture extends Future<string, WaldeAdmin> {
     super({ parent });
   }
 
-  async resolve(): Promise<Result<string, any>> {
+  async resolve(): Promise<CredentialsResult<string>> {
     try {
       const credentials = await getValidCredentials(this.parent);
       
       if (!credentials.isComplete()) {
-        throw new WaldeConfigurationError('No valid credentials available');
+        throw new WaldeCredentialsError('no-credentials', 'No valid credentials available');
       }
 
       return ok(credentials.idToken);
     } catch (error: any) {
-      return err(error.message);
+      return credentialsFailure(error);
     }
   }
 }

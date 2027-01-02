@@ -3,8 +3,10 @@ import { type Option, none } from '@/std';
 import type { ITaskLogger } from '@/sdk/domain/entities/task-context';
 import type { WaldeTool } from '@/sdk/domain/entities/tool';
 import type { WaldeRunPerson, WaldeToolRun } from '@/sdk/domain/entities/tool-context';
+import type { WaldeToolFiles } from '@/sdk/domain/entities/tool-files';
 import type { ToolOutcome } from '@/sdk/domain/entities/tool-outcome';
 
+import { RecordingToolFiles } from './recording-tool-files';
 import { RecordingTaskLogger } from './task-testing';
 import { ToolRuntime } from './tool-runtime';
 
@@ -42,6 +44,8 @@ export interface InvokeToolParams {
   readonly logger?: ITaskLogger;
   /** The stop signal of the run; one that never fires when omitted. */
   readonly signal?: AbortSignal;
+  /** The files of the run, such as a `RecordingToolFiles` that a test fills and reads back; none when omitted. */
+  readonly files?: WaldeToolFiles;
 }
 
 /** Runs one tool through the real runtime, with no agent and no model, and answers how the call ended. */
@@ -53,5 +57,6 @@ export async function invokeTool<TInput, TOutput>(
     logger: params.logger ?? new RecordingTaskLogger(),
     signal: params.signal ?? new AbortController().signal,
     run: params.run ?? createToolRun(),
+    files: params.files ?? new RecordingToolFiles(),
   });
 }

@@ -1,4 +1,5 @@
 import { cloudFileError, nameOfClassFile, readClassOfFile } from './cloud-class-file';
+import { STRIPE_GRANT_KIND_NAME } from './grant/stripe-grant';
 import { WaldeGrantSet } from './grant/walde-grant-set';
 import type { JsonSchemaDocument, JsonSchemaSide } from './json-schema/export-json-schema';
 import { WALDE_MODEL_CAPABILITIES, type WaldeModelCapability, isWaldeModelCapability } from './model-capability';
@@ -70,6 +71,10 @@ export class ToolDefinitionReader {
     if ('environment' in tool) {
       throw cloudFileError(filePath, `tool "${fileName}" declares "environment". A tool reads no variable and no secret; write a connector for a service that needs a key.`);
     }
+    const permissions = WaldeGrantSet.fromPermissions(tool.permissions, toolClass.name).entries();
+    if (permissions.some(({ kind }) => kind === STRIPE_GRANT_KIND_NAME)) {
+      throw cloudFileError(filePath, `tool "${fileName}" grants Stripe. A tool of an agent cannot use the Stripe account of the stage. Call Stripe from a task or an API.`);
+    }
     return Object.freeze({
       fileName,
       toolName: toolNameOf(fileName),
@@ -78,7 +83,7 @@ export class ToolDefinitionReader {
       inputJsonSchema: readSchema(tool, 'inputSchema', source),
       outputJsonSchema: readSchema(tool, 'outputSchema', source),
       needs: readNeeds(tool, source),
-      permissions: Object.freeze([...WaldeGrantSet.fromPermissions(tool.permissions, toolClass.name).entries()]),
+      permissions: Object.freeze([...permissions]),
     });
   }
 

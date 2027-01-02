@@ -18,10 +18,10 @@ import { nodeDeclaredEnvironmentProvider } from '@/sdk/infra/runtime/node-declar
 import { nodeTaskContextProvider } from '@/sdk/infra/runtime/node-task-context-provider';
 import { TaskRuntime } from '@/sdk/infra/runtime/task-runtime';
 import { isSqsEvent, unwrapSqsEvent } from '@/sdk/infra/runtime/queued-invocation';
-import type { RuntimeTaskInstance, TaskCloudFactory, TaskLoggerFactory } from '@/sdk/infra/runtime/task-runtime';
+import type { RuntimeTaskInstance, TaskCloudFactory, TaskLoggerFactory, TaskSiteFactory } from '@/sdk/infra/runtime/task-runtime';
 import type { InvocationAdapterRegistry } from '@/sdk/domain/entities/invocation-adapter-registry';
 import { ApiCallerGate } from '@/sdk/infra/runtime/api-caller-gate';
-import { MakeWaldeCloud } from '@/sdk/make-walde-cloud';
+import { MakeWaldeCloud, readTaskSite } from '@/sdk/make-walde-cloud';
 
 /** The pieces of the runtime a composition root may replace; each defaults to the Node production one. */
 export interface TaskHandlerDependencies<TSource extends BaseTriggerSource<string, unknown>> {
@@ -31,6 +31,7 @@ export interface TaskHandlerDependencies<TSource extends BaseTriggerSource<strin
   readonly callerGate?: ITaskCallerGate;
   readonly loggerFactory?: TaskLoggerFactory;
   readonly cloudFactory?: TaskCloudFactory;
+  readonly siteFactory?: TaskSiteFactory;
   readonly caseFactory?: TaskCaseFactory;
   /**
    * Where a record the task will not run goes, for the schedule and event
@@ -90,8 +91,8 @@ function loggerWithSite(site: TaskLogSite): TaskLoggerFactory {
  * the production ones — the HTTP, schedule and event adapters (the last two
  * forwarding dead letters through SQS), the Node context provider, the
  * caller gate over the project's user pools, the JSON logger,
- * `MakeWaldeCloud()` as the outbound surface, and the files of a case over
- * HTTP.
+ * `MakeWaldeCloud()` as the outbound surface, the address of the stage from
+ * the environment, and the files of a case over HTTP.
  */
 export function createTaskHandler<TSource extends BaseTriggerSource<string, unknown> = BaseTriggerSource<string, unknown>>(
   task: WaldeTask<unknown, unknown, TSource> | RuntimeTaskInstance,
@@ -113,6 +114,7 @@ export function createTaskHandler<TSource extends BaseTriggerSource<string, unkn
       callerGate: options.callerGate ?? new ApiCallerGate(options.userPools),
       loggerFactory: options.loggerFactory ?? loggerWithSite(taskLogSiteFromEnvironment()),
       cloudFactory: options.cloudFactory ?? (() => MakeWaldeCloud()),
+      siteFactory: options.siteFactory ?? readTaskSite,
       caseFactory: options.caseFactory ?? nodeTaskCaseFactory,
     },
     { taskName: options.taskName, defaultTaskKind: options.defaultTaskKind },

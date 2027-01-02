@@ -15,7 +15,8 @@
  *   `lastDay: true`, never both and never neither.
  * - `once`: a `local` wall time (`yyyy-mm-ddThh:mm:ss`), the same wall time
  *   in UTC as `instant`, and the `timeZone` the wall time belongs to.
- * - `cron`: a six-field `expression` and a `timeZone`.
+ * - `cron`: a six-field `expression` and a `timeZone`. No number in a field
+ *   lies outside of what EventBridge Scheduler documents for it.
  *
  * A `timeZone` is an IANA name that `Intl.DateTimeFormat` accepts.
  */
@@ -126,6 +127,17 @@ const INSTANT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})Z$/;
 const CRON_FIELD_PATTERN = /^[0-9A-Za-z*?,/#LW-]+$/;
 /** The day-of-month and day-of-week fields of a six-field expression. */
 const CRON_DAY_FIELDS: readonly number[] = Object.freeze([2, 4]);
+/** The numbers each field of a cron expression takes, in the order of the fields, as EventBridge Scheduler documents them. */
+const CRON_FIELD_RANGES: readonly { readonly name: string; readonly minimum: number; readonly maximum: number }[] = Object.freeze([
+  { name: 'minutes', minimum: 0, maximum: 59 },
+  { name: 'hours', minimum: 0, maximum: 23 },
+  { name: 'day-of-month', minimum: 1, maximum: 31 },
+  { name: 'month', minimum: 1, maximum: 12 },
+  { name: 'day-of-week', minimum: 1, maximum: 7 },
+  { name: 'year', minimum: 1970, maximum: 2199 },
+]);
+/** A number of a cron field, alone or with the `L` or the `W` that may follow it. */
+const CRON_NUMBER_PATTERN = /^(\d+)[LW]?$/;
 const DAYS_BY_MONTH: readonly number[] = Object.freeze([31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -349,6 +361,28 @@ function validateOnce(raw: Record<string, unknown>): ScheduleSpecValidation {
   return { ok: true, spec: { type: 'once', local, instant, timeZone } };
 }
 
+/**
+ * The first number of a cron expression that lies outside of its field, in
+ * the words of a refusal, or null when every number is inside.
+ *
+ * It reads the values of a field: those of a list, and both ends of a range.
+ * The step after a `/` and the week after a `#` are no values of the field,
+ * and a name such as `MON` is no number, so EventBridge Scheduler alone
+ * judges them.
+ */
+function cronNumberOutOfRange(fields: readonly string[]): string | null {
+  for (const [index, { name, minimum, maximum }] of CRON_FIELD_RANGES.entries()) {
+    const values = fields[index].split(',').flatMap((item) => item.split(/[/#]/)[0].split('-'));
+    for (const value of values) {
+      const number = CRON_NUMBER_PATTERN.exec(value)?.[1];
+      if (number !== undefined && !isIntegerBetween(Number(number), minimum, maximum)) {
+        return `has ${number} in its ${name} field, which takes ${minimum} to ${maximum}`;
+      }
+    }
+  }
+  return null;
+}
+
 function validateCron(raw: Record<string, unknown>): ScheduleSpecValidation {
   const expression = raw.expression;
   if (typeof expression !== 'string') {
@@ -374,12 +408,8 @@ function validateCron(raw: Record<string, unknown>): ScheduleSpecValidation {
   return { ok: true, spec: { type: 'cron', expression, timeZone } };
 }
 
-/**
- * The rule over a schedule spec. Answers the validated spec, with the
- * weekdays of a weekly schedule sorted from Monday, or the first field that
- * broke the rule and why.
- */
-export function validateScheduleSpec(input: unknown): ScheduleSpecValidation {
+/** All of {@link validateScheduleSpec} but the ranges of a cron expression. */
+function validateScheduleShape(input: unknown): ScheduleSpecValidation {
   if (!isRecord(input)) {
     return { ok: false, field: 'schedule', message: `is ${describe(input)}; it must be an object` };
   }
@@ -409,4 +439,18 @@ export function validateScheduleSpec(input: unknown): ScheduleSpecValidation {
     default:
       throw new Error(`Unknown schedule type: ${String(type)}`);
   }
+}
+
+/**
+ * The rule over a schedule spec. Answers the validated spec, with the
+ * weekdays of a weekly schedule sorted from Monday, or the first field that
+ * broke the rule and why.
+ */
+export function validateScheduleSpec(input: unknown): ScheduleSpecValidation {
+  const validation = validateScheduleShape(input);
+  if (!validation.ok || validation.spec.type !== 'cron') {
+    return validation;
+  }
+  const outOfRange = cronNumberOutOfRange(validation.spec.expression.trim().split(/\s+/));
+  return outOfRange === null ? validation : refused('expression', outOfRange);
 }

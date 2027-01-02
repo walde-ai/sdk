@@ -53,6 +53,8 @@ export interface WaldeCase {
     readonly executionId: string;
     readonly workflow: string;
     readonly state: 'pending' | 'running' | 'waiting' | 'paused' | 'succeeded' | 'failed' | 'cancelled';
+    /** How the workflow ended. `none` for a run that goes on, and for one that failed or was cancelled. */
+    readonly ending: 'none' | 'end' | 'escalate';
     readonly startedAt: string;
   };
   readonly openedAt: string;

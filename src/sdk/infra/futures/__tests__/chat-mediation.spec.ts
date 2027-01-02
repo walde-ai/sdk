@@ -57,6 +57,7 @@ function makeGraph(chatSessionRepo: ChatSessionRepository): MediationGraph {
     formatsRepo: undefined as never,
     contentRepo: undefined as never,
     sitesRepo: undefined as never,
+    openItemsRepo: undefined as never,
   };
 }
 

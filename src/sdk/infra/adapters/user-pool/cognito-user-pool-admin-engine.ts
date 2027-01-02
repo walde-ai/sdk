@@ -1,6 +1,7 @@
 import { type Option, type Result, err, none, ok, some } from '@/std';
 import { mapCognitoUserStatus } from '@/sdk/domain/entities/pool-user';
 import { USER_POOL_COGNITO_ATTRIBUTE_PREFIX } from '@/sdk/domain/entities/user-pool-definition';
+import { USER_LANGUAGE_ATTRIBUTE, userLanguageOf } from '@/sdk/domain/entities/user-language';
 import {
   WaldeUserPoolEngineError,
   WaldeUserPoolUserError,
@@ -94,6 +95,7 @@ function mapCognitoUserToSummary(wire: CognitoUserWire): RawPoolUserSummary {
   let email = '';
   let emailVerified = false;
   let name: string | undefined;
+  let language: string | undefined;
   let identities: string | undefined;
   const customAttributes: Record<string, string> = {};
 
@@ -109,6 +111,8 @@ function mapCognitoUserToSummary(wire: CognitoUserWire): RawPoolUserSummary {
       emailVerified = attr.Value === 'true';
     } else if (attr.Name === 'name') {
       name = attr.Value;
+    } else if (attr.Name === USER_LANGUAGE_ATTRIBUTE) {
+      language = userLanguageOf(attr.Value);
     } else if (attr.Name === 'identities') {
       identities = attr.Value;
     } else if (attr.Name.startsWith(USER_POOL_COGNITO_ATTRIBUTE_PREFIX)) {
@@ -123,6 +127,7 @@ function mapCognitoUserToSummary(wire: CognitoUserWire): RawPoolUserSummary {
     email: email.length > 0 ? email : username,
     emailVerified,
     name,
+    language,
     status: mapCognitoUserStatus(wire.UserStatus),
     enabled: wire.Enabled !== false,
     attributes: customAttributes,
@@ -271,6 +276,9 @@ export class CognitoUserPoolAdminEngine implements IUserPoolAdminEngine {
       if (input.name !== undefined) {
         userAttributes.push({ Name: 'name', Value: input.name });
       }
+      if (input.language !== undefined) {
+        userAttributes.push({ Name: USER_LANGUAGE_ATTRIBUTE, Value: input.language });
+      }
       for (const [attrName, attrValue] of Object.entries(input.attributes)) {
         userAttributes.push({
           Name: `${USER_POOL_COGNITO_ATTRIBUTE_PREFIX}${attrName}`,
@@ -315,6 +323,9 @@ export class CognitoUserPoolAdminEngine implements IUserPoolAdminEngine {
       const userAttributes: Array<{ Name: string; Value: string }> = [];
       if (input.name !== undefined) {
         userAttributes.push({ Name: 'name', Value: input.name });
+      }
+      if (input.language !== undefined) {
+        userAttributes.push({ Name: USER_LANGUAGE_ATTRIBUTE, Value: input.language });
       }
       for (const [attrName, attrValue] of Object.entries(input.attributes)) {
         userAttributes.push({

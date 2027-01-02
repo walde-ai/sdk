@@ -1,6 +1,6 @@
 {
   "name": "@walde.ai/sdk",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "description": "TypeScript SDK for Walde",
   "main": "dist/node.js",
   "types": "dist/node.d.ts",
@@ -65,6 +65,7 @@
   "devDependencies": {
     "@types/node": "^20.0.0",
     "@types/ws": "^8.18.1",
+    "stripe": "23.4.0",
     "tsc-alias": "^1.8.16",
     "typescript": "^5.0.0",
     "vitest": "^2.1.9",
@@ -83,7 +84,7 @@
     "@aws-sdk/s3-presigned-post": "^3.932.0",
     "@aws-sdk/s3-request-presigner": "^3.932.0",
     "@smithy/signature-v4": "^5.3.0",
-    "@walde.ai/ws-protocol": "0.13.0",
+    "@walde.ai/ws-protocol": "0.14.0",
     "amazon-cognito-identity-js": "^6.3.12",
     "esbuild": "^0.24.0",
     "gray-matter": "^4.0.3",

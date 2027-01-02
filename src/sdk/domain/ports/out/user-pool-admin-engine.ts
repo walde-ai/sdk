@@ -21,6 +21,8 @@ export interface RawPoolUserSummary {
   readonly email: string;
   readonly emailVerified: boolean;
   readonly name: string | undefined;
+  /** Two small letters. */
+  readonly language: string | undefined;
   readonly status: PoolUserStatus;
   readonly enabled: boolean;
   readonly attributes: Readonly<Record<string, string>>;
@@ -51,12 +53,16 @@ export interface RawPoolUserPage {
 export interface CreatePoolUserEngineInput {
   readonly email: string;
   readonly name: string | undefined;
+  /** Two small letters. */
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
 }
 
 export interface UpdatePoolUserAttributesEngineInput {
   readonly identity: UserPoolAdminIdentity;
   readonly name: string | undefined;
+  /** Two small letters. */
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
 }
 

@@ -204,7 +204,14 @@ describe('HttpBillingRepository', () => {
     }
   });
 
-  it('answers forbidden for a 403, whatever its text', async () => {
+  it('answers forbidden with the platform\'s sentence when that names the missing permission', async () => {
+    const sentence = 'You do not have permission to perform home.billing.manage. You need plan:change on the account.';
+    const error = await refusingRepo(refusal(403, sentence)).keepPlan().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(WaldeBillingError);
+    expect(error).toMatchObject({ reason: 'forbidden', message: sentence });
+  });
+
+  it('names the owners for any other 403', async () => {
     const error = await refusingRepo(refusal(403, 'home.billing.manage')).keepPlan().catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(WaldeBillingError);
     expect(error).toMatchObject({ reason: 'forbidden', message: 'Only account owners can manage billing.' });

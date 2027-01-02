@@ -4,6 +4,7 @@ import { AgentAvailabilityFuture } from './agent-availability-future';
 import type { ISiteAgentsRepository } from '@/sdk/domain/ports/out/site-agents-repository';
 import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
 import type { SiteVersionsRepository } from '@/sdk/domain/ports/out/site-versions-repository';
+import type { SiteWorkflowsRepository } from '@/sdk/domain/ports/out/site-workflows-repository';
 import type { CaseChainDependencies } from './site-case-future';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
 import type { ISiteFileTransfer } from '@/sdk/domain/ports/out/site-file-transfer';
@@ -25,9 +26,21 @@ import { SessionContextFuture } from './session-context-future';
 import { UsageFuture } from './usage-future';
 import { BillingFuture } from './billing-future';
 import { GitHubFuture } from './github-future';
+import { MeFuture } from './me-future';
+import { MemberFuture } from './member-future';
+import { MembersFuture } from './members-future';
+import { StripeFuture } from './stripe-future';
+import { LinkedAccountFuture, LinkedAccountsFuture } from './linked-accounts-future';
+import { WhatsAppFuture } from './whatsapp-future';
 import { OpenItemsFuture } from './open-items-future';
 import type { OpenItemsRepository } from '@/sdk/domain/ports/out/open-items-repository';
+import type { LinkedAccountKey } from '@/sdk/domain/entities/linked-account';
 import type { GitHubIntegrationRepository } from '@/sdk/domain/ports/out/github-integration-repository';
+import type { MeRepository } from '@/sdk/domain/ports/out/me-repository';
+import type { MembersRepository } from '@/sdk/domain/ports/out/members-repository';
+import type { StripeRepository } from '@/sdk/domain/ports/out/stripe-repository';
+import type { LinkedAccountsRepository } from '@/sdk/domain/ports/out/linked-accounts-repository';
+import type { WhatsAppRepository } from '@/sdk/domain/ports/out/whatsapp-repository';
 import { WorkspaceFuture } from './workspace-future';
 import { ApiFuture } from './api-future';
 import { WebSocketFuture } from './web-socket-future';
@@ -41,6 +54,7 @@ import { ConversationResourcesFuture } from './conversation-resources-future';
 import { HttpConversationsRepository } from '../adapters/repositories/http-conversations-repo';
 import { HttpConversationResourcesRepository } from '../adapters/repositories/http-conversation-resources-repo';
 import { ChatFuture } from './chat-future';
+import { CallFuture, CallsFuture } from './calls-future';
 import { CredentialsProvider } from '@/sdk/domain/ports/out/credentials-provider';
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
 import { ProjectRepository } from '@/sdk/domain/ports/out/project-repository';
@@ -79,6 +93,7 @@ import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
 import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provider';
 import { ChatSessionRepository } from '@/sdk/domain/ports/out/chat-session-repository';
+import type { VoiceCallsRepository } from '@/sdk/domain/ports/out/voice-calls-repository';
 
 interface WaldeAdminConfig {
   credentialsProvider: CredentialsProvider;
@@ -104,6 +119,8 @@ interface WaldeAdminConfig {
   wsEndpoint: string;
   assetEventRepo: IAssetEventRepo;
   chatSessionRepo: ChatSessionRepository;
+  /** The routes of voice calls; never mediated. */
+  voiceCallsRepo: VoiceCallsRepository;
   conversationsRepo: HttpConversationsRepository;
   conversationResourcesRepo: HttpConversationResourcesRepository;
   profileRepo: ProfileRepository;
@@ -117,8 +134,18 @@ interface WaldeAdminConfig {
   billingStandingRepo: BillingStandingRepository;
   /** The GitHub integration routes (spec issues/2026-12-18-github-integration, spec-02); never mediated. */
   githubRepo: GitHubIntegrationRepository;
+  /** The routes of the tenant's own WhatsApp numbers (spec issues/2026-12-23-whatsapp-connector, spec-01); never mediated. */
+  whatsappRepo: WhatsAppRepository;
+  /** The routes of the tenant's own Stripe accounts (spec issues/2026-12-23-stripe-connector, spec-01); never mediated. */
+  stripeRepo: StripeRepository;
   /** The open items route (spec issues/2026-12-22-hub-ux, spec-05); never mediated. */
   openItemsRepo: OpenItemsRepository;
+  /** The routes of the signed-in person's own record; never mediated. */
+  meRepo: MeRepository;
+  /** The routes of the people of the account; never mediated. */
+  membersRepo: MembersRepository;
+  /** The routes of the linked accounts; never mediated. */
+  linkedAccountsRepo: LinkedAccountsRepository;
   inboxNotesRepo: InboxNotesRepository;
   storeAdminRepo: StoreAdminRepository;
   /** The chart admin API; built from the API client when absent. */
@@ -134,6 +161,7 @@ interface WaldeAdminConfig {
   /** The case API, and the way a file gets on a case; never mediated. */
   caseChain: CaseChainDependencies;
   siteVersionsRepo: SiteVersionsRepository;
+  siteWorkflowsRepo: SiteWorkflowsRepository;
   /** The node client's transfer of a file from or to disk; absent on the browser client. */
   siteFileTransfer?: ISiteFileTransfer;
   siteEnvironmentRepo: SiteEnvironmentRepository;
@@ -174,6 +202,8 @@ export class WaldeAdmin extends Future<never, never> {
       projectId: params.id,
       deploymentsRepo: this.config.projectDeploymentsRepo,
       githubRepo: this.config.githubRepo,
+      whatsappRepo: this.config.whatsappRepo,
+      stripeRepo: this.config.stripeRepo,
     });
   }
 
@@ -288,8 +318,8 @@ export class WaldeAdmin extends Future<never, never> {
 
   /**
    * The billing subject (spec issues/2026-12-19-stripe-billing, spec-02):
-   * the plan, credits, card, details, and invoices of the tenant, for
-   * account owners. Never mediated: billing is live state.
+   * the plan, credits, card, details, and invoices of the
+   * tenant. Never mediated: billing is live state.
    */
   billing(): BillingFuture {
     return new BillingFuture({
@@ -303,19 +333,57 @@ export class WaldeAdmin extends Future<never, never> {
    * The GitHub subject (spec issues/2026-12-18-github-integration,
    * spec-02): the install and authorize URLs, GitHub's return, the
    * caller's authorization, and the tenant's installations and their
-   * repositories, for root users. Never mediated.
+   * repositories. Never mediated.
    */
   github(): GitHubFuture {
     return new GitHubFuture({ githubRepo: this.config.githubRepo });
   }
 
+  /** The tenant's own WhatsApp numbers: `signup`, `numbers`, `number({ id })`. */
+  whatsapp(): WhatsAppFuture {
+    return new WhatsAppFuture({ whatsappRepo: this.config.whatsappRepo });
+  }
+
+  /** The tenant's own Stripe accounts: `connections`, `connection({ id })`. */
+  stripe(): StripeFuture {
+    return new StripeFuture({ stripeRepo: this.config.stripeRepo });
+  }
+
   /**
    * What waits for a person across the tenant's projects (spec
    * issues/2026-12-22-hub-ux, spec-05): `openItems().list()`, newest first,
-   * for root users. Never mediated.
+   * of the projects that the person sees. Never mediated.
    */
   openItems(): OpenItemsFuture {
     return new OpenItemsFuture({ openItemsRepo: this.config.openItemsRepo });
+  }
+
+  /** The signed-in person's own record: `me()` reads it, `me().setName({ firstName, lastName })` changes it, and `me().access()` says what they may do. Never mediated. */
+  me(): MeFuture {
+    return new MeFuture({ meRepo: this.config.meRepo });
+  }
+
+  /** The people of the account: `members().list()` and `members().invite({ email, access })`. Never mediated. */
+  members(): MembersFuture {
+    return new MembersFuture({ membersRepo: this.config.membersRepo });
+  }
+
+  /** One person of the account, by the address that they were invited under: what they may do, their invitation, and their removal. Never mediated. */
+  member({ email }: { readonly email: string }): MemberFuture {
+    return new MemberFuture({ membersRepo: this.config.membersRepo, email });
+  }
+
+  /**
+   * The accounts on WhatsApp and Telegram that are linked to the people of the
+   * business: `linkedAccounts().list()`. Never mediated.
+   */
+  linkedAccounts(): LinkedAccountsFuture {
+    return new LinkedAccountsFuture({ linkedAccountsRepo: this.config.linkedAccountsRepo });
+  }
+
+  /** One of them: `linkedAccount(...).setDefaultAgent({ projectId, profile, policy })` and `.removeDefaultAgent()`. Never mediated. */
+  linkedAccount(account: LinkedAccountKey): LinkedAccountFuture {
+    return new LinkedAccountFuture({ linkedAccountsRepo: this.config.linkedAccountsRepo, account });
   }
 
   /** The caller's own notes: `inbox().notes({ limit, cursor, query })` and `inbox().note({ id })`. Never mediated. */
@@ -335,6 +403,15 @@ export class WaldeAdmin extends Future<never, never> {
 
   chat(params: { chatId: string }): ChatFuture {
     return new ChatFuture({ parent: this, chatSessionRepo: this.config.chatSessionRepo, chatId: params.chatId });
+  }
+
+  /** Voice calls between the signed-in person and an agent, where they are switched on. */
+  calls(): CallsFuture {
+    return new CallsFuture({ voiceCallsRepo: this.config.voiceCallsRepo });
+  }
+
+  call({ id }: { id: string }): CallFuture {
+    return new CallFuture({ voiceCallsRepo: this.config.voiceCallsRepo, callId: id });
   }
 
   workspace(): WorkspaceFuture {
@@ -427,6 +504,10 @@ export class WaldeAdmin extends Future<never, never> {
 
   get siteVersionsRepo(): SiteVersionsRepository {
     return this.config.siteVersionsRepo;
+  }
+
+  get siteWorkflowsRepo(): SiteWorkflowsRepository {
+    return this.config.siteWorkflowsRepo;
   }
 
   get caseChain(): CaseChainDependencies {

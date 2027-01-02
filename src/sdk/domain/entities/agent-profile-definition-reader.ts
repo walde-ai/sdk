@@ -1,14 +1,16 @@
 import { isWaldeAgentClass } from './agent';
 import type { AgentChatDefinition, AgentDefinition, AgentProfileDefinition } from './agent-definition';
 import { RESERVED_AGENT_HANDLE, agentHandleOf } from './agent-handle';
-import { MAX_AGENT_MODEL_LENGTH, MAX_CHAT_DESCRIPTION_LENGTH, MAX_CHAT_NAME_LENGTH } from './agent-limits';
+import { MAX_AGENT_MODEL_LENGTH, MAX_BUSINESS_NAME_LENGTH, MAX_CHAT_DESCRIPTION_LENGTH, MAX_CHAT_NAME_LENGTH } from './agent-limits';
 import { type WaldeAgentProfile, type WaldeAgentProfileClass, isWaldeAgentProfileClass } from './agent-profile';
 import { MAX_AGENT_PROFILE_NAME_LENGTH } from './agent-task-name';
+import { readAgentVoice } from './agent-voice';
 import { cloudFileError, nameOfClassFile, readClassOfFile } from './cloud-class-file';
 import { cloudSourcePathOf } from './cloud-source-path';
 import { readJobRuntime } from './job-runtime-reader';
 import { RESOURCE_NAME_PATTERN } from './resource-names';
 import { RUNTIME_BRAND } from './task-runtime-declaration';
+import { deriveUserPoolNameFromClass } from './user-pool-definition-reader';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
 import type { CloudJobRuntimeDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
 
@@ -76,9 +78,47 @@ function readRuntime(profile: WaldeAgentProfile, { name, sources }: ProfileSubje
   return readJobRuntime({ declaredOptions: runtime.options, triggerKinds: [], refusal });
 }
 
+/** The member of the definition that holds the voice; none for a profile that declares none. */
+function readVoice(profile: WaldeAgentProfile, { name, sources }: ProfileSubject): Pick<AgentProfileDefinition, 'voice'> {
+  if (profile.voice === undefined) {
+    return {};
+  }
+  const read = readAgentVoice(profile.voice);
+  if ('problem' in read) {
+    throw cloudFileError(sources.filePath, `"voice" of profile "${name}" ${read.problem}`);
+  }
+  return read;
+}
+
+/** Who reaches a chat beside the users of the account. The two members come together, because Walde tells these people who can read what they write. */
+function readChatPools(
+  { userPools, businessName }: Record<string, unknown>,
+  { name, filePath }: { readonly name: string; readonly filePath: string },
+): Pick<AgentChatDefinition, 'userPools' | 'businessName'> {
+  if (userPools === undefined) {
+    if (businessName !== undefined) {
+      throw cloudFileError(filePath, `the chat of profile "${name}" has a "businessName" and no "userPools", so nobody would read it. Name the pools, or remove it.`);
+    }
+    return {};
+  }
+  const names = Array.isArray(userPools) ? userPools.map(deriveUserPoolNameFromClass) : [];
+  if (names.length === 0 || !names.every((pool) => pool !== null)) {
+    throw cloudFileError(filePath, `"userPools" of the chat of profile "${name}" must be a list with at least one class that extends WaldeUserPool, or absent.`);
+  }
+  const twice = names.find((pool, index) => names.indexOf(pool) !== index);
+  if (twice !== undefined) {
+    throw cloudFileError(filePath, `"userPools" of the chat of profile "${name}" names the user pool "${twice}" twice.`);
+  }
+  if (!isText(businessName, MAX_BUSINESS_NAME_LENGTH)) {
+    throw cloudFileError(filePath, `the chat of profile "${name}" names user pools, so it needs a "businessName" of 1 to ${MAX_BUSINESS_NAME_LENGTH} characters. Walde tells the users under this name who can read what they write.`);
+  }
+  return { userPools: Object.freeze(names.sort()), businessName };
+}
+
 /** A chat as a profile declares it, with its handle. The scaffold of a profile checks what it is about to write here too. */
 export function readAgentChat(declared: unknown, { name, filePath }: { readonly name: string; readonly filePath: string }): AgentChatDefinition {
-  const { name: chatName, description } = (typeof declared === 'object' && declared !== null ? declared : {}) as Record<string, unknown>;
+  const members = (typeof declared === 'object' && declared !== null ? declared : {}) as Record<string, unknown>;
+  const { name: chatName, description } = members;
   if (!isText(chatName, MAX_CHAT_NAME_LENGTH)) {
     throw cloudFileError(filePath, `the chat name of profile "${name}" must have 1 to ${MAX_CHAT_NAME_LENGTH} characters.`);
   }
@@ -92,7 +132,7 @@ export function readAgentChat(declared: unknown, { name, filePath }: { readonly 
   if (handle === RESERVED_AGENT_HANDLE) {
     throw cloudFileError(filePath, `the chat name "${chatName}" of profile "${name}" is reserved to Walde's own agent.`);
   }
-  return Object.freeze({ name: chatName, description, handle });
+  return Object.freeze({ name: chatName, description, handle, ...readChatPools(members, { name, filePath }) });
 }
 
 /**
@@ -125,6 +165,7 @@ export class AgentProfileDefinitionReader {
       model: readModel(profile, subject),
       runtime: readRuntime(profile, subject),
       chat: profile.chat === undefined ? null : readAgentChat(profile.chat, { name, filePath: sources.filePath }),
+      ...readVoice(profile, subject),
     });
   }
 
@@ -152,5 +193,22 @@ export function assertDistinctChatHandles(profiles: readonly Pick<AgentProfileDe
       );
     }
     profilesByHandle.set(chat.handle, name);
+  }
+}
+
+/** One agent answers the users of a pool: a message from a phone names none. */
+export function assertOneAgentForEachPool(profiles: readonly Pick<AgentProfileDefinition, 'name' | 'chat'>[]): void {
+  const profilesByPool = new Map<string, string>();
+  for (const { name, chat } of [...profiles].sort((left, right) => (left.name < right.name ? -1 : 1))) {
+    for (const pool of chat?.userPools ?? []) {
+      const first = profilesByPool.get(pool);
+      if (first !== undefined) {
+        throw new WaldeConfigurationError(
+          `Profiles "${first}" and "${name}" both answer the users of the user pool "${pool}". One agent answers a pool: remove it from the "userPools" of the other.`,
+          { profiles: [first, name], pool },
+        );
+      }
+      profilesByPool.set(pool, name);
+    }
   }
 }

@@ -5,6 +5,7 @@ import { EstimateRepository } from '@/sdk/domain/ports/out/estimate-repository';
 import { FormatRepository } from '@/sdk/domain/ports/out/format-repository';
 import { ContentRepo } from '@/sdk/domain/ports/out/content-repo';
 import { SiteRepository } from '@/sdk/domain/ports/out/site-repository';
+import { OpenItemsRepository } from '@/sdk/domain/ports/out/open-items-repository';
 import { ChatsFuture } from './chats-future';
 import { ChatFuture } from './chat-future';
 import { ProjectsListFuture } from './projects-future';
@@ -15,8 +16,9 @@ import { EstimateFuture } from './estimate-future';
 import { FormatsListFuture } from './formats-future';
 import { SiteContentsListFuture } from './site-contents-future';
 import { BrowserSiteFuture } from './browser-site-future';
+import { OpenItemsListFuture } from './open-items-future';
 import { toSiteDto } from '@/sdk/domain/entities/site-dto';
-import { Result, ok } from '@/std';
+import { Result, err, ok } from '@/std';
 import { WaldeUsageError } from '@/sdk/domain/errors';
 
 /**
@@ -34,6 +36,7 @@ export interface MediationGraph {
   formatsRepo: FormatRepository;
   contentRepo: ContentRepo;
   sitesRepo: SiteRepository;
+  openItemsRepo: OpenItemsRepository;
 }
 
 /**
@@ -97,6 +100,17 @@ function hydrateSiteGet(siteId: string, sitesRepo: SiteRepository): HydratedFutu
   };
 }
 
+/** The `open-items.list` hydrated future: its error crosses the boundary as its message, as every other one does. */
+function hydrateOpenItemsList(openItemsRepo: OpenItemsRepository): HydratedFuture {
+  const future = new OpenItemsListFuture({ openItemsRepo });
+  return {
+    async resolve(): Promise<Result<unknown, string>> {
+      const result = await future.resolve();
+      return result.isErr() ? err(result.error.message) : result;
+    },
+  };
+}
+
 /**
  * Reconstructs a ready-to-resolve future from a command descriptor, given a
  * dependency graph. The inverse of a mediable future's `dehydrate()`.
@@ -139,6 +153,8 @@ export function hydrateCommand(descriptor: RawCommandDescriptor, graph: Mediatio
       const siteId = requireStringParam(descriptor, 'siteId');
       return hydrateSiteGet(siteId, graph.sitesRepo);
     }
+    case 'open-items.list':
+      return hydrateOpenItemsList(graph.openItemsRepo);
     default:
       throw new UnknownCommandOperationError(descriptor.op);
   }

@@ -115,7 +115,7 @@ export class GitHubInstallationFuture extends Future<never, never> {
 
 /**
  * `admin.github()` (spec issues/2026-12-18-github-integration, spec-02): the
- * tenant's side of the GitHub integration, for root users. Never mediated:
+ * tenant's side of the GitHub integration. Never mediated:
  * every read goes to the network.
  */
 export class GitHubFuture extends Future<never, never> {

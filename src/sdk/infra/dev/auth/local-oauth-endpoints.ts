@@ -8,6 +8,7 @@ import {
 import type { SrpVerifierFactory } from '@/sdk/domain/entities/auth/srp-verifier-factory';
 import { userPoolUsername } from '@/sdk/domain/entities/user-pool';
 import type { IClock } from '@/sdk/domain/ports/out/clock';
+import { escapeHtml } from '../escape-html';
 import type { LocalUserPoolUserRecord } from '../local-user-pool-store';
 import type { LocalAuthPoolEntry } from './local-auth-server';
 import type { LocalAuthConsole } from './local-auth-console';
@@ -140,10 +141,6 @@ function withGoogleIdentity(
     ];
   }
   return { ...attributes, identities: JSON.stringify(identities) };
-}
-
-function escapeHtml(value: string): string {
-  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 /**

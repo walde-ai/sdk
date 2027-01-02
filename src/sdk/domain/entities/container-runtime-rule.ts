@@ -66,7 +66,12 @@ export function isJobDiskGb(value: unknown): value is number {
 
 /** What a container pool runs with when its declaration leaves an option out. The size has no default. */
 export const CONTAINER_POOL_DEFAULTS = Object.freeze({
-  runsPerContainer: 20,
+  /**
+   * Measured on Fargate (`docs/infra/task-container-image.md`, "The load
+   * test"): 10 runs that work like an agent take 55% of the memory of a
+   * `c1.medium`, the smallest size, and 20 fill it.
+   */
+  runsPerContainer: 10,
   maxContainers: 5,
   minWarm: 0,
   idleTimeoutSeconds: 600,
@@ -78,8 +83,8 @@ export const CONTAINER_POOL_DEFAULTS = Object.freeze({
 export const CONTAINER_POOL_LIMITS = Object.freeze({
   minRunsPerContainer: 1,
   maxRunsPerContainer: 100,
-  /** Below it a process of Node.js has no room for the work of a run. */
-  minMemoryPerRunMb: 100,
+  /** Measured in the same test: the largest process of a run held 168 MB, here rounded up to 10 MB. */
+  minMemoryPerRunMb: 170,
   minContainers: 1,
   maxContainers: 50,
   minIdleTimeoutSeconds: 60,

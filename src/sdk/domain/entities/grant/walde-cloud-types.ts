@@ -36,6 +36,14 @@ import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
 import type { WaldeCloudCaseOperations, WaldeCloudCasesOperations } from '@/sdk/domain/ports/in/cloud-case-operations';
 import type { WaldeCaseCapability, WaldeCases } from './case-grant';
 import type { WaldeCaseOperationCapability, WaldeCasesOperationCapability } from './case-operation-capability';
+import type { WaldeCloudWhatsAppOperations, WhatsAppNumberParams } from '@/sdk/domain/ports/in/cloud-whatsapp-operations';
+import type { WaldeWhatsAppCapability, WaldeWhatsAppNumbers } from './whatsapp-grant';
+import type { WaldeCloudStripeAccountOperations, WaldeStripeClass } from '@/sdk/domain/ports/in/cloud-stripe-operations';
+import type { WaldeStripeAccount, WaldeStripeCapability } from './stripe-grant';
+import type { WaldeCloudStaffOperations } from '@/sdk/domain/ports/in/cloud-walde-staff-operations';
+import type { WaldeStaff, WaldeStaffCapability } from './walde-staff-grant';
+import type { WaldeCloudUsageOperations } from '@/sdk/domain/ports/in/cloud-usage-operations';
+import type { WaldeUsage, WaldeUsageCapability } from './walde-usage-grant';
 
 declare const WALDE_CLOUD_GRANTS: unique symbol;
 
@@ -315,6 +323,26 @@ export type WaldeGrantedCase<TCapabilities extends WaldeCaseCapability> = [TCapa
     : WaldeMissingPermission<WaldeCaseOperationCapability[K], 'case'>;
 } : never;
 
+/** One WhatsApp number of the stage, `this.cloud().whatsapp()`: everything on it needs the one capability, `send`. */
+export type WaldeGrantedWhatsApp<TCapabilities extends WaldeWhatsAppCapability> = [TCapabilities] extends [never]
+  ? { readonly [K in keyof WaldeCloudWhatsAppOperations]: WaldeMissingPermission<'send', 'whatsapp'> }
+  : WaldeCloudWhatsAppOperations;
+
+/** The Stripe account of the stage, `this.cloud().stripeAccount()`: its details need `read`. */
+export type WaldeGrantedStripeAccount<TCapabilities extends WaldeStripeCapability> = 'read' extends TCapabilities
+  ? WaldeCloudStripeAccountOperations
+  : { readonly [K in keyof WaldeCloudStripeAccountOperations]: WaldeMissingPermission<'read', 'Stripe account'> };
+
+/** The people who run Walde, `this.cloud().waldeStaff()`, typed by the handler's grants. */
+export type WaldeGrantedStaff<TCapabilities extends WaldeStaffCapability> = [TCapabilities] extends [never]
+  ? { readonly notify: WaldeMissingPermission<'notify', 'walde-staff'> }
+  : WaldeCloudStaffOperations;
+
+/** What the agents of the account used, `this.cloud().usage()`, typed by the handler's grants. */
+export type WaldeGrantedUsage<TCapabilities extends WaldeUsageCapability> = [TCapabilities] extends [never]
+  ? { readonly [K in keyof WaldeCloudUsageOperations]: WaldeMissingPermission<'read', 'usage'> }
+  : WaldeCloudUsageOperations;
+
 /**
  * The handler client type returned by `this.cloud()`. One client is
  * assignable to another exactly when it covers every grant triple of the
@@ -375,6 +403,26 @@ export type WaldeGrantedCloud<TGrant extends WaldeAnyGrant> = [TGrant] extends [
   cases(): WaldeGrantedCases<WaldeGrantCapabilities<TGrant, 'case', typeof WaldeCases>>;
   /** One case, by the number people use or by its id. */
   case(address: CaseParams): WaldeGrantedCase<WaldeGrantCapabilities<TGrant, 'case', typeof WaldeCases>>;
+  /** A WhatsApp number of the stage, by the name that the stage gives it. Without a name it is `default`. */
+  whatsapp(params?: WhatsAppNumberParams): WaldeGrantedWhatsApp<WaldeGrantCapabilities<TGrant, 'whatsapp', typeof WaldeWhatsAppNumbers>>;
+  /**
+   * Stripe's own client for the account of the stage. It takes the class of
+   * the package `stripe`, in the version that the project installed. A call
+   * that needs a capability without a grant throws Stripe's
+   * `StripePermissionError`.
+   */
+  stripe<TClient>(
+    this: [WaldeMatchingGrant<TGrant, 'stripe', typeof WaldeStripeAccount>] extends [never]
+      ? 'missing permission: add WaldeStripe.grant() to readonly permissions'
+      : unknown,
+    stripeClass: WaldeStripeClass<TClient>,
+  ): TClient;
+  /** Which Stripe account the stage uses, with the key that payment fields in a page need. */
+  stripeAccount(): WaldeGrantedStripeAccount<WaldeGrantCapabilities<TGrant, 'stripe', typeof WaldeStripeAccount>>;
+  /** The people who run Walde, for something that the application cannot handle alone. They are not the staff of the business. */
+  waldeStaff(): WaldeGrantedStaff<WaldeGrantCapabilities<TGrant, 'walde-staff', typeof WaldeStaff>>;
+  /** What the runs of agents used, in all projects of the account. */
+  usage(): WaldeGrantedUsage<WaldeGrantCapabilities<TGrant, 'usage', typeof WaldeUsage>>;
   userPool<TPoolClass extends WaldeUserPoolClass>(
     this: [WaldeMatchingGrant<TGrant, 'user-pool', TPoolClass>] extends [never]
       ? 'missing permission: add a grant of this user pool to readonly permissions'

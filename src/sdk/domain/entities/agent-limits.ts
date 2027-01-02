@@ -9,6 +9,9 @@ export const MAX_CHAT_NAME_LENGTH = 40;
 /** The most characters of a chat's description. */
 export const MAX_CHAT_DESCRIPTION_LENGTH = 200;
 
+/** The most characters of the name under which the users of a user pool know the business. */
+export const MAX_BUSINESS_NAME_LENGTH = 60;
+
 /** The most characters of a model's name. */
 export const MAX_AGENT_MODEL_LENGTH = 100;
 

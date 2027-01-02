@@ -76,7 +76,7 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
       tasksDeployed: 4, tasksDeleted: 0, storesCreated: 1, storesUpdated: 0, storesDeleted: 0,
       fileStoresCreated: 2, fileStoresUpdated: 0, fileStoresDeleted: 1,
       connectorsCreated: 1, connectorsUpdated: 2, connectorsDeleted: 3,
-      feedsCreated: 1, feedsDeleted: 2, agentsDeployed: 3, agentsDeleted: 1, workflowsPublished: 2, workflowsRetired: 1, caseCategoriesAdded: 4, caseCategoriesRemoved: 3,
+      feedsCreated: 1, feedsDeleted: 2, agentsDeployed: 3, agentsDeleted: 1, workflowsPublished: 2, workflowsRetired: 1, caseCategoriesAdded: 4, caseCategoriesRemoved: 3, whatsappTemplatesSubmitted: 2,
       userPoolsCreated: 0, userPoolsUpdated: 1, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 1, authorizersDeleted: 0,
     };
     const backend: BackendCommunication = {
@@ -125,7 +125,7 @@ describe('WriterApiCloudApiDeployStatusRepo', () => {
       tasksDeployed: 2, tasksDeleted: 0, storesCreated: 3, storesUpdated: 0, storesDeleted: 0,
       fileStoresCreated: 0, fileStoresUpdated: 0, fileStoresDeleted: 0,
       connectorsCreated: 0, connectorsUpdated: 0, connectorsDeleted: 0,
-      feedsCreated: 0, feedsDeleted: 0, agentsDeployed: 0, agentsDeleted: 0, workflowsPublished: 0, workflowsRetired: 0, caseCategoriesAdded: 0, caseCategoriesRemoved: 0,
+      feedsCreated: 0, feedsDeleted: 0, agentsDeployed: 0, agentsDeleted: 0, workflowsPublished: 0, workflowsRetired: 0, caseCategoriesAdded: 0, caseCategoriesRemoved: 0, whatsappTemplatesSubmitted: 0,
       userPoolsCreated: 0, userPoolsUpdated: 0, userPoolsDeleted: 0, authorizersCreated: 0, authorizersUpdated: 0, authorizersDeleted: 0,
     });
   });

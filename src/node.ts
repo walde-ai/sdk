@@ -5,6 +5,7 @@ export { MakeWaldeCloud } from './sdk/make-walde-cloud';
 export type { WaldeCloudConfig } from './sdk/make-walde-cloud';
 export type { WaldeCloudRelay } from './sdk/infra/futures/walde-cloud-future';
 export { MakeWaldeWorkspace } from './sdk/make-walde-workspace';
+export { BuiltUiCheckFuture } from './sdk/infra/futures/built-ui-check-future';
 export { CloudWorkspaceFuture, LegacyAccessFuture } from './sdk/infra/futures/cloud-workspace-future';
 export type { CloudWorkspaceParams } from './sdk/infra/futures/cloud-workspace-future';
 export {
@@ -46,6 +47,7 @@ export {
   LocalUserPoolUserDraftFuture,
   LocalUserPoolUserGroupFuture,
   LocalUserPoolCreateFuture,
+  LocalUserPoolUpdateFuture,
   LocalUserPoolGroupAddFuture,
   LocalUserPoolGroupRemoveFuture,
   LocalUserPoolDisableFuture,
@@ -55,6 +57,7 @@ export {
 } from './sdk/infra/futures/local-user-pool-future';
 export type { LocalUserPoolWorkspaceParams } from './sdk/infra/futures/local-user-pool-future';
 export type { IUserPoolAdminLog } from './sdk/infra/dev/local-file-user-pool-admin-engine';
+export type { BuiltUiCheck } from './sdk/domain/interactors/ui/check-built-ui';
 export type { LegacyStoreAccessFinding } from './sdk/domain/interactors/workspace/find-legacy-store-access';
 export { WaldeDevServer } from './sdk/infra/dev/walde-dev-server';
 export { LocalFileDeadLetterForwarder } from './sdk/infra/dev/local-file-dead-letter-forwarder';
@@ -68,6 +71,9 @@ export { triggerRunExitCodeOf, triggerOutcomeDocumentOf } from './sdk/domain/ent
 // The local event bus of `walde dev` (spec issues/2026-12-15-scheduled-event-triggers, part 3).
 export { LocalEventsFuture, LocalEventEmitFuture } from './sdk/infra/futures/local-events-future';
 export type { LocalEventsParams, LocalEventEmitRequest } from './sdk/infra/futures/local-events-future';
+export { LocalWhatsAppFuture, LocalWhatsAppReceiveFuture } from './sdk/infra/futures/local-whatsapp-future';
+export type { LocalWhatsAppParams } from './sdk/infra/futures/local-whatsapp-future';
+export type { LocalWhatsAppFile, LocalWhatsAppMessage } from './sdk/domain/ports/out/local-whatsapp-client';
 export { LocalEventsHttpClient, LOCAL_EVENTS_ROUTE_PREFIX } from './sdk/infra/adapters/local-events-http-client';
 export type { LocalEventPublishRequest, ILocalEventPublisher } from './sdk/domain/ports/out/local-event-publisher';
 // The feeds of `walde dev` from a terminal (spec issues/2026-12-22-walde-reactivity, part 3).
@@ -89,6 +95,10 @@ export { FileSkillDocumentReader } from './sdk/infra/adapters/file-skill-documen
 export { SkillWorkspaceFuture, ScaffoldSkillFuture } from './sdk/infra/futures/skill-workspace-future';
 export type { SkillWorkspaceParams } from './sdk/infra/futures/skill-workspace-future';
 export type { ScaffoldedSkill } from './sdk/domain/interactors/workspace/scaffold-skill';
+// WhatsApp templates: the scaffold behind `walde whatsapp template create`.
+export { WhatsAppTemplateWorkspaceFuture, ScaffoldWhatsAppTemplateFuture } from './sdk/infra/futures/whatsapp-template-workspace-future';
+export type { WhatsAppTemplateWorkspaceParams } from './sdk/infra/futures/whatsapp-template-workspace-future';
+export type { ScaffoldedWhatsAppTemplate } from './sdk/domain/interactors/workspace/scaffold-whatsapp-template';
 // Agents: the scaffolds behind `walde agent create` and `walde agent profile create`, and the check behind `walde agent check`.
 export { AgentWorkspaceFuture, AgentProfileWorkspaceFuture, ScaffoldAgentFuture, ScaffoldAgentProfileFuture } from './sdk/infra/futures/agent-workspace-future';
 export type { AgentWorkspaceParams, AgentProfileWorkspaceParams } from './sdk/infra/futures/agent-workspace-future';
@@ -353,6 +363,8 @@ export { MAX_AGENT_STEP_INPUT_LENGTH } from './sdk/domain/entities/agent-limits'
 export { AGENT_BUNDLE_API_VERSION } from './sdk/contracts/agent-bundle/v1/agent-bundle-v1';
 export type {
   AgentBundleCallV1,
+  AgentBundleFileAnswerV1,
+  AgentBundleFilesV1,
   AgentBundleParseV1,
   AgentBundleSkillV1,
   AgentBundleStepV1,
@@ -364,6 +376,7 @@ export { AGENT_BUNDLE_V2_API_VERSION } from './sdk/contracts/agent-bundle/v2/age
 export type { AgentBundle, AgentBundleToolV2, AgentBundleV2 } from './sdk/contracts/agent-bundle/v2/agent-bundle-v2';
 export { createToolRun, invokeTool } from './sdk/infra/runtime/tool-testing';
 export type { CreateToolRunParams, InvokeToolParams } from './sdk/infra/runtime/tool-testing';
+export { RecordingToolFiles } from './sdk/infra/runtime/recording-tool-files';
 export { ApiCallerGate } from './sdk/infra/runtime/api-caller-gate';
 export { OPEN_TASK_CALLER_GATE } from './sdk/domain/ports/out/task-caller-gate';
 export type {

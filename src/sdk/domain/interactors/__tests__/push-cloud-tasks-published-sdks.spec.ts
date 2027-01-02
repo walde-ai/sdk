@@ -9,6 +9,7 @@ import { DEPLOY_MANIFEST_API_VERSION, type DeployManifest } from '@/sdk/domain/p
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 import { DeployBucketS3Uploader } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
 import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
+import { bundleContentsOf } from '@/sdk/domain/ports/out/__tests__/bundle-contents-of';
 import { assertConnectors } from '../cloud/assert-connectors';
 import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
 import { FindUndeclaredEnvironmentReads } from '../cloud/find-undeclared-environment-reads';
@@ -39,12 +40,13 @@ async function push(output: CloudDescriptorRunOutput): Promise<{ manifest: Deplo
       build: async (input) => {
         bundled.push(input);
         return [
-          ...input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: Buffer.from(''), sourceFilePaths: [] })),
+          ...input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: bundleContentsOf(''), sourceFilePaths: [] })),
           ...(input.agents ?? []).map((agent) => ({
-            name: agent.taskName, lambdaName: `site-1-${agent.taskName}`, hash: 'sha256:x', sharedLambda: false, bundle: Buffer.from(''), sourceFilePaths: [], agentDefinitionHash: 'sha256:y',
+            name: agent.taskName, lambdaName: `site-1-${agent.taskName}`, hash: 'sha256:x', sharedLambda: false, bundle: bundleContentsOf(''), sourceFilePaths: [], agentDefinitionHash: 'sha256:y',
           })),
         ];
       },
+      discard: async () => undefined,
     },
     { request: async () => ({ accessKeyId: 'ak', secretAccessKey: 'sk', sessionToken: 'st', bucketName: 'site-1-deploy', region: 'eu-central-1', bundleEncodings: ['raw'] }) },
     new DeployBucketS3Uploader({ createS3Client: () => s3 }),
@@ -91,6 +93,8 @@ describe('PushCloudTasks with the descriptors of the published SDKs', () => {
   it.each<[UnreadCloudDirectory[], string]>([
     [[], DEPLOY_MANIFEST_API_VERSION],
     [['tools', 'skills'], DEPLOY_MANIFEST_API_VERSION],
+    [['templates'], '2027-01-10'],
+    [['steps', 'templates'], '2026-12-30'],
     [['steps'], '2026-12-30'],
     [['steps', 'cases'], '2026-12-27'],
     [['cases'], '2026-12-27'],

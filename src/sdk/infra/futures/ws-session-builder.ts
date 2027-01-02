@@ -1,6 +1,6 @@
 import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client-factory';
 import { TokenProvider } from '@/sdk/domain/ports/in/token-provider';
-import { InboxChangedData, CaseUpdatedData, ChatWorkflowRequestData, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatCostEstimateData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ErrorData, PongData } from '@walde.ai/ws-protocol';
+import { InboxChangedData, CaseUpdatedData, ChatWorkflowRequestData, CallStateData, CallLineData, CallEndedData, ChatSendData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatCreatedData, ChatReadyData, ChatStatusData, ChatAttachmentStatusData, ChatCostEstimateData, ChatTerminatedData, ChatAbortAckData, TaskStartedData, TaskCancelledData, TaskCompletedData, TaskFailedData, BriefUpdatedData, BriefTodosData, EstimateUpdatedData, UiNavData, ErrorData, PongData } from '@walde.ai/ws-protocol';
 import { WebSocketSessionFuture } from './web-socket-session-future';
 import type { WaldeAdmin } from './walde-admin-future';
 
@@ -35,6 +35,9 @@ export class WSSessionBuilder {
   private inboxChangedCallback: ((data: InboxChangedData) => void) | undefined;
   private caseUpdatedCallback: ((data: CaseUpdatedData) => void) | undefined;
   private workflowRequestCallback: ((data: ChatWorkflowRequestData) => void) | undefined;
+  private callStateCallback: ((data: CallStateData) => void) | undefined;
+  private callLineCallback: ((data: CallLineData) => void) | undefined;
+  private callEndedCallback: ((data: CallEndedData) => void) | undefined;
   private uiNavCallback: ((data: UiNavData) => void) | undefined;
   private errorCallback: ((data: ErrorData) => void) | undefined;
   private pongCallback: ((data: PongData) => void) | undefined;
@@ -157,6 +160,24 @@ export class WSSessionBuilder {
     return this;
   }
 
+  /** How a voice call of the caller stands, and whether the agent works on something said in it. A newer platform can send a state that this SDK does not name. */
+  onCallState(callback: (data: CallStateData) => void): WSSessionBuilder {
+    this.callStateCallback = callback;
+    return this;
+  }
+
+  /** Something was said in a voice call of the caller. A line that comes again has the same `seq`. */
+  onCallLine(callback: (data: CallLineData) => void): WSSessionBuilder {
+    this.callLineCallback = callback;
+    return this;
+  }
+
+  /** A voice call of the caller is over. The answers that its agent still gives come in the chat. */
+  onCallEnded(callback: (data: CallEndedData) => void): WSSessionBuilder {
+    this.callEndedCallback = callback;
+    return this;
+  }
+
   onUiNav(callback: (data: UiNavData) => void): WSSessionBuilder {
     this.uiNavCallback = callback;
     return this;
@@ -205,6 +226,9 @@ export class WSSessionBuilder {
       inboxChangedCallback: this.inboxChangedCallback,
       caseUpdatedCallback: this.caseUpdatedCallback,
       workflowRequestCallback: this.workflowRequestCallback,
+      callStateCallback: this.callStateCallback,
+      callLineCallback: this.callLineCallback,
+      callEndedCallback: this.callEndedCallback,
       uiNavCallback: this.uiNavCallback,
       errorCallback: this.errorCallback,
       pongCallback: this.pongCallback,

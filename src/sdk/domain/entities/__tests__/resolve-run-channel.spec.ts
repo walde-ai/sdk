@@ -18,6 +18,11 @@ const INPUT = z.object({
   sender: z.object({ scope: z.literal('walde'), userId: z.string() }),
   either: z.union([z.string(), z.object({ scope: z.enum(['walde', 'site']), userId: z.string() })]),
   customer: z.object({ scope: z.literal('site'), userId: z.string() }),
+  member: z.object({ scope: z.literal('pool'), pool: z.literal('members'), userId: z.uuid() }),
+  anybody: z.union([z.string(), z.object({ scope: z.literal('walde'), userId: z.string() }), z.object({ scope: z.literal('pool'), pool: z.string(), userId: z.string() })]),
+  loose: z.object({ scope: z.enum(['walde', 'pool']), pool: z.string().optional(), userId: z.string() }),
+  noPool: z.object({ scope: z.literal('pool'), userId: z.string() }),
+  maybePool: z.object({ scope: z.literal('pool'), pool: z.string().optional(), userId: z.string() }),
   maybe: z.string().nullable(),
 });
 const OWNER = WaldeUser.fromInput('ownerEmail');
@@ -92,16 +97,36 @@ describe('resolveRunChannel', () => {
   describe('the field that names the person', () => {
     const refusalOfField = (field: string, input?: z.ZodType): string => refusalOf([WaldeHub.use().allow('message', { to: WaldeUser.fromInput(field) as WaldeRecipient })], [], input);
 
-    it.each(['message', 'ownerEmail', 'sender', 'either'])('can be %s', (field) => {
+    it.each(['message', 'ownerEmail', 'sender', 'either', 'loose'])('can be %s', (field) => {
       expect(refusalOfField(field)).toBe('accepted');
     });
 
-    it.each(['total', 'nickname', 'customer', 'maybe'])('cannot be %s', (field) => {
+    describe('on a phone', () => {
+      const refusalOnPhone = (connector: typeof WaldeWhatsApp | typeof WaldeTelegram, field: string): string => refusalOf([connector.use().allow('message', { to: WaldeUser.fromInput(field) })]);
+
+      it.each(['message', 'ownerEmail', 'sender', 'either', 'loose', 'member', 'anybody'])('can be %s', (field) => {
+        expect(refusalOnPhone(WaldeWhatsApp, field)).toBe('accepted');
+        expect(refusalOnPhone(WaldeTelegram, field)).toBe('accepted');
+      });
+
+      it.each(['total', 'nickname', 'customer', 'maybe', 'noPool', 'maybePool'])('cannot be %s', (field) => {
+        const message = `${AT}the input field "${field}" of step "confirm-address" must be a required text, or a required object { scope: 'walde', userId } or { scope: 'pool', pool, userId }.`;
+        expect(refusalOnPhone(WaldeWhatsApp, field)).toBe(message);
+        expect(refusalOnPhone(WaldeTelegram, field)).toBe(message);
+      });
+
+      it('must be there, and the message names a user of a user pool too', () => {
+        expect(refusalOnPhone(WaldeWhatsApp, 'membre')).toContain('The fields that can name a user are: message, ownerEmail, sender, either, member, anybody, loose.');
+      });
+    });
+
+    // A user of a user pool has no hub.
+    it.each(['total', 'nickname', 'customer', 'maybe', 'member', 'anybody', 'noPool'])('cannot be %s', (field) => {
       expect(refusalOfField(field)).toBe(`${AT}the input field "${field}" of step "confirm-address" must be a required text, or a required object { scope: 'walde', userId }.`);
     });
 
     it('must be there, and the message names those that could be meant', () => {
-      expect(refusalOfField('ownerMail')).toBe(`${AT}WaldeUser.fromInput("ownerMail") names no field of the input of step "confirm-address". The fields that can name a user are: message, ownerEmail, sender, either.`);
+      expect(refusalOfField('ownerMail')).toBe(`${AT}WaldeUser.fromInput("ownerMail") names no field of the input of step "confirm-address". The fields that can name a user are: message, ownerEmail, sender, either, loose.`);
       expect(refusalOfField('toString', z.object({ total: z.number() }))).toBe(`${AT}WaldeUser.fromInput("toString") names no field of the input of step "confirm-address". None of its fields can name a user.`);
     });
 

@@ -11,13 +11,19 @@ import type { BundleTaskInput } from '@/sdk/domain/ports/out/bundle-builder';
 import { BundleBuilder, SHARED_BUNDLE_MAX_BYTES, MAX_BUNDLE_ENTRY_POINTS_PER_BUILD } from '@/sdk/infra/adapters/bundle-builder';
 
 // Every esbuild.build call goes through the real esbuild, counted.
-const esbuildBuildCalls = vi.hoisted(() => ({ count: 0, withoutMetafile: false, lastOutput: undefined as Uint8Array | undefined }));
+const esbuildBuildCalls = vi.hoisted(() => ({ count: 0, withoutMetafile: false, outputsInMemory: 0, lastOutdir: undefined as string | undefined, lastOutput: undefined as Uint8Array | undefined }));
 vi.mock('esbuild', async (importOriginal) => {
   const actual = await importOriginal<typeof import('esbuild')>();
   const build = (async (options: Parameters<typeof actual.build>[0]) => {
     esbuildBuildCalls.count += 1;
     const result = await actual.build(esbuildBuildCalls.withoutMetafile ? { ...options, metafile: false } : options);
-    esbuildBuildCalls.lastOutput = result.outputFiles?.[0].contents;
+    if (options.outdir !== undefined) {
+      esbuildBuildCalls.outputsInMemory += result.outputFiles?.length ?? 0;
+      esbuildBuildCalls.lastOutdir = options.outdir;
+    }
+    if (esbuildBuildCalls.withoutMetafile) {
+      esbuildBuildCalls.lastOutput = fs.readFileSync(path.join(options.outdir!, 'get-plan.js'));
+    }
     return result;
   }) as typeof actual.build;
   return { ...actual, build, default: { ...actual, build } };
@@ -26,6 +32,15 @@ vi.mock('esbuild', async (importOriginal) => {
 const SDK_PACKAGE_ROOT = path.resolve(__dirname, '../../../../..');
 const TEMP_ROOTS: string[] = [];
 const BUILD_TIMEOUT_MS = 60_000;
+
+const BUILDERS: BundleBuilder[] = [];
+
+/** A builder whose finished bundles the end of the test removes. */
+function bundleBuilder(params?: ConstructorParameters<typeof BundleBuilder>[0]): BundleBuilder {
+  const builder = new BundleBuilder(params);
+  BUILDERS.push(builder);
+  return builder;
+}
 
 function scaffoldCloud(files: Record<string, string>): {
   rootDir: string;
@@ -81,7 +96,8 @@ function text(bundle: Uint8Array): string {
   return Buffer.from(bundle).toString('utf8');
 }
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(BUILDERS.splice(0).map(async (builder) => await builder.discard()));
   while (TEMP_ROOTS.length > 0) {
     const dir = TEMP_ROOTS.pop();
     if (dir) {
@@ -92,6 +108,7 @@ afterEach(() => {
 
 beforeEach(() => {
   esbuildBuildCalls.count = 0;
+  esbuildBuildCalls.outputsInMemory = 0;
   esbuildBuildCalls.withoutMetafile = false;
 });
 
@@ -104,9 +121,9 @@ describe('BundleBuilder', () => {
         apiSource('refunds').replace("return { answer: \"ok\" };", 'return { answer: `${Policy.name} ${Refunds.name}` };'),
       ].join('\n'),
     });
-    const [built] = await new BundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'refunds')], userPoolFilePaths: [] });
+    const [built] = await bundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'refunds')], userPoolFilePaths: [] });
     const bundlePath = cloud.file('refunds.cjs');
-    fs.writeFileSync(bundlePath, built.bundle);
+    fs.writeFileSync(bundlePath, await built.bundle.read());
     const { handler } = createRequire(bundlePath)(bundlePath) as { handler(event: unknown): Promise<{ body: string }> };
     const response = await handler({ version: '2.0', rawPath: '/refunds', requestContext: { http: { method: 'POST', path: '/refunds' } }, headers: {} });
     expect(response.body).toContain('Refunds Refunds');
@@ -129,7 +146,7 @@ describe('BundleBuilder', () => {
       ].join('\n'),
     });
 
-    const builder = new BundleBuilder();
+    const builder = bundleBuilder();
     const first = await builder.build({
       siteId: 'site-1',
       tasks: [{ name: 'get-cart', kind: 'api', filePath: cloud.file('src/apis/get-cart.ts') }],
@@ -139,7 +156,7 @@ describe('BundleBuilder', () => {
     expect(first).toHaveLength(1);
     expect(first[0].name).toBe('get-cart');
     expect(first[0].lambdaName).toBe(`site-1-${createHash('sha256').update('get-cart').digest('hex').slice(0, 8)}`);
-    const firstCode = text(first[0].bundle);
+    const firstCode = text(await first[0].bundle.read());
     expect(firstCode).toContain('UsersUserPool');
     expect(firstCode).toContain('userPools:');
 
@@ -166,14 +183,14 @@ describe('BundleBuilder', () => {
     const cloud = scaffoldCloud({ 'src/apis/get-cart.ts': apiSource('get-cart') });
     const input = { siteId: 'site-1', tasks: [apiTask(cloud, 'get-cart')], userPoolFilePaths: [] };
 
-    const first = await new BundleBuilder().build(input);
-    const second = await new BundleBuilder().build(input);
+    const first = await bundleBuilder().build(input);
+    const second = await bundleBuilder().build(input);
 
-    expect(Buffer.from(second[0].bundle).equals(Buffer.from(first[0].bundle))).toBe(true);
+    expect(Buffer.from(await second[0].bundle.read()).equals(Buffer.from(await first[0].bundle.read()))).toBe(true);
     expect(second[0].hash).toBe(first[0].hash);
-    expect(first[0].hash).toBe(`sha256:${createHash('sha256').update(first[0].bundle).digest('hex')}`);
+    expect(first[0].hash).toBe(`sha256:${createHash('sha256').update(await first[0].bundle.read()).digest('hex')}`);
 
-    const code = text(first[0].bundle);
+    const code = text(await first[0].bundle.read());
     expect(code).not.toContain(os.tmpdir());
     expect(code).not.toContain(fs.realpathSync(os.tmpdir()));
     // No `walde-task-XXXXXX/` directory, the temporary entry directory
@@ -185,12 +202,44 @@ describe('BundleBuilder', () => {
     expect(code).toContain('// src/apis/get-cart.ts');
   }, BUILD_TIMEOUT_MS);
 
+  it('keeps the finished bundles on disk and not in memory, until they are discarded', async () => {
+    const cloud = scaffoldCloud({ 'src/apis/get-cart.ts': apiSource('get-cart'), 'src/apis/add-item.ts': apiSource('add-item') });
+    const tasks = [apiTask(cloud, 'get-cart'), apiTask(cloud, 'add-item')];
+    const builder = bundleBuilder({ maxEntryPointsPerBuild: 1 });
+    const bundles = await builder.build({ siteId: 'site-1', tasks, userPoolFilePaths: [] });
+    const directory = esbuildBuildCalls.lastOutdir!;
+
+    expect(esbuildBuildCalls.outputsInMemory).toBe(0);
+    expect(fs.readdirSync(directory)).toHaveLength(2);
+    for (const { hash, bundle } of bundles) {
+      const [once, again] = [await bundle.read(), await bundle.read()];
+      // Not `not.toBe`, which also compares two different buffers byte by byte.
+      expect(once === again).toBe(false);
+      expect(bundle.size).toBe(once.length);
+      expect(`sha256:${createHash('sha256').update(once).digest('hex')}`).toBe(hash);
+    }
+
+    await builder.discard();
+    expect(fs.existsSync(directory)).toBe(false);
+    await expect(bundles[0].bundle.read()).rejects.toThrow('ENOENT');
+  }, BUILD_TIMEOUT_MS);
+
+  it('discards what a build left that failed', async () => {
+    const cloud = scaffoldCloud({ 'src/apis/get-cart.ts': apiSource('get-cart'), 'src/apis/broken.ts': "import { gone } from './gone';\nexport class Broken { value = gone; }" });
+    const builder = bundleBuilder({ maxEntryPointsPerBuild: 1 });
+    await expect(builder.build({ siteId: 'site-1', tasks: [apiTask(cloud, 'get-cart'), apiTask(cloud, 'broken')], userPoolFilePaths: [] })).rejects.toThrow();
+    const directory = esbuildBuildCalls.lastOutdir!;
+    expect(fs.existsSync(directory)).toBe(true);
+    await builder.discard();
+    expect(fs.existsSync(directory)).toBe(false);
+  }, BUILD_TIMEOUT_MS);
+
   it('gives a task the same hash built alone and built beside another task', async () => {
     const cloud = scaffoldCloud({
       'src/apis/get-cart.ts': apiSource('get-cart'),
       'src/apis/add-item.ts': apiSource('add-item', 'added'),
     });
-    const builder = new BundleBuilder();
+    const builder = bundleBuilder();
 
     const alone = await builder.build({ siteId: 'site-1', tasks: [apiTask(cloud, 'get-cart')], userPoolFilePaths: [] });
     const together = await builder.build({
@@ -210,18 +259,18 @@ describe('BundleBuilder', () => {
     const input = { siteId: 'site-1', tasks: names.map((name) => apiTask(cloud, name)), userPoolFilePaths: [] };
 
     expect(MAX_BUNDLE_ENTRY_POINTS_PER_BUILD).toBe(10);
-    const batched = await new BundleBuilder({ maxEntryPointsPerBuild: 10 }).build(input);
+    const batched = await bundleBuilder({ maxEntryPointsPerBuild: 10 }).build(input);
     expect(esbuildBuildCalls.count).toBe(2);
 
     esbuildBuildCalls.count = 0;
   esbuildBuildCalls.withoutMetafile = false;
-    const single = await new BundleBuilder({ maxEntryPointsPerBuild: 11 }).build(input);
+    const single = await bundleBuilder({ maxEntryPointsPerBuild: 11 }).build(input);
     expect(esbuildBuildCalls.count).toBe(1);
 
     expect(batched.map((bundle) => bundle.name)).toEqual(names);
     expect(single.map((bundle) => bundle.name)).toEqual(names);
     for (let index = 0; index < names.length; index += 1) {
-      expect(Buffer.from(single[index].bundle).equals(Buffer.from(batched[index].bundle))).toBe(true);
+      expect(Buffer.from(await single[index].bundle.read()).equals(Buffer.from(await batched[index].bundle.read()))).toBe(true);
       expect(single[index].hash).toBe(batched[index].hash);
     }
   }, BUILD_TIMEOUT_MS);
@@ -254,30 +303,30 @@ describe('BundleBuilder', () => {
 
     it('wraps one tool per bundle, holds the hash of its definition, and leaves the user pools out', async () => {
       const cloud = scaffold();
-      const build = async (hash: string) => (await new BundleBuilder().build({
+      const build = async (hash: string) => (await bundleBuilder().build({
         siteId: 'site-1', tasks: [tool(cloud, 'stripe-list-prices', 'listPrices', hash)], userPoolFilePaths: [cloud.file('src/user-pools/users.ts')],
       }))[0];
       const first = await build('hash-of-one-skill');
-      expect(text(first.bundle)).toContain('hash-of-one-skill');
-      expect(text(first.bundle)).not.toContain('the-pool-marker');
+      expect(text(await first.bundle.read())).toContain('hash-of-one-skill');
+      expect(text(await first.bundle.read())).not.toContain('the-pool-marker');
       expect((await build('hash-of-another')).hash).not.toBe(first.hash);
       expect((await build('hash-of-one-skill')).hash).toBe(first.hash);
-      expect(await invoke(cloud, first.bundle, 'stripe-list-prices')).toMatchObject({ outcome: { kind: 'succeeded', output: '{"answer":"pi_1"}' } });
+      expect(await invoke(cloud, await first.bundle.read(), 'stripe-list-prices')).toMatchObject({ outcome: { kind: 'succeeded', output: '{"answer":"pi_1"}' } });
     }, BUILD_TIMEOUT_MS);
 
     it('holds the tools of one connector in a shared Lambda', async () => {
       const cloud = scaffold();
-      const bundles = await new BundleBuilder().build({
+      const bundles = await bundleBuilder().build({
         siteId: 'site-1', userPoolFilePaths: [],
         tasks: [tool(cloud, 'stripe-list-prices', 'listPrices', 'h1'), tool(cloud, 'stripe-refund-payment', 'refundPayment', 'h2')],
         sharedLambdas: [{ lambdaName: 'site-1-0a1b2c3d', tasks: ['stripe-list-prices', 'stripe-refund-payment'] }],
       });
-      expect(await invoke(cloud, bundles[0].bundle, 'stripe-refund-payment')).toMatchObject({ outcome: { kind: 'succeeded', output: '{"answer":"refund pi_1"}' } });
+      expect(await invoke(cloud, await bundles[0].bundle.read(), 'stripe-refund-payment')).toMatchObject({ outcome: { kind: 'succeeded', output: '{"answer":"refund pi_1"}' } });
     }, BUILD_TIMEOUT_MS);
   });
 
   it('makes no esbuild call and answers no bundle for an empty task list', async () => {
-    const result = await new BundleBuilder().build({ siteId: 'site-1', tasks: [], userPoolFilePaths: [] });
+    const result = await bundleBuilder().build({ siteId: 'site-1', tasks: [], userPoolFilePaths: [] });
     expect(result).toEqual([]);
     expect(esbuildBuildCalls.count).toBe(0);
   });
@@ -287,7 +336,7 @@ describe('BundleBuilder', () => {
       'src/apis/get-cart.ts': apiSource('get-cart'),
       'src/apis/legacy.js': 'export class Legacy {}',
     });
-    const attempt = new BundleBuilder().build({
+    const attempt = bundleBuilder().build({
       siteId: 'site-1',
       tasks: [apiTask(cloud, 'get-cart'), { name: 'legacy', kind: 'api', filePath: cloud.file('src/apis/legacy.js') }],
       userPoolFilePaths: [],
@@ -315,7 +364,7 @@ describe('BundleBuilder', () => {
     });
     const root = fs.realpathSync(cloud.rootDir);
 
-    const bundles = await new BundleBuilder().build({
+    const bundles = await bundleBuilder().build({
       siteId: 'site-1',
       tasks: [apiTask(cloud, 'get-plan'), apiTask(cloud, 'get-rates')],
       userPoolFilePaths: [cloud.file('src/user-pools/users.ts')],
@@ -330,7 +379,7 @@ describe('BundleBuilder', () => {
       ['get-rates', ['src/apis/get-rates.ts', 'src/lib/rates.ts', 'src/user-pools/users.ts']],
     ]);
     // The SDK's own code is in the bundle, linked from outside a node_modules directory.
-    expect(text(bundles[0].bundle)).toContain('createTaskHandler');
+    expect(text(await bundles[0].bundle.read())).toContain('createTaskHandler');
   }, BUILD_TIMEOUT_MS);
 
   it('names the files that import a module that starts programs, with the package that holds them', async () => {
@@ -348,7 +397,7 @@ describe('BundleBuilder', () => {
       ].join('\n'),
     });
     const root = fs.realpathSync(cloud.rootDir);
-    const bundles = await new BundleBuilder().build({
+    const bundles = await bundleBuilder().build({
       siteId: 'site-1',
       tasks: [apiTask(cloud, 'convert-image'), apiTask(cloud, 'get-plan')],
       userPoolFilePaths: [],
@@ -368,7 +417,7 @@ describe('BundleBuilder', () => {
     const cloud = scaffoldCloud({ 'src/apis/get-plan.ts': readsTime('get-plan'), 'src/apis/get-rates.ts': readsTime('get-rates') });
     const tasks = ['get-plan', 'get-rates'].map((name) => ({ ...apiTask(cloud, name), routeName: name }));
     const build = async (sharedLambdas: { lambdaName: string; tasks: string[] }[]): Promise<Uint8Array> =>
-      (await new BundleBuilder().build({ siteId: 'site-1', tasks, userPoolFilePaths: [], sharedLambdas }))[0].bundle;
+      await (await bundleBuilder().build({ siteId: 'site-1', tasks, userPoolFilePaths: [], sharedLambdas }))[0].bundle.read();
     const context = { functionName: 'f', awsRequestId: 'r', logGroupName: 'g', logStreamName: 's', getRemainingTimeInMillis: () => 0 };
     vi.spyOn(console, 'log').mockImplementation(() => undefined);
 
@@ -385,7 +434,7 @@ describe('BundleBuilder', () => {
   it('builds the bytes esbuild builds without a metafile, so hashes do not change', async () => {
     const cloud = scaffoldCloud({ 'src/apis/get-plan.ts': apiSource('get-plan') });
     const build = async (): Promise<string> =>
-      (await new BundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'get-plan')], userPoolFilePaths: [] }))[0].hash;
+      (await bundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'get-plan')], userPoolFilePaths: [] }))[0].hash;
 
     const withMetafile = await build();
     esbuildBuildCalls.withoutMetafile = true;
@@ -412,7 +461,7 @@ describe('BundleBuilder', () => {
         'src/apis/health.ts': apiSource('health'),
       });
       const tasks = ['list-orders', 'health', 'get-order'].map((name) => ({ ...apiTask(cloud, name), routeName: name }));
-      const build = async (input: BundleTaskInput[], names: string[]) => await new BundleBuilder().build({
+      const build = async (input: BundleTaskInput[], names: string[]) => await bundleBuilder().build({
         siteId: 'site-1', tasks: input, userPoolFilePaths: [], sharedLambdas: [{ lambdaName: LAMBDA, tasks: names }],
       });
 
@@ -423,11 +472,11 @@ describe('BundleBuilder', () => {
       ]);
       expect(list.bundle).toBe(get.bundle);
       expect(list.hash).toBe(get.hash);
-      expect(list.bundle.length).toBeLessThan(health.bundle.length * 1.2);
+      expect(list.bundle.size).toBeLessThan(health.bundle.size * 1.2);
       expect((await build([...tasks].reverse(), ['get-order', 'list-orders'])).find(({ name }) => name === 'get-order')?.hash).toBe(get.hash);
 
       // The Lambda of its own is byte for byte the one built without any shared Lambda.
-      const [alone] = await new BundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'health')], userPoolFilePaths: [] });
+      const [alone] = await bundleBuilder().build({ siteId: 'site-1', tasks: [apiTask(cloud, 'health')], userPoolFilePaths: [] });
       expect(health.hash).toBe(alone.hash);
     }, BUILD_TIMEOUT_MS);
 
@@ -439,7 +488,7 @@ describe('BundleBuilder', () => {
         'src/apis/put-order.ts': `import { erp } from '../lib/erp';\n${apiSource('put-order').replace('answer: "ok"', 'answer: erp()')}`,
       });
       const root = fs.realpathSync(cloud.rootDir);
-      const bundles = await new BundleBuilder().build({
+      const bundles = await bundleBuilder().build({
         siteId: 'site-1',
         tasks: [apiTask(cloud, 'get-order'), apiTask(cloud, 'put-order')],
         userPoolFilePaths: [cloud.file('src/user-pools/users.ts')],
@@ -457,14 +506,14 @@ describe('BundleBuilder', () => {
         'src/apis/broken.ts': `${apiSource('broken')}\nthrow new Error('no ERP');`,
         'src/apis/get-order.ts': apiSource('get-order', 'one order'),
       });
-      const [bundle] = await new BundleBuilder().build({
+      const [bundle] = await bundleBuilder().build({
         siteId: 'site-1',
         tasks: [['broken', 'broken'], ['get-order', 'orders/one']].map(([name, routeName]) => ({ ...apiTask(cloud, name), routeName })),
         userPoolFilePaths: [],
         sharedLambdas: [{ lambdaName: LAMBDA, tasks: ['broken', 'get-order'] }],
       });
       vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      const handler = handlerOf(bundle.bundle, cloud.rootDir);
+      const handler = handlerOf(await bundle.bundle.read(), cloud.rootDir);
       const statuses: number[] = [];
       for (const route of ['broken', 'broken', 'orders/one', 'get-order']) {
         statuses.push((await handler({ routeKey: `POST /${route}`, requestContext: { http: { method: 'POST' } } })).statusCode);
@@ -480,7 +529,7 @@ describe('BundleBuilder', () => {
         'src/apis/list-orders.ts': `import { data } from '../lib/data';\n${apiSource('list-orders').replace('answer: "ok"', 'answer: data')}`,
         'src/lib/data.ts': `export const data = "${'x'.repeat(SHARED_BUNDLE_MAX_BYTES)}";`,
       });
-      const attempt = new BundleBuilder().build({
+      const attempt = bundleBuilder().build({
         siteId: 'site-1',
         tasks: [apiTask(cloud, 'get-order'), apiTask(cloud, 'list-orders')],
         userPoolFilePaths: [],
@@ -512,22 +561,22 @@ describe('BundleBuilder', () => {
       });
       const feeds = [cloud.file('src/feeds/stock.ts'), cloud.file('src/feeds/announcements.ts')];
       const input = { siteId: 'site-1', tasks: [apiTask(cloud, 'get-cart')], userPoolFilePaths: [cloud.file('src/user-pools/users.ts')] };
-      const built = await new BundleBuilder().build({ ...input, feedFilePaths: feeds });
+      const built = await bundleBuilder().build({ ...input, feedFilePaths: feeds });
       expect(built.map((bundle) => bundle.name)).toEqual(['get-cart', 'walde-feed-gate']);
       expect(built[1].lambdaName).toMatch(/^site-1-[0-9a-f]{8}$/);
 
       // The order of the files does not change the gate, and the feeds do not change a task.
-      const again = await new BundleBuilder().build({ ...input, feedFilePaths: [...feeds].reverse() });
+      const again = await bundleBuilder().build({ ...input, feedFilePaths: [...feeds].reverse() });
       expect(again[1].hash).toBe(built[1].hash);
-      const without = await new BundleBuilder().build(input);
+      const without = await bundleBuilder().build(input);
       expect(without.map((bundle) => bundle.hash)).toEqual([built[0].hash]);
 
       // A project with feeds and no task still gets its gate.
-      const alone = await new BundleBuilder().build({ ...input, tasks: [], feedFilePaths: feeds });
+      const alone = await bundleBuilder().build({ ...input, tasks: [], feedFilePaths: feeds });
       expect(alone.map((bundle) => bundle.hash)).toEqual([built[1].hash]);
 
       const file = cloud.file('gate.cjs');
-      fs.writeFileSync(file, built[1].bundle);
+      fs.writeFileSync(file, await built[1].bundle.read());
       const { handler } = createRequire(file)(file) as { handler(event: unknown): Promise<unknown> };
       const token = Buffer.from(JSON.stringify({ v: 1, idToken: '', params: {} })).toString('base64url');
       const subscribe = async (feed: string): Promise<unknown> => await handler({
@@ -562,7 +611,7 @@ describe('BundleBuilder', () => {
         'src/apis/get-cart.ts': apiSource('get-cart', answer), 'src/workflows/orders.ts': workflow, 'src/workflows/orders.versions.ts': VERSIONS,
       });
       fs.symlinkSync(path.join(SDK_PACKAGE_ROOT, 'node_modules/zod'), cloud.file('node_modules/zod'), 'dir');
-      const bundles = await new BundleBuilder().build({
+      const bundles = await bundleBuilder().build({
         siteId: 'site-1',
         tasks: [apiTask(cloud, 'get-cart')],
         userPoolFilePaths: [],
@@ -586,7 +635,7 @@ describe('BundleBuilder', () => {
     it('answers the engine with the classes in the order of the chain', async () => {
       const { cloud, bundles } = await build('ok');
       const bundlePath = cloud.file('orders.upgrade.cjs');
-      fs.writeFileSync(bundlePath, bundles[1].bundle);
+      fs.writeFileSync(bundlePath, await bundles[1].bundle.read());
       const { handler } = createRequire(bundlePath)(bundlePath) as { handler: (event: unknown, context: unknown) => Promise<unknown> };
 
       expect(await handler({

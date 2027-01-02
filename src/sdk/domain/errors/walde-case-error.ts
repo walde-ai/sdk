@@ -33,6 +33,8 @@ export const CASE_ERROR_REASONS = Object.freeze([
   'assignee-required',
   'too-many-tags',
   'too-many-files',
+  // The account uploaded what it can in one day. Uploads work again at 00:00 UTC.
+  'upload-limit',
   'busy',
   'too-many-requests',
   // The case API never answers these two: they are about the posts and the files of a step.

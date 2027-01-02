@@ -79,6 +79,16 @@ describe('CoreHttpRequestHandler', () => {
   });
 
   it.each([
+    ['30', { retryAfterSeconds: 30 }],
+    ['Wed, 30 Dec 2026 10:00:00 GMT', {}],
+    ['', {}],
+  ])('adds the seconds of the Retry-After %j', async (value, added) => {
+    const error = await failureOf(async () => new Response(null, { status: 503, statusText: 'Busy', headers: { 'Retry-After': value } }));
+
+    expect(error.details).toEqual({ statusCode: 503, statusMessage: 'Busy', url: `${BASE_URL}/items`, response: null, ...added });
+  });
+
+  it.each([
     ['an answer that is not the JSON it claims to be', async (): Promise<Response> => new Response('{"items"', { status: 200, headers: JSON_HEADERS }), undefined, SyntaxError],
     ['a body that cannot be serialized', async (): Promise<Response> => new Response('{}', { headers: JSON_HEADERS }), { count: 1n }, TypeError],
     ['an error the injected fetch classified', async (): Promise<Response> => { throw new WaldeAuthenticationError('Refused'); }, undefined, WaldeAuthenticationError],

@@ -34,6 +34,7 @@ import { TokenRefreshProvider } from '@/sdk/domain/ports/out/token-refresh-provi
 import { IWebSocketClientFactory } from '@/sdk/domain/ports/in/web-socket-client-factory';
 import { IAssetEventRepo } from '@/sdk/domain/ports/out/asset-event-repo';
 import { ChatSessionRepository } from '@/sdk/domain/ports/out/chat-session-repository';
+import type { VoiceCallsRepository } from '@/sdk/domain/ports/out/voice-calls-repository';
 import { FutureMediator } from '@/sdk/domain/ports/out/future-mediator';
 import { WaldeUsageError } from '@/sdk/domain/errors';
 
@@ -60,10 +61,26 @@ import { ConversationResourcesFuture } from './conversation-resources-future';
 import { UsageFuture } from './usage-future';
 import { BillingFuture } from './billing-future';
 import { GitHubFuture } from './github-future';
+import { MeFuture } from './me-future';
+import { MemberFuture } from './member-future';
+import { MembersFuture } from './members-future';
+import { StripeFuture } from './stripe-future';
+import { LinkedAccountFuture, LinkedAccountsFuture } from './linked-accounts-future';
+import { WhatsAppFuture } from './whatsapp-future';
 import { OpenItemsFuture } from './open-items-future';
+import { PushDevicesFuture } from './push-devices-future';
 import type { OpenItemsRepository } from '@/sdk/domain/ports/out/open-items-repository';
+import type { PushDevicesRepository } from '@/sdk/domain/ports/out/push-devices-repository';
+import type { SiteWorkflowsRepository } from '@/sdk/domain/ports/out/site-workflows-repository';
+import type { LinkedAccountKey } from '@/sdk/domain/entities/linked-account';
 import type { GitHubIntegrationRepository } from '@/sdk/domain/ports/out/github-integration-repository';
+import type { MeRepository } from '@/sdk/domain/ports/out/me-repository';
+import type { MembersRepository } from '@/sdk/domain/ports/out/members-repository';
+import type { StripeRepository } from '@/sdk/domain/ports/out/stripe-repository';
+import type { LinkedAccountsRepository } from '@/sdk/domain/ports/out/linked-accounts-repository';
+import type { WhatsAppRepository } from '@/sdk/domain/ports/out/whatsapp-repository';
 import { ChatFuture } from './chat-future';
+import { CallFuture, CallsFuture } from './calls-future';
 import { WebSocketFuture } from './web-socket-future';
 
 export interface WaldeAdminBrowserConfig {
@@ -81,9 +98,21 @@ export interface WaldeAdminBrowserConfig {
   billingStandingRepo: BillingStandingRepository;
   /** The GitHub integration routes (spec issues/2026-12-18-github-integration, spec-02); never mediated. */
   githubRepo: GitHubIntegrationRepository;
-  /** The open items route (spec issues/2026-12-22-hub-ux, spec-05); never mediated. */
+  /** The routes of the tenant's own WhatsApp numbers (spec issues/2026-12-23-whatsapp-connector, spec-01); never mediated. */
+  whatsappRepo: WhatsAppRepository;
+  /** The routes of the tenant's own Stripe accounts (spec issues/2026-12-23-stripe-connector, spec-01); never mediated. */
+  stripeRepo: StripeRepository;
+  /** The open items route (spec issues/2026-12-22-hub-ux, spec-05). */
   openItemsRepo: OpenItemsRepository;
+  /** The routes of the signed-in person's own record; never mediated. */
+  meRepo: MeRepository;
+  /** The routes of the people of the account; never mediated. */
+  membersRepo: MembersRepository;
+  /** The routes of the linked accounts; never mediated. */
+  linkedAccountsRepo: LinkedAccountsRepository;
   inboxNotesRepo: InboxNotesRepository;
+  /** A device is a browser, so the root of the CLI has no such routes. */
+  pushDevicesRepo: PushDevicesRepository;
   storeAdminRepo: StoreAdminRepository;
   chartAdminRepo?: ChartAdminRepository;
   /** The file store admin API. */
@@ -94,6 +123,8 @@ export interface WaldeAdminBrowserConfig {
   siteAgentsRepo: ISiteAgentsRepository;
   /** The case API, and the way a file gets on a case; never mediated. */
   caseChain: CaseChainDependencies;
+  /** The workflow API; never mediated. */
+  siteWorkflowsRepo: SiteWorkflowsRepository;
   ledgerAdminRepo?: LedgerAdminRepository;
   siteEnvironmentRepo: SiteEnvironmentRepository;
   cloudApiDeploysRepo: CloudApiDeploysRepository;
@@ -114,6 +145,8 @@ export interface WaldeAdminBrowserConfig {
   webSocketClientFactory: IWebSocketClientFactory;
   assetEventRepo: IAssetEventRepo;
   chatSessionRepo: ChatSessionRepository;
+  /** The routes of voice calls; never mediated. */
+  voiceCallsRepo: VoiceCallsRepository;
   conversationsRepo: HttpConversationsRepository;
   conversationResourcesRepo: HttpConversationResourcesRepository;
   mediator?: FutureMediator;
@@ -139,6 +172,7 @@ export class WaldeAdminBrowser extends Future<never, never> {
       this.config.siteFeedsRepo,
       this.config.siteAgentsRepo,
       this.config.caseChain,
+      this.config.siteWorkflowsRepo,
     );
   }
 
@@ -157,6 +191,8 @@ export class WaldeAdminBrowser extends Future<never, never> {
       projectId: params.id,
       deploymentsRepo: this.config.projectDeploymentsRepo,
       githubRepo: this.config.githubRepo,
+      whatsappRepo: this.config.whatsappRepo,
+      stripeRepo: this.config.stripeRepo,
     });
   }
 
@@ -257,24 +293,67 @@ export class WaldeAdminBrowser extends Future<never, never> {
    * The GitHub subject (spec issues/2026-12-18-github-integration,
    * spec-02): the install and authorize URLs, GitHub's return, the
    * caller's authorization, and the tenant's installations and their
-   * repositories, for root users. Never mediated.
+   * repositories. Never mediated.
    */
   github(): GitHubFuture {
     return new GitHubFuture({ githubRepo: this.config.githubRepo });
   }
 
+  /** The tenant's own WhatsApp numbers: `signup`, `numbers`, `number({ id })`. */
+  whatsapp(): WhatsAppFuture {
+    return new WhatsAppFuture({ whatsappRepo: this.config.whatsappRepo });
+  }
+
+  /** The tenant's own Stripe accounts: `connections`, `connection({ id })`. */
+  stripe(): StripeFuture {
+    return new StripeFuture({ stripeRepo: this.config.stripeRepo });
+  }
+
   /**
    * What waits for a person across the tenant's projects (spec
    * issues/2026-12-22-hub-ux, spec-05): `openItems().list()`, newest first,
-   * for root users. Never mediated.
+   * of the projects that the person sees.
    */
   openItems(): OpenItemsFuture {
-    return new OpenItemsFuture({ openItemsRepo: this.config.openItemsRepo });
+    return new OpenItemsFuture({ openItemsRepo: this.config.openItemsRepo, mediator: this.config.mediator });
+  }
+
+  /** The signed-in person's own record: `me()` reads it, `me().setName({ firstName, lastName })` changes it, and `me().access()` says what they may do. Never mediated. */
+  me(): MeFuture {
+    return new MeFuture({ meRepo: this.config.meRepo });
+  }
+
+  /** The people of the account: `members().list()` and `members().invite({ email, access })`. Never mediated. */
+  members(): MembersFuture {
+    return new MembersFuture({ membersRepo: this.config.membersRepo });
+  }
+
+  /** One person of the account, by the address that they were invited under: what they may do, their invitation, and their removal. Never mediated. */
+  member({ email }: { readonly email: string }): MemberFuture {
+    return new MemberFuture({ membersRepo: this.config.membersRepo, email });
+  }
+
+  /**
+   * The accounts on WhatsApp and Telegram that are linked to the people of the
+   * business: `linkedAccounts().list()`. Never mediated.
+   */
+  linkedAccounts(): LinkedAccountsFuture {
+    return new LinkedAccountsFuture({ linkedAccountsRepo: this.config.linkedAccountsRepo });
+  }
+
+  /** One of them: `linkedAccount(...).setDefaultAgent({ projectId, profile, policy })` and `.removeDefaultAgent()`. Never mediated. */
+  linkedAccount(account: LinkedAccountKey): LinkedAccountFuture {
+    return new LinkedAccountFuture({ linkedAccountsRepo: this.config.linkedAccountsRepo, account });
   }
 
   /** The caller's own notes: `inbox().notes({ limit, cursor, query })` and `inbox().note({ id })`. Never mediated. */
   inbox(): InboxFuture {
     return new InboxFuture({ inboxNotesRepo: this.config.inboxNotesRepo });
+  }
+
+  /** The browsers in which the caller gets notifications: `pushDevices()` with `get`, `put` and `delete`. Never mediated. */
+  pushDevices(): PushDevicesFuture {
+    return new PushDevicesFuture({ pushDevicesRepo: this.config.pushDevicesRepo });
   }
 
   /**
@@ -289,6 +368,15 @@ export class WaldeAdminBrowser extends Future<never, never> {
 
   chat(params: { chatId: string }): ChatFuture {
     return new ChatFuture({ parent: this as never, chatSessionRepo: this.config.chatSessionRepo, chatId: params.chatId, mediator: this.config.mediator });
+  }
+
+  /** Voice calls between the signed-in person and an agent, where they are switched on. */
+  calls(): CallsFuture {
+    return new CallsFuture({ voiceCallsRepo: this.config.voiceCallsRepo });
+  }
+
+  call({ id }: { id: string }): CallFuture {
+    return new CallFuture({ voiceCallsRepo: this.config.voiceCallsRepo, callId: id });
   }
 
   ws(): WebSocketFuture {

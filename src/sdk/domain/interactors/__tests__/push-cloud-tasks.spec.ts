@@ -28,6 +28,7 @@ import type { SiteEnvironment } from '@/sdk/domain/entities/site-environment';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import { some } from '@/std';
 import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
+import { bundleContentsOf } from '@/sdk/domain/ports/out/__tests__/bundle-contents-of';
 
 /**
  * The trigger summary of a push (spec
@@ -67,11 +68,16 @@ async function pushOf(
     uploads?: UploadDeployArtifactsInput[];
     connectors?: CloudConnectorDescriptor[];
     builds?: BundleBuilderInput[];
+    /** What removing the finished bundles does; nothing unless stated. */
+    discard?: () => Promise<void>;
     workflowFilePaths?: readonly string[];
     stepFilePaths?: readonly string[];
     /** The tasks with a file in the tasks directory; every task unless stated. */
     taskNames?: readonly string[];
     caseCategoriesFilePaths?: readonly string[];
+    whatsappTemplateFilePaths?: readonly string[];
+    /** The WhatsApp templates the descriptor reader answers. */
+    whatsappTemplates?: CloudDescriptor['whatsappTemplates'];
     /** The case categories the descriptor reader answers. */
     caseCategories?: readonly string[];
     /** What the push asks the descriptor reader for. */
@@ -84,12 +90,13 @@ async function pushOf(
   } = {},
 ): Promise<CloudDeployResult> {
   const descriptor: CloudDescriptor = {
-    stores: [], charts: [], ledgers: [], files: [], tools: options.tools ?? [], skills: [], connectors: options.connectors ?? [], agents: options.agents ?? [], agentProfiles: options.agentProfiles ?? [], agentSteps: options.agentSteps ?? [], feeds: options.feeds ?? [], workflows: options.workflows ?? [], workflowUpgrades: options.workflowUpgrades ?? [], caseCategories: options.caseCategories ?? [], userPools: [], tasks, warnings: [], presetApis: [], presetUserPools: [],
+    stores: [], charts: [], ledgers: [], files: [], tools: options.tools ?? [], skills: [], connectors: options.connectors ?? [], agents: options.agents ?? [], agentProfiles: options.agentProfiles ?? [], agentSteps: options.agentSteps ?? [], feeds: options.feeds ?? [], workflows: options.workflows ?? [], workflowUpgrades: options.workflowUpgrades ?? [], caseCategories: options.caseCategories ?? [], whatsappTemplates: options.whatsappTemplates ?? [], userPools: [], tasks, warnings: [], presetApis: [], presetUserPools: [],
   };
   const bundleBuilder: IBundleBuilder = {
     build: async (input: BundleBuilderInput): Promise<CloudTaskBundle[]> => (options.builds?.push(input),
       [...input.tasks, ...((options.feeds ?? []).length > 0 ? [{ name: 'walde-feed-gate' }] : []), ...(input.agents ?? []).map(({ taskName }) => ({ name: taskName, agentDefinitionHash: 'sha256:agent' })), ...(input.workflowUpgrades ?? []).map(({ taskName }) => ({ name: taskName }))].map((task) => ({
-        ...task, name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: (input.sharedLambdas ?? []).some((lambda) => lambda.tasks.includes(task.name)), bundle: Buffer.from(Object.values(options.sources ?? {}).join('')), sourceFilePaths: Object.keys(options.sources ?? {}), builtinImports: [] }))),
+        ...task, name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: (input.sharedLambdas ?? []).some((lambda) => lambda.tasks.includes(task.name)), bundle: bundleContentsOf(Object.values(options.sources ?? {}).join('')), sourceFilePaths: Object.keys(options.sources ?? {}), builtinImports: [] }))),
+    discard: options.discard ?? (async () => undefined),
   };
   const credentialsProvider: IDeployBucketCredentialsProvider = { request: async (): Promise<DeployBucketCredentials> => CREDENTIALS };
   const uploader: IDeployBucketUploader = {
@@ -145,6 +152,7 @@ async function pushOf(
     ...(options.workflowFilePaths !== undefined ? { workflowFilePaths: options.workflowFilePaths } : {}),
     ...(options.stepFilePaths !== undefined ? { stepFilePaths: options.stepFilePaths } : {}),
     ...(options.caseCategoriesFilePaths !== undefined ? { caseCategoriesFilePaths: options.caseCategoriesFilePaths } : {}),
+    ...(options.whatsappTemplateFilePaths !== undefined ? { whatsappTemplateFilePaths: options.whatsappTemplateFilePaths } : {}),
     ...(options.onUndeclaredReads !== undefined ? { onUndeclaredReads: options.onUndeclaredReads } : {}),
     ...(options.onNewRequiredEntries !== undefined ? { onNewRequiredEntries: options.onNewRequiredEntries } : {}),
   });
@@ -204,6 +212,17 @@ const HANDLE_REQUEST: CompiledWorkflow = {
 };
 
 describe('PushCloudTasks: workflows', () => {
+  it('removes the finished bundles after the upload, and answers the push that worked when they cannot be removed', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const uploadsBefore: number[] = [];
+    const discard = async (): Promise<void> => {
+      uploadsBefore.push(uploads.length);
+      throw new Error('EBUSY');
+    };
+    await pushOf([], undefined, { uploads, discard });
+    expect(uploadsBefore[0]).toBe(1);
+  });
+
   it('reads the workflow files with the tasks, and none when the project has none', async () => {
     const reads: CloudDescriptorRunInput[] = [];
     const workflowFilePaths = ['/project/dev/cloud/src/workflows/order.ts'];
@@ -286,6 +305,20 @@ describe('PushCloudTasks: case categories', () => {
     await pushOf([], undefined, { uploads });
 
     expect(uploads.map((upload) => upload.caseCategories)).toEqual([['orders/new', 'orders'], []]);
+  });
+});
+
+describe('PushCloudTasks: WhatsApp templates', () => {
+  it('reads the files of the project and uploads what they declare', async () => {
+    const reads: CloudDescriptorRunInput[] = [];
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const whatsappTemplateFilePaths = ['/project/dev/cloud/src/templates/order-ready.ts'];
+    const whatsappTemplates = [{ name: 'order-ready', category: 'UTILITY', variables: [], bodies: [{ language: 'en', body: 'Your order is ready.' }] }];
+    await pushOf([], undefined, { reads, uploads, whatsappTemplateFilePaths, whatsappTemplates });
+    await pushOf([], undefined, { reads, uploads });
+
+    expect(reads.map((read) => read.whatsappTemplateFilePaths)).toEqual([whatsappTemplateFilePaths, undefined]);
+    expect(uploads.map((upload) => upload.whatsappTemplates)).toEqual([whatsappTemplates, []]);
   });
 });
 
@@ -719,7 +752,7 @@ describe('PushCloudTasks: container pools', () => {
     const result = await pushOf([poolTask('draft-reply'), poolTask('sort-message')], undefined, { uploads });
     expect(result.containerPools).toEqual([{
       pool: 'shared', size: 'm1.medium', tasks: ['draft-reply', 'sort-message'], permissions: [], secrets: [],
-      runsPerContainer: 20, memoryPerRunMb: 204, maxContainers: 5, minWarm: 0,
+      runsPerContainer: 10, memoryPerRunMb: 409, maxContainers: 5, minWarm: 0,
     }]);
     expect(uploads[0]?.containerPools?.map((group) => group.tasks)).toEqual([['draft-reply', 'sort-message']]);
     expect(result.warnings).toEqual([
@@ -789,6 +822,22 @@ describe('PushCloudTasks: agents (#2033)', () => {
     expect(onUndeclaredReads).not.toHaveBeenCalled();
     // Walde starts an agent, so it is no job that nothing starts.
     expect(result.warnings).toEqual([]);
+  });
+
+  it('gives the task of a chat and of a step the voice of the profile, as declared', async () => {
+    const uploads: UploadDeployArtifactsInput[] = [];
+    const voice = { speaker: 'feminine', instructions: 'Read order numbers digit by digit.' } as const;
+    await pushOf([], undefined, {
+      uploads,
+      agents: [support],
+      agentProfiles: [{ ...profile('support-chat', chat), voice }],
+      agentSteps: [{
+        name: 'classify', profile: 'support-chat', agent: 'support', goal: 'Classify it.', inputJsonSchema: {}, outputJsonSchema: {}, permissions: support.permissions,
+        connectors: [listPrices], conversation: null, tools: [], className: 'Classify', filePath: '/project/dev/cloud/src/steps/classify.ts', note: null,
+      }],
+    });
+
+    expect(uploads[0].tasks).toMatchObject([{ agent: { source: 'chat', voice } }, { agent: { source: 'step', voice } }]);
   });
 
   it('pushes one task per agent step, with the grants of the agent and of the step', async () => {

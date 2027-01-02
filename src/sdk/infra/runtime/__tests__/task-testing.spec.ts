@@ -65,6 +65,34 @@ describe('the queued-trigger testing helpers', () => {
   });
 });
 
+/** `this.context.site` in a test (spec issues/2026-12-23-stripe-connector, spec 02). */
+describe('the address of the stage in a test', () => {
+  class LinkBack extends WaldeTask<undefined, string, ScheduleTriggerSource> {
+    readonly inputSchema = WaldeInput.none();
+    readonly triggers = [{ [TRIGGER_BRAND]: true as const, kind: 'schedule' as const, id: 'nightly', [TRIGGER_PAYLOAD]: undefined }];
+
+    async handler(): Promise<string> {
+      return `${this.context.site.url}/thank-you`;
+    }
+  }
+
+  const source: ScheduleTriggerSource = { kind: 'schedule', triggerId: 'nightly', scheduleName: 'n', scheduledTime: '2026-12-16T07:00:00Z', delivery: 1, input: undefined };
+
+  async function linkWith(siteUrl: string | undefined): Promise<unknown> {
+    const context = createTaskContext({ taskName: 'link-back', taskKind: 'task', source, siteUrl });
+    const adapters = createQueuedInvocationAdapters(new RecordingDeadLetterForwarder());
+    return await invokeTask(new LinkBack(), { context, input: undefined, adapters, rawEvent: scheduleRecord({ body: tickEnvelope({ data: undefined }) }) });
+  }
+
+  it('is the one that the test names', async () => {
+    expect(await linkWith('https://shop.example')).toMatchObject({ kind: 'succeeded', output: 'https://shop.example/thank-you' });
+  });
+
+  it('is an address that leads nowhere when the test names none', async () => {
+    expect(await linkWith(undefined)).toMatchObject({ kind: 'succeeded', output: 'https://test-site.example/thank-you' });
+  });
+});
+
 /** `simulateSchedule` (spec issues/2026-12-15-scheduled-event-triggers, part 2): the parameters of one tick. */
 describe('simulateSchedule', () => {
   class DailyLeadDigest extends WaldeTask<undefined, string, ScheduleTriggerSource> {

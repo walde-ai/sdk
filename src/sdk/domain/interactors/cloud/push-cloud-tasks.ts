@@ -1,6 +1,6 @@
 import path from 'path';
 
-import { Result, err, ok } from '@/std';
+import { Result, debugLog, err, ok } from '@/std';
 
 import { buildCloudApiAuthSummary } from '@/sdk/domain/entities/cloud-api-auth-summary';
 import type { EnvironmentEntryKind } from '@/sdk/domain/entities/environment';
@@ -33,7 +33,7 @@ import { planSharedLambdas } from '@/sdk/domain/interactors/cloud/plan-shared-la
 import { FindUndeclaredEnvironmentReads } from '@/sdk/domain/interactors/cloud/find-undeclared-environment-reads';
 import type { UndeclaredEnvironmentRead } from '@/sdk/domain/entities/undeclared-environment-read';
 import type { IDeployBucketCredentialsProvider } from '@/sdk/domain/ports/out/deploy-bucket-credentials-provider';
-import type { IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
+import type { FirstDeployCloudCode, IDeployBucketUploader } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { ICloudApiDeployTrigger } from '@/sdk/domain/ports/out/cloud-api-deploy-trigger';
 import type { SiteEnvironmentRepository } from '@/sdk/domain/ports/out/site-environment-repository';
 import type { UnconfiguredRequiredEntry } from '@/sdk/domain/entities/site-environment';
@@ -87,6 +87,8 @@ export interface PushCloudTasksInput {
   workflowVersionsFilePaths?: readonly string[];
   /** Every file of the cases directory; absent or empty when the directory is missing. */
   caseCategoriesFilePaths?: readonly string[];
+  /** The WhatsApp template files, as absolute paths; absent or empty when the project has none. */
+  whatsappTemplateFilePaths?: readonly string[];
   /** The preset files of the presets directory; empty, or absent, when the directory is missing. */
   presetFilePaths?: readonly string[];
   /**
@@ -110,6 +112,12 @@ export interface PushCloudTasksInput {
    * are none.
    */
   onUndeclaredReads?: (reads: readonly UndeclaredEnvironmentRead[]) => void;
+  /**
+   * Set for a project's first deploy: the push errs with a
+   * `WaldeNewerContentKeptError`, and deploys nothing, when cloud code was
+   * already pushed to the site.
+   */
+  firstDeploy?: FirstDeployCloudCode;
 }
 
 /**
@@ -178,6 +186,7 @@ export class PushCloudTasks {
         ...(input.workflowFilePaths !== undefined && input.workflowFilePaths.length > 0 ? { workflowFilePaths: [...input.workflowFilePaths] } : {}),
         ...(input.workflowVersionsFilePaths !== undefined && input.workflowVersionsFilePaths.length > 0 ? { workflowVersionsFilePaths: [...input.workflowVersionsFilePaths] } : {}),
         ...(input.caseCategoriesFilePaths !== undefined && input.caseCategoriesFilePaths.length > 0 ? { caseCategoriesFilePaths: [...input.caseCategoriesFilePaths] } : {}),
+        ...(input.whatsappTemplateFilePaths !== undefined && input.whatsappTemplateFilePaths.length > 0 ? { whatsappTemplateFilePaths: [...input.whatsappTemplateFilePaths] } : {}),
         ...presetFilePathsOf(input),
         storesDirectoryPath: input.storesDirectoryPath,
       });
@@ -246,6 +255,7 @@ export class PushCloudTasks {
         ],
         workflows: descriptor.workflows,
         caseCategories: descriptor.caseCategories,
+        whatsappTemplates: descriptor.whatsappTemplates,
         unreadDirectories: descriptor.unreadDirectories ?? [],
         // A task whose code reads what it does not declare keeps the whole
         // site's configuration, so this push does not break it. One in a
@@ -262,7 +272,10 @@ export class PushCloudTasks {
         ]),
         sharedLambdas,
         containerPools,
+        ...(input.firstDeploy === undefined ? {} : { firstDeploy: input.firstDeploy }),
       });
+      // Before the wait for the deploy, which a developer may interrupt.
+      await this.discardBundles();
       const triggered = await this.deployTrigger.trigger({
         siteId: input.siteId,
         manifestEtag: uploaded.manifestEtag,
@@ -314,6 +327,18 @@ export class PushCloudTasks {
       // platform. A later cause can, and stays off the message.
       const cause = !contactedPlatform && error instanceof Error ? `: ${error.message}` : '';
       return err(new WaldeUnexpectedError(`Cloud code push failed${cause}`, error as Error));
+    } finally {
+      // For a push that ended before its upload did.
+      await this.discardBundles();
+    }
+  }
+
+  /** Bundles left in the temporary directory change nothing about a push that worked, or about why it failed. */
+  private async discardBundles(): Promise<void> {
+    try {
+      await this.bundleBuilder.discard();
+    } catch (error) {
+      debugLog('The finished bundles could not be removed', { error: error instanceof Error ? error.message : String(error) });
     }
   }
 

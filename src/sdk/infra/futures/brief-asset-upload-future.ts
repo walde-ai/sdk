@@ -76,11 +76,13 @@ export class BriefAssetUploadFuture extends Future<BriefAssetUploadResult, Walde
       }
 
       // Step 1: request the one-time presigned PUT target scoped to
-      // brief-asset-uploads/{tenantId}/{briefId}/{refKey}.
-      const target = await this.input.briefRepo.requestAssetUpload(
-        this.input.briefId,
-        this.input.params.contentType,
-      );
+      // brief-asset-uploads/{tenantId}/{briefId}/{refKey}. The size is signed
+      // into it, and counts for what the account can upload in one day.
+      const target = await this.input.briefRepo.requestAssetUpload({
+        briefId: this.input.briefId,
+        contentType: this.input.params.contentType,
+        sizeBytes: stats.size,
+      });
 
       // Step 2: PUT the file's raw bytes to the presigned URL, streaming from
       // disk rather than buffering the file whole. The content-type header

@@ -155,7 +155,7 @@ export class SiteCaseFuture extends Future<never, never> {
   /**
    * Deletes a resolved case for good, with its runs, comments and files.
    * Nobody finds it from then on and nothing brings it back. What it held is
-   * removed within about two hours. Only a root user may do this.
+   * removed within about two hours. It needs `case:delete`.
    */
   delete(): CaseOperationFuture<Pick<WaldeCase, 'id' | 'reference'>> {
     return this.run('delete', {});

@@ -1,4 +1,4 @@
-import { BriefRepository, AppendBriefEventParams, BriefAssetBytesResult, BriefAssetUploadTarget } from '@/sdk/domain/ports/out/brief-repository';
+import { BriefRepository, AppendBriefEventParams, BriefAssetBytesResult, BriefAssetUploadRequest, BriefAssetUploadTarget } from '@/sdk/domain/ports/out/brief-repository';
 import { Brief, BriefEvent, BriefEventAuthor, BriefEnvelope, Mockup, BriefAsset, BriefTodos, TodoItem } from '@/sdk/domain/entities/brief';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
 
@@ -159,10 +159,10 @@ export class HttpBriefRepository implements BriefRepository {
     );
   }
 
-  async requestAssetUpload(briefId: string, contentType: string): Promise<BriefAssetUploadTarget> {
+  async requestAssetUpload({ briefId, contentType, sizeBytes }: BriefAssetUploadRequest): Promise<BriefAssetUploadTarget> {
     return await this.apiClient.post<BriefAssetUploadTarget>(
       `${HttpBriefRepository.BASE_PATH}/${briefId}/asset-uploads`,
-      { contentType }
+      { contentType, sizeBytes }
     );
   }
 

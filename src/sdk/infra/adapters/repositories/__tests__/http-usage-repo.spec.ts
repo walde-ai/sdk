@@ -164,6 +164,26 @@ describe('HttpUsageRepository', () => {
     expect('apiVersion' in breakdown).toBe(false);
   });
 
+  it('listRuns reads GET /v1/usage/runs with what the caller named, and nothing else', async () => {
+    const { repo, get } = makeRepo({ apiVersion: '2026-12-31', fromDt: '2026-12-28', toDt: '2026-12-28', runs: [], nextCursor: 'next' });
+
+    expect(await repo.listRuns({ fromDt: '2026-12-28', toDt: '2026-12-28' })).toEqual({ fromDt: '2026-12-28', toDt: '2026-12-28', runs: [], nextCursor: 'next' });
+    await repo.listRuns({ fromDt: '2026-12-28', toDt: '2026-12-28', projectId: undefined, agentSlug: 'tenant/support', limit: 1_000, cursor: 'a+b' });
+    expect(get.mock.calls.map(([path]) => path)).toEqual([
+      '/v1/usage/runs?fromDt=2026-12-28&toDt=2026-12-28',
+      '/v1/usage/runs?fromDt=2026-12-28&toDt=2026-12-28&agentSlug=tenant%2Fsupport&limit=1000&cursor=a%2Bb',
+    ]);
+  });
+
+  it('getRun reads one run by its id, and never asks for the list instead', async () => {
+    const { repo, get } = makeRepo({ apiVersion: '2026-12-31', runId: 'r/1', microCredits: 3 });
+
+    expect(await repo.getRun('r/1')).toEqual({ runId: 'r/1', microCredits: 3 });
+    expect(get.mock.calls.map(([path]) => path)).toEqual(['/v1/usage/runs/r%2F1']);
+    await expect(repo.getRun('')).rejects.toThrow('usage/invalid-run-id: the id of a run is empty');
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it('getBreakdown answers no workflows when an older platform omits them', async () => {
     const { workflows: _workflows, ...older } = WIRE_BREAKDOWN;
     const { repo } = makeRepo({ ...older, apiVersion: '2026-12-14' });

@@ -8,6 +8,7 @@ import type {
   WaldeUserPoolGroupName,
 } from './user-pool';
 import type { UserPoolAttributeSpec, UserPoolDefinition } from './user-pool-definition';
+import { isUserLanguage } from './user-language';
 
 /**
  * Lifecycle status of a user in a Walde user pool.
@@ -77,6 +78,8 @@ export interface PoolUserSummary<TPool extends WaldeUserPoolClass = WaldeUserPoo
   readonly email: string;
   readonly emailVerified: boolean;
   readonly name: Option<string>;
+  /** The language that Walde and the agent of the site use with the user, two small letters. */
+  readonly language: Option<string>;
   readonly status: PoolUserStatus;
   readonly enabled: boolean;
   readonly attributes: WaldeUserPoolAttributeValues<TPool>;
@@ -152,17 +155,20 @@ export type UserPoolProfileAttributes<TPool extends WaldeUserPoolClass> =
  */
 export interface UserPoolProfile<TPool extends WaldeUserPoolClass = WaldeUserPoolClass> {
   readonly name?: string;
+  /** Two small letters, such as `it`. */
+  readonly language?: string;
   readonly attributes?: UserPoolProfileAttributes<TPool>;
   readonly email?: never;
 }
 
 /**
- * Validated, normalized profile carrying an optional `name` and encoded
+ * Validated, normalized profile carrying an optional `name` and `language`, and encoded
  * attribute strings keyed by Walde attribute name (never prefixed with
  * `custom:`).
  */
 export interface EncodedUserPoolProfile {
   readonly name: string | undefined;
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
 }
 
@@ -249,7 +255,7 @@ export function encodeUserPoolProfile(
 ): EncodedUserPoolProfile {
   if (!isPlainObject(raw)) {
     throw new WaldeValidationError(
-      `Invalid profile for user pool "${definition.name}": expected an object with optional "name" and "attributes".`,
+      `Invalid profile for user pool "${definition.name}": expected an object with optional "name", "language" and "attributes".`,
       { pool: definition.name },
     );
   }
@@ -261,9 +267,9 @@ export function encodeUserPoolProfile(
         { pool: definition.name, attribute: 'email' },
       );
     }
-    if (key !== 'name' && key !== 'attributes' && key !== 'email') {
+    if (key !== 'name' && key !== 'language' && key !== 'attributes' && key !== 'email') {
       throw new WaldeValidationError(
-        `Invalid profile for user pool "${definition.name}": unknown field "${key}"; expected "name" or "attributes".`,
+        `Invalid profile for user pool "${definition.name}": unknown field "${key}"; expected "name", "language" or "attributes".`,
         { pool: definition.name, field: key },
       );
     }
@@ -278,6 +284,13 @@ export function encodeUserPoolProfile(
       );
     }
     name = raw.name;
+  }
+
+  if (raw.language !== undefined && !isUserLanguage(raw.language)) {
+    throw new WaldeValidationError(
+      `Invalid profile for user pool "${definition.name}": "language" is two small letters, such as "it".`,
+      { pool: definition.name, attribute: 'language' },
+    );
   }
 
   const encodedAttributes: Record<string, string> = {};
@@ -308,6 +321,7 @@ export function encodeUserPoolProfile(
 
   return Object.freeze({
     name,
+    language: raw.language,
     attributes: Object.freeze(encodedAttributes),
   });
 }

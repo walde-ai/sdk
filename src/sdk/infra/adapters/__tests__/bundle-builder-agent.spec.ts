@@ -18,6 +18,15 @@ const SDK_PACKAGE_ROOT = path.resolve(__dirname, '../../../../..');
 const TEMP_ROOTS: string[] = [];
 const BUILD_TIMEOUT_MS = 60_000;
 
+const BUILDERS: BundleBuilder[] = [];
+
+/** A builder whose finished bundles the end of the test removes. */
+function bundleBuilder(params?: ConstructorParameters<typeof BundleBuilder>[0]): BundleBuilder {
+  const builder = new BundleBuilder(params);
+  BUILDERS.push(builder);
+  return builder;
+}
+
 /** The example of the spec, with a class name a tool, a skill and an agent share. */
 const PROJECT: Readonly<Record<string, string>> = {
   'src/stores/orders.ts': "import { WaldeStore } from '@walde.ai/sdk';\nexport class OrdersStore extends WaldeStore { static readonly partitionKey = 'id'; }",
@@ -116,10 +125,10 @@ const CONNECTOR_PROJECT: Readonly<Record<string, string>> = {
     "import { refund } from '../lib/stripe-client';",
     'export class Stripe extends WaldeConnector {',
     "  static readonly VERSION = 'v1';",
-    '  readonly environment = { STRIPE_SECRET_KEY: WaldeEnv.secret() };',
+    '  readonly environment = { SHOP_PAYMENTS_KEY: WaldeEnv.secret() };',
     '  readonly tools = {',
     "    listPrices: this.tool({ description: 'Lists the prices.', inputSchema: z.object({}), outputSchema: z.object({}), handler: async () => ({}) }),",
-    "    refundPayment: this.tool({ description: 'Refunds a payment.', inputSchema: z.object({}), outputSchema: z.object({ id: z.string() }), handler: async () => refund(this.env().STRIPE_SECRET_KEY) }),",
+    "    refundPayment: this.tool({ description: 'Refunds a payment.', inputSchema: z.object({}), outputSchema: z.object({ id: z.string() }), handler: async () => refund(this.env().SHOP_PAYMENTS_KEY) }),",
     '  };',
     '}',
   ].join('\n'),
@@ -148,7 +157,7 @@ async function push(files: Readonly<Record<string, string>>): Promise<{ descript
     taskFilePaths: [], userPoolFilePaths: [], storesDirectoryPath: path.join(root, 'src/stores'),
     storeFilePaths: listed('stores'), toolFilePaths: listed('tools'), skillFilePaths: listed('skills'), agentFilePaths: listed('agents'), stepFilePaths: listed('steps'), connectorFilePaths: listed('connectors'),
   });
-  const bundles = await new BundleBuilder({ maxEntryPointsPerBuild: MAX_BUNDLE_ENTRY_POINTS_PER_BUILD }).build({
+  const bundles = await bundleBuilder({ maxEntryPointsPerBuild: MAX_BUNDLE_ENTRY_POINTS_PER_BUILD }).build({
     siteId: 'site-1', tasks: [], userPoolFilePaths: [], agents: agentTasksOf(descriptor).map(({ bundle }) => bundle), connectorFilePaths: listed('connectors'),
   });
   return { descriptor, bundles, root };
@@ -161,16 +170,17 @@ async function check(descriptor: CloudDescriptor, bundles: readonly CloudTaskBun
 }
 
 /** Loads a bundle in a new process outside the project, as the host does, and answers what the script prints last. */
-function runInNewProcess(bundle: CloudTaskBundle, script: string): unknown {
+async function runInNewProcess(bundle: CloudTaskBundle, script: string): Promise<unknown> {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'walde-bundle-agent-run-'));
   TEMP_ROOTS.push(directory);
-  fs.writeFileSync(path.join(directory, 'bundle.js'), bundle.bundle);
+  fs.writeFileSync(path.join(directory, 'bundle.js'), await bundle.bundle.read());
   fs.writeFileSync(path.join(directory, 'run.js'), `const { agentBundle } = require('./bundle.js');\n(async () => { ${script} })();`);
   const output = execFileSync(process.execPath, ['run.js'], { cwd: directory, encoding: 'utf8' });
   return output.trim().split('\n').map((line) => JSON.parse(line) as unknown);
 }
 
-afterEach(() => {
+afterEach(async () => {
+  await Promise.all(BUILDERS.splice(0).map(async (builder) => await builder.discard()));
   TEMP_ROOTS.splice(0).forEach((root) => fs.rmSync(root, { recursive: true, force: true }));
 });
 
@@ -184,7 +194,7 @@ describe('BundleBuilder: the bundle of an agent', () => {
     }]);
     expect(bundles.map(({ name, agentDefinitionHash }) => [name, agentDefinitionHash])).toEqual([['walde-chat-support-chat', expect.stringMatching(/^sha256:[0-9a-f]{64}$/)]]);
 
-    const [shape, read, rejected, answers, ...rest] = runInNewProcess(bundles[0], `
+    const [shape, read, rejected, answers, ...rest] = await runInNewProcess(bundles[0], `
       const { tools, ...rest } = agentBundle;
       console.log(JSON.stringify({ ...rest, tools }));
       const call = { run: { id: 'run-1', agent: 'support', profile: 'support-chat', callKey: 'k' }, signal: new AbortController().signal };
@@ -226,7 +236,7 @@ describe('BundleBuilder: the bundle of an agent', () => {
     const [definition] = first.bundles.map(({ agentDefinitionHash }) => agentDefinitionHash);
     expect(twoProfiles.bundles.map(({ agentDefinitionHash }) => agentDefinitionHash)).toEqual([definition, definition]);
     expect(twoProfiles.bundles[0].hash).not.toBe(first.bundles[0].hash);
-    expect(Buffer.from(first.bundles[0].bundle).toString('utf8')).not.toContain(first.root);
+    expect(Buffer.from(await first.bundles[0].bundle.read()).toString('utf8')).not.toContain(first.root);
 
     const changes = {
       'src/agents/support.ts': PROJECT['src/agents/support.ts'].replace('You help customers.', 'You help people.'),
@@ -255,10 +265,10 @@ describe('BundleBuilder: the bundle of an agent', () => {
     expect(chat.stepDefinitionHash).toBeUndefined();
     expect(step.agentDefinitionHash).toBe(chat.agentDefinitionHash);
     // The tool of the step is in no other task, neither its code nor its grant.
-    expect(Buffer.from(chat.bundle).toString('utf8')).not.toContain('Finds a customer.');
-    expect(Buffer.from(step.bundle).toString('utf8')).not.toContain(root);
+    expect(Buffer.from(await chat.bundle.read()).toString('utf8')).not.toContain('Finds a customer.');
+    expect(Buffer.from(await step.bundle.read()).toString('utf8')).not.toContain(root);
 
-    expect(runInNewProcess(step, `
+    expect(await runInNewProcess(step, `
       const { step, tools, taskName } = agentBundle;
       const { parseInput, parseOutput } = step;
       console.log(JSON.stringify({ taskName, tools: tools.map(({ name }) => name), step }));
@@ -294,7 +304,7 @@ describe('BundleBuilder: the bundle of an agent', () => {
       await definitionOf('src/tools/find-customer.ts', "'c-1 '", "'c-2 '"),
     ];
     expect(new Set([definition, ...changed]).size).toBe(5);
-  }, BUILD_TIMEOUT_MS);
+  }, 7 * BUILD_TIMEOUT_MS); // seven builds, one after the other
 
   it('leaves the note tool of a step to the host, and follows its recipient in the definition of the step', async () => {
     const pushFor = async (recipient: string) => {
@@ -307,7 +317,7 @@ describe('BundleBuilder: the bundle of an agent', () => {
     expect(descriptor.agentSteps[0].note).toEqual({ recipient: { kind: 'input', field: 'message' }, source: { kind: 'step', name: 'classify' } });
     expect(descriptor.agents[0].note).toBeNull();
     await check(descriptor, bundles);
-    expect(runInNewProcess(bundles[1], 'console.log(JSON.stringify(agentBundle.tools.map(({ name }) => name)));')).toEqual([['get_order_2', 'support', 'find_customer']]);
+    expect(await runInNewProcess(bundles[1], 'console.log(JSON.stringify(agentBundle.tools.map(({ name }) => name)));')).toEqual([['get_order_2', 'support', 'find_customer']]);
 
     const toRoot = await pushFor('WaldeUser.root()');
     const without = await push(STEP_PROJECT);
@@ -329,11 +339,11 @@ describe('BundleBuilder: the bundle of an agent', () => {
       ['walde-step-classify', ['listPrices', 'refundPayment']],
     ]);
     for (const bundle of bundles) {
-      const code = Buffer.from(bundle.bundle).toString('utf8');
-      for (const secret of ['STRIPE_SECRET_KEY', 'stripe-client-', 'Refunds a payment.', 'Lists the prices.', 'Look the payment up first.']) {
+      const code = Buffer.from(await bundle.bundle.read()).toString('utf8');
+      for (const secret of ['SHOP_PAYMENTS_KEY', 'stripe-client-', 'Refunds a payment.', 'Lists the prices.', 'Look the payment up first.']) {
         expect(code).not.toContain(secret);
       }
-      expect(runInNewProcess(bundle, 'console.log(JSON.stringify(agentBundle.tools.map(({ name }) => name)));')).toEqual([expect.arrayContaining(['get_order_2', 'support'])]);
+      expect(await runInNewProcess(bundle, 'console.log(JSON.stringify(agentBundle.tools.map(({ name }) => name)));')).toEqual([expect.arrayContaining(['get_order_2', 'support'])]);
     }
   }, BUILD_TIMEOUT_MS);
 

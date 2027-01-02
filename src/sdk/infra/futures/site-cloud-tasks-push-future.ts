@@ -7,6 +7,7 @@ import { Future, Result } from '@/std';
 import type { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
 import type { UnconfiguredRequiredEntry } from '@/sdk/domain/entities/site-environment';
 import type { CloudTaskSourceFile } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+import type { FirstDeployCloudCode } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import type { UndeclaredEnvironmentRead } from '@/sdk/domain/entities/undeclared-environment-read';
 import { WaldeError } from '@/sdk/domain/errors';
 import { FindUndeclaredEnvironmentReads } from '@/sdk/domain/interactors/cloud/find-undeclared-environment-reads';
@@ -30,6 +31,8 @@ import {
   skillsDirectoryBeside,
   casesDirectoryBeside,
   listCaseCategoriesFiles,
+  listWhatsAppTemplateFiles,
+  templatesDirectoryBeside,
   listConnectorFiles,
   connectorsDirectoryBeside,
   listAgentFiles,
@@ -65,6 +68,12 @@ export interface SiteCloudTasksPushOptions {
    * are none. The files are named from the project's root.
    */
   onUndeclaredReads?: (reads: readonly UndeclaredEnvironmentRead[]) => void;
+  /**
+   * Set only by a project's first deploy: the push errs with a
+   * `WaldeNewerContentKeptError`, and deploys nothing, when cloud code was
+   * already pushed to the site.
+   */
+  firstDeploy?: FirstDeployCloudCode;
 }
 
 export interface SiteCloudTasksPushFutureParams extends SiteCloudTasksPushOptions {
@@ -99,6 +108,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
   private readonly presetsDirectoryPath: string;
   private readonly onNewRequiredEntries?: (entries: readonly UnconfiguredRequiredEntry[]) => void;
   private readonly onUndeclaredReads?: (reads: readonly UndeclaredEnvironmentRead[]) => void;
+  private readonly firstDeploy?: FirstDeployCloudCode;
 
   constructor(params: SiteCloudTasksPushFutureParams) {
     super({ parent: params.parent });
@@ -110,6 +120,7 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     this.presetsDirectoryPath = params.presetsDirectoryPath ?? presetsDirectoryBeside(params.userPoolsDirectoryPath);
     this.onNewRequiredEntries = params.onNewRequiredEntries;
     this.onUndeclaredReads = params.onUndeclaredReads;
+    this.firstDeploy = params.firstDeploy;
   }
 
   async resolve(): Promise<Result<CloudDeployResult, WaldeError>> {
@@ -141,6 +152,8 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
     const workflowVersionsFilePaths = await listWorkflowVersionsFiles(workflowsDirectoryBeside(this.storesDirectoryPath));
     // Case categories live beside the stores too: dev/cloud/src/cases/categories.ts.
     const caseCategoriesFilePaths = await listCaseCategoriesFiles(casesDirectoryBeside(this.storesDirectoryPath));
+    // WhatsApp templates live beside the stores too: dev/cloud/src/templates.
+    const whatsappTemplateFilePaths = await listWhatsAppTemplateFiles(templatesDirectoryBeside(this.storesDirectoryPath));
     const presetFilePaths = await this.resolvePresetFilePaths();
     const backend = this.parent.getConfig().backendCommunication;
     const s3ClientFactory = this.parent.getConfig().config.s3ClientFactory;
@@ -182,12 +195,14 @@ export class SiteCloudTasksPushFuture extends Future<CloudDeployResult, WaldeAdm
       ...(workflowFilePaths.length > 0 ? { workflowFilePaths } : {}),
       ...(workflowVersionsFilePaths.length > 0 ? { workflowVersionsFilePaths } : {}),
       ...(caseCategoriesFilePaths.length > 0 ? { caseCategoriesFilePaths } : {}),
+      ...(whatsappTemplateFilePaths.length > 0 ? { whatsappTemplateFilePaths } : {}),
       ...(presetFilePaths.length > 0 ? { presetFilePaths } : {}),
       storesDirectoryPath: this.storesDirectoryPath,
       // Without a walde.json above the sources, the files are named from the working directory.
       projectRootPath: realpathSync(findWorkspaceRootDirectory(path.dirname(this.storesDirectoryPath)) ?? process.cwd()),
       ...(this.onNewRequiredEntries !== undefined ? { onNewRequiredEntries: this.onNewRequiredEntries } : {}),
       ...(this.onUndeclaredReads !== undefined ? { onUndeclaredReads: this.onUndeclaredReads } : {}),
+      ...(this.firstDeploy !== undefined ? { firstDeploy: this.firstDeploy } : {}),
     };
     return await interactor.execute(input);
   }

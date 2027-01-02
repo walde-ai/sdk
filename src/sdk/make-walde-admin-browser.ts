@@ -15,18 +15,26 @@ import { HttpEstimateRepository } from './infra/adapters/repositories/http-estim
 import { HttpKnowledgeBaseRepository } from './infra/adapters/repositories/http-knowledge-base-repo';
 import { HttpFormatRepository } from './infra/adapters/repositories/http-format-repo';
 import { HttpChatSessionRepository } from './infra/adapters/repositories/http-chat-session-repo';
+import { HttpVoiceCallsRepository } from './infra/adapters/repositories/http-voice-calls-repo';
 import { HttpConversationsRepository } from './infra/adapters/repositories/http-conversations-repo';
 import { HttpConversationResourcesRepository } from './infra/adapters/repositories/http-conversation-resources-repo';
 import { HttpUsageRepository } from './infra/adapters/repositories/http-usage-repo';
 import { HttpBillingRepository } from './infra/adapters/repositories/http-billing-repo';
 import { HttpOpenItemsRepository } from './infra/adapters/repositories/http-open-items-repo';
 import { HttpInboxNotesRepository } from './infra/adapters/repositories/http-inbox-notes-repo';
+import { HttpPushDevicesRepository } from './infra/adapters/repositories/http-push-devices-repo';
 import { HttpGitHubRepository } from './infra/adapters/repositories/http-github-repo';
+import { HttpMeRepository } from './infra/adapters/repositories/http-me-repo';
+import { HttpMembersRepository } from './infra/adapters/repositories/http-members-repo';
+import { HttpStripeRepository } from './infra/adapters/repositories/http-stripe-repo';
+import { HttpLinkedAccountsRepository } from './infra/adapters/repositories/http-linked-accounts-repo';
+import { HttpWhatsAppRepository } from './infra/adapters/repositories/http-whatsapp-repo';
 import { HttpAutoTopUpRepository } from './infra/adapters/repositories/http-auto-top-up-repo';
 import { HttpBillingStandingRepository } from './infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from './infra/adapters/repositories/http-store-admin-repo';
 import { HttpChartAdminRepository } from './infra/adapters/repositories/http-chart-admin-repo';
 import { HttpSiteAgentsRepository } from './infra/adapters/repositories/http-site-agents-repo';
+import { HttpSiteWorkflowsRepository } from './infra/adapters/repositories/http-site-workflows-repo';
 import { HttpSiteFeedsRepository } from './infra/adapters/repositories/http-site-feeds-repo';
 import { makeCaseChain } from './infra/factories/case-chain-factory';
 import { HttpSiteFilesRepository } from './infra/adapters/repositories/http-site-files-repo';
@@ -43,6 +51,7 @@ import { HttpCacheInvalidationRepo } from './infra/adapters/repositories/http-ca
 import { WaldeAdminBrowser, WaldeAdminBrowserConfig } from './infra/futures/walde-admin-browser';
 import { BackendCommunication } from './domain/ports/out/backend-communication';
 import { FutureMediator } from './domain/ports/out/future-mediator';
+import { TokenRefreshProvider } from './domain/ports/out/token-refresh-provider';
 
 export interface WaldeAdminBrowserConfigInput {
   credentialsProvider: CredentialsProvider;
@@ -52,6 +61,11 @@ export interface WaldeAdminBrowserConfigInput {
   region: string;
   userPoolId: string;
   webSocketClientFactory?: IWebSocketClientFactory;
+  /**
+   * What renews the tokens near their expiry, by default Cognito itself. An
+   * application passes its own to learn when a renewal is refused.
+   */
+  tokenRefreshProvider?: TokenRefreshProvider;
   /**
    * Optional mediation port for mediable futures (reads whose params and
    * result are structured-clone-safe). When present, a mediable future
@@ -70,11 +84,8 @@ export interface WaldeAdminBrowserConfigInput {
 
 function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAdminBrowserConfig {
   const webSocketClientFactory = config.webSocketClientFactory ?? new BrowserWebSocketClientFactory();
-  const tokenRefreshProvider = new BrowserCognitoTokenRefreshProvider(
-    config.clientId,
-    config.userPoolId,
-    config.region,
-  );
+  const tokenRefreshProvider =
+    config.tokenRefreshProvider ?? new BrowserCognitoTokenRefreshProvider(config.clientId, config.userPoolId, config.region);
   const tokenProvider = new DefaultTokenProvider(config.credentialsProvider, tokenRefreshProvider);
   const httpClient = new AdminHttpClient(config.endpoint, tokenProvider, config.fetchImpl);
   const backendCommunication: BackendCommunication = new ApiClient(httpClient);
@@ -102,6 +113,7 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     webSocketClientFactory,
     assetEventRepo: new HttpAssetEventRepo(apiClient),
     chatSessionRepo: new HttpChatSessionRepository(apiClient),
+    voiceCallsRepo: new HttpVoiceCallsRepository(apiClient),
     conversationsRepo: new HttpConversationsRepository(apiClient),
     conversationResourcesRepo: new HttpConversationResourcesRepository(apiClient),
     usageRepo: new HttpUsageRepository(apiClient),
@@ -109,14 +121,21 @@ function createBrowserAdminConfig(config: WaldeAdminBrowserConfigInput): WaldeAd
     autoTopUpRepo: new HttpAutoTopUpRepository(apiClient),
     billingStandingRepo: new HttpBillingStandingRepository(apiClient),
     githubRepo: new HttpGitHubRepository(apiClient),
+    whatsappRepo: new HttpWhatsAppRepository(apiClient),
+    meRepo: new HttpMeRepository(apiClient),
+    membersRepo: new HttpMembersRepository(apiClient),
+    stripeRepo: new HttpStripeRepository(apiClient),
     openItemsRepo: new HttpOpenItemsRepository(apiClient),
+    linkedAccountsRepo: new HttpLinkedAccountsRepository(apiClient),
     inboxNotesRepo: new HttpInboxNotesRepository(apiClient),
+    pushDevicesRepo: new HttpPushDevicesRepository(apiClient),
     storeAdminRepo: new HttpStoreAdminRepository(apiClient),
     chartAdminRepo: new HttpChartAdminRepository(apiClient),
     siteFilesRepo: new HttpSiteFilesRepository(apiClient),
     siteFeedsRepo: new HttpSiteFeedsRepository(apiClient),
     siteAgentsRepo: new HttpSiteAgentsRepository(apiClient),
     caseChain: makeCaseChain({ apiClient, disk: null }),
+    siteWorkflowsRepo: new HttpSiteWorkflowsRepository(apiClient),
     ledgerAdminRepo: new HttpLedgerAdminRepository(apiClient),
     siteEnvironmentRepo: new HttpSiteEnvironmentRepository(apiClient),
     cloudApiDeploysRepo: new HttpCloudApiDeploysRepository(apiClient),

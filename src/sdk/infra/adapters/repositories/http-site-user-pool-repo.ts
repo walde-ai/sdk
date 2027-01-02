@@ -1,4 +1,6 @@
 import type { PoolUserStatus } from '@/sdk/domain/entities/pool-user';
+import { isWaldeSiteUserAccountErrorReason, WaldeConfigurationError, WaldeSiteUserAccountError } from '@/sdk/domain/errors';
+import type { ISiteUserAccounts } from '@/sdk/domain/ports/out/site-user-accounts';
 import type {
   SiteUserCreateResult,
   SiteUserPage,
@@ -6,10 +8,15 @@ import type {
   SiteUserPoolGroupRepoInput,
   SiteUserPoolListRepoInput,
   SiteUserPoolRepository,
+  SiteUserPoolUpdateRepoInput,
   SiteUserPoolUserRepoInput,
   SiteUserSummary,
 } from '@/sdk/domain/ports/out/site-user-pool-repository';
 import { ApiClient } from '@/sdk/infra/adapters/api-client';
+import { HttpSiteUserAccounts } from '@/sdk/infra/adapters/site-user-accounts/http-site-user-accounts';
+
+import { readIntegrationRefusal } from './integration-refusal';
+import { isMissingDeployStatusRoute } from './writer-api-cloud-api-deploy-status-repo';
 
 interface SiteUserV1Wire {
   readonly apiVersion?: string;
@@ -18,6 +25,8 @@ interface SiteUserV1Wire {
   readonly email: string;
   readonly emailVerified: boolean;
   readonly name: string;
+  /** Missing from a platform that knows no language of a user. */
+  readonly language?: string;
   readonly status: PoolUserStatus;
   readonly enabled: boolean;
   readonly attributes: Record<string, string>;
@@ -32,6 +41,7 @@ function mapWireUser(wire: SiteUserV1Wire): SiteUserSummary {
     email: wire.email,
     emailVerified: wire.emailVerified,
     name: wire.name,
+    language: wire.language ?? '',
     status: wire.status,
     enabled: wire.enabled,
     attributes: Object.freeze({ ...(wire.attributes ?? {}) }),
@@ -42,7 +52,8 @@ function mapWireUser(wire: SiteUserV1Wire): SiteUserSummary {
 
 /**
  * HTTP adapter implementing `SiteUserPoolRepository` against
- * `POST /v1/sites/{id}/user-operations`.
+ * `POST /v1/sites/{id}/user-operations`, and `POST /v1/people/site-user-accounts`
+ * for the linked accounts of a user.
  */
 export class HttpSiteUserPoolRepo implements SiteUserPoolRepository {
   constructor(private readonly apiClient: ApiClient) {}
@@ -61,6 +72,7 @@ export class HttpSiteUserPoolRepo implements SiteUserPoolRepository {
         pool: input.poolName,
         email: input.email,
         name: input.name,
+        language: input.language,
         attributes: input.attributes,
         groups: [...input.groups],
       },
@@ -86,6 +98,18 @@ export class HttpSiteUserPoolRepo implements SiteUserPoolRepository {
       items: Object.freeze(payload.items.map(mapWireUser)),
       nextCursor: payload.nextCursor,
     };
+  }
+
+  async update({ language, name, poolName, siteId, user: { by, value } }: SiteUserPoolUpdateRepoInput): Promise<void> {
+    await this.apiClient.post<Record<string, never>>(this.endpoint(siteId), {
+      op: 'update',
+      data: {
+        pool: poolName,
+        user: { by, value },
+        ...(name === undefined ? {} : { name }),
+        ...(language === undefined ? {} : { language }),
+      },
+    });
   }
 
   async addGroup(input: SiteUserPoolGroupRepoInput): Promise<void> {
@@ -149,4 +173,25 @@ export class HttpSiteUserPoolRepo implements SiteUserPoolRepository {
       },
     });
   }
+
+  linkedAccountsOf({ poolName, siteId, user }: SiteUserPoolUserRepoInput): ISiteUserAccounts {
+    return new HttpSiteUserAccounts(async (request) => {
+      try {
+        return await this.apiClient.post<unknown>('/v1/people/site-user-accounts', { ...request, siteId });
+      } catch (error) {
+        throw refusalOfAccounts(error);
+      }
+    }, { pool: poolName, user });
+  }
+}
+
+/** A refusal with a known `site-user-account/<reason>` as its error, a platform without the route as a sentence, and every other failure as it is. */
+function refusalOfAccounts(error: unknown): unknown {
+  if (isMissingDeployStatusRoute(error)) {
+    return new WaldeConfigurationError('This platform version cannot link accounts to the users of a site.');
+  }
+  const refusal = readIntegrationRefusal(error, 'site-user-account');
+  return refusal === null || !isWaldeSiteUserAccountErrorReason(refusal.reason)
+    ? error
+    : new WaldeSiteUserAccountError(refusal.reason, refusal.message, { ...refusal.details });
 }

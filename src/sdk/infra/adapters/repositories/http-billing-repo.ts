@@ -26,11 +26,14 @@ import { isMissingDeployStatusRoute } from './writer-api-cloud-api-deploy-status
 /** The message of a billing call on a platform without the routes. */
 export const BILLING_UNSUPPORTED_MESSAGE = 'This platform version has no billing.';
 
-/** The message of a `403`: the caller lacks `home.billing.read` or `home.billing.manage`, which only roots hold. */
+/** The message of a `403` that names no permission, from a platform whose members have none. */
 export const BILLING_FORBIDDEN_MESSAGE = 'Only account owners can manage billing.';
 
 /** Every answer of the `2026-12-19` contract carries its stamp beside the payload's members. */
 type Stamped<T> = T & { readonly apiVersion: string };
+
+/** How the platform ends the sentence of a refusal that names the missing permission, such as `You need plan:change on the account.` */
+const NAMES_A_PERMISSION = /\bneeds? [a-zA-Z]+:[a-zA-Z]+ on /;
 
 const CODE_PATTERN = /^billing\/([a-z0-9-]+)(?::\s*([\s\S]*))?$/;
 
@@ -41,7 +44,8 @@ const CODE_PATTERN = /^billing\/([a-z0-9-]+)(?::\s*([\s\S]*))?$/;
  * the stamp and unwraps the member each route names. A refusal's
  * `metadata.error` is `billing/<code>: <sentence>`: a listed code becomes a
  * `WaldeBillingError` whose message is the sentence (the whole text when it
- * has none), a `403` becomes `forbidden`, and the API Gateway's answer to an
+ * has none), a `403` becomes `forbidden` with the platform's sentence when it
+ * names the missing permission, and the API Gateway's answer to an
  * unknown route (a `404`, or a `403` "Missing Authentication Token", without
  * the response envelope) becomes a `WaldeConfigurationError`. Every other
  * failure, an unknown code included, propagates untouched.
@@ -170,10 +174,11 @@ export function toBillingFailure(error: unknown): unknown {
   }
   const details = (error as { details?: { statusCode?: unknown; response?: unknown } } | null)?.details;
   const statusCode = typeof details?.statusCode === 'number' ? details.statusCode : undefined;
-  if (statusCode === 403) {
-    return new WaldeBillingError('forbidden', BILLING_FORBIDDEN_MESSAGE, { statusCode, code: errorText(details?.response) ?? '' });
-  }
   const text = errorText(details?.response);
+  if (statusCode === 403) {
+    const message = text !== undefined && NAMES_A_PERMISSION.test(text) ? text : BILLING_FORBIDDEN_MESSAGE;
+    return new WaldeBillingError('forbidden', message, { statusCode, code: text ?? '' });
+  }
   const match = text === undefined ? null : CODE_PATTERN.exec(text);
   if (match === null || text === undefined) {
     return error;

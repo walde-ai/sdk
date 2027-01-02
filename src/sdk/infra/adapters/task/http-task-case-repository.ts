@@ -2,11 +2,11 @@ import type { TaskOneCaseOperations, TaskSiteCaseOperations } from '@/sdk/domain
 import { WaldeCaseError, WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
 import type { WaldeError } from '@/sdk/domain/errors';
 import type { CaseUploadTarget, ITaskCaseRepository, TaskCaseInvocation } from '@/sdk/domain/ports/out/task-case-repository';
-import type { ITaskTokenProvider } from '@/sdk/domain/ports/out/task-token-provider';
 import { caseApiErrorIn, unknownRefusalIn } from '@/sdk/infra/adapters/cases/case-refusal';
 
 import { CallTime } from './call-time';
-import { ATTEMPT_PAUSES_MS, postToWalde, type TaskCallDependencies, waited, type WaldeReply } from './post-to-walde';
+import type { WaldeReply } from './post-to-walde';
+import { TaskCalls, type TaskCallsDependencies } from './task-calls';
 import { uploadCaseFile } from './upload-case-file';
 
 type OperationName = keyof TaskSiteCaseOperations | keyof TaskOneCaseOperations;
@@ -50,12 +50,6 @@ const RULES: Readonly<Record<OperationName, OperationRule>> = {
 const UNAUTHORIZED = 401;
 const TOO_MANY_REQUESTS = 429;
 
-export interface HttpTaskCaseRepositoryDependencies extends TaskCallDependencies {
-  /** The API of this Walde environment, as the platform wrote it. */
-  readonly endpoint: string;
-  readonly tokens: ITaskTokenProvider;
-}
-
 interface Request {
   readonly path: string;
   readonly op: OperationName;
@@ -67,13 +61,13 @@ interface Request {
  * comes from the token, so no request names it. No error holds the token.
  */
 export class HttpTaskCaseRepository implements ITaskCaseRepository {
-  private readonly time: CallTime;
+  private readonly calls: TaskCalls;
 
   constructor(
-    private readonly dependencies: HttpTaskCaseRepositoryDependencies,
+    private readonly dependencies: TaskCallsDependencies,
     private readonly invocation: TaskCaseInvocation,
   ) {
-    this.time = new CallTime({ totalMs: dependencies.limits.operationMs, now: dependencies.now });
+    this.calls = new TaskCalls(dependencies, new CallTime({ totalMs: dependencies.limits.operationMs, now: dependencies.now }));
   }
 
   async onSite<Op extends keyof TaskSiteCaseOperations>(
@@ -96,55 +90,16 @@ export class HttpTaskCaseRepository implements ITaskCaseRepository {
     return await uploadCaseFile({ fetchImpl, pause, signal: this.invocation.signal }, { target, file });
   }
 
-  /** The `payload` that the platform answers. */
   private async call({ path, op, members }: Request): Promise<unknown> {
-    const { tokens, pause } = this.dependencies;
-    const body = JSON.stringify({ ...members, op });
-    return await this.time.spend(async (signal) => {
-      const pauses = ATTEMPT_PAUSES_MS.values();
-      let hasRenewed = false;
-      for (;;) {
-        const token = await this.tokenBefore(signal);
-        const reply = await this.send({ path, token, body, signal });
-        if (reply.kind === 'answered' && reply.status === 200) {
-          return reply.body.payload;
-        }
-        if (reply.kind === 'answered' && reply.status === UNAUTHORIZED && !hasRenewed) {
-          hasRenewed = true;
-          tokens.forget(token);
-          continue;
-        }
-        const failure = failureOf(op, reply);
-        const isWorthRepeating = reply.kind === 'unanswered' ? RULES[op].isRepeated : isBusy(failure);
-        const next = pauses.next();
-        if (!isWorthRepeating || next.done === true || !(await waited(pause(next.value, signal)))) {
-          throw failure;
-        }
-      }
-    });
-  }
-
-  private async send({ path, token, body, signal }: { readonly path: string; readonly token: string; readonly body: string; readonly signal: AbortSignal }): Promise<WaldeReply> {
-    const { endpoint, fetchImpl, limits } = this.dependencies;
     const { task, ownCase } = this.invocation;
-    const headers = { 'Authorization': `Bearer ${token}`, 'Walde-Task': task, ...(ownCase !== null && { 'Walde-Own-Case': ownCase }) };
-    const reply = await postToWalde({ fetchImpl, limits, url: `${endpoint}${path}`, headers, body, signal });
-    return reply.kind === 'answered' && reply.status === 200 && reply.body.payload === undefined
-      ? { kind: 'unanswered', why: 'its answer could not be read' }
-      : reply;
-  }
-
-  /** An exchange can belong to another call too, so it goes on when the time of this one is over. */
-  private async tokenBefore(signal: AbortSignal): Promise<string> {
-    const over = new Promise<never>((_, reject) => {
-      const refuse = (): void => reject(new WaldeSystemError('This task could not identify itself to Walde in time, so nothing was read or changed.', undefined));
-      if (signal.aborted) {
-        refuse();
-      } else {
-        signal.addEventListener('abort', refuse, { once: true });
-      }
+    return await this.calls.payloadOf({
+      path,
+      headers: { 'Walde-Task': task, ...(ownCase !== null && { 'Walde-Own-Case': ownCase }) },
+      body: { ...members, op },
+      isRepeated: RULES[op].isRepeated,
+      isBusy,
+      failureOf: (reply) => failureOf(op, reply),
     });
-    return await Promise.race([this.dependencies.tokens.token(), over]);
   }
 }
 

@@ -13,6 +13,7 @@ import { WaldeUserAttribute } from '../user-attribute';
 import { WaldeUserGroup } from '../user-group';
 import { WaldeUserPool } from '../user-pool';
 import type { PoolUser, UserPoolPage } from '../pool-user';
+import type { SiteUserAccount, SiteUserLinkCode } from '../site-user-account';
 import type { WaldeUserPoolGrant } from '../user-pool-grant';
 import type { WaldeCloud } from '../grant/walde-cloud-types';
 
@@ -91,7 +92,8 @@ class FullAdminApi extends WaldeApi<undefined, void> {
       .suspend()
       .revokeSessions()
       .resetPassword()
-      .delete(),
+      .delete()
+      .linkAccounts(),
     LeadsStore.grant().read(),
   ];
 
@@ -121,6 +123,14 @@ class FullAdminApi extends WaldeApi<undefined, void> {
     const reset: Promise<Result<void, WaldeError>> = bob.resetPassword().resolve();
     const deleted: Promise<Result<void, WaldeError>> = bob.delete().resolve();
     const deletedById: Promise<Result<void, WaldeError>> = byId.delete().resolve();
+    const accounts = bob.linkedAccounts();
+    const linkCode: Promise<Result<SiteUserLinkCode, WaldeError>> = accounts.createCode({ channel: 'whatsapp' }).resolve();
+    const linked: Promise<Result<readonly SiteUserAccount[], WaldeError>> = accounts.list().resolve();
+    const left: Promise<Result<readonly SiteUserAccount[], WaldeError>> = accounts.unlink({ id: '01KDR6M8Q4T0V6X2Y9ZABCDEFG' }).resolve();
+    // @ts-expect-error — no such channel
+    accounts.createCode({ channel: 'sms' });
+    // @ts-expect-error — an account is named by its id
+    accounts.unlink('01KDR6M8Q4T0V6X2Y9ZABCDEFG');
 
     // Helpers accept superset clients.
     await inviteUserHelper(this.cloud(), 'alice@acme.com');
@@ -230,6 +240,15 @@ class InviteOnlyApi extends WaldeApi<undefined, void> {
     bob.signOut();
     // @ts-expect-error — missing resetPassword()
     bob.resetPassword();
+    type LinkedAccountsRefusal = ThisParameterType<typeof bob.linkedAccounts>;
+    assertTrue<
+      AssertEqual<
+        LinkedAccountsRefusal,
+        'missing permission: add .grant().linkAccounts() for this user pool to readonly permissions'
+      >
+    >();
+    // @ts-expect-error — missing linkAccounts()
+    bob.linkedAccounts();
     // @ts-expect-error — StaffUserPool is not granted
     this.cloud().userPool(StaffUserPool);
     // @ts-expect-error — helper requires read, handler holds invite only

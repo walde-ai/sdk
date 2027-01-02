@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { WaldeAgent, WaldeAgentProfile, WaldeAgentStep, WaldeInbox, WaldeRuntime, WaldeStep, WaldeTool, WaldeTransition, WaldeUser, WaldeWorkflow } from '@/node';
+import { WaldeAgent, WaldeAgentProfile, WaldeAgentStep, WaldeInbox, WaldeRuntime, WaldeStep, WaldeTool, WaldeTransition, WaldeUser, WaldeWorkflow, type WaldeAgentVoice } from '@/node';
 
 /**
  * What an agent step compiles with, and what it must not. This file is
@@ -15,6 +15,23 @@ class SupportFast extends WaldeAgentProfile {
   readonly agent = Support;
   readonly model = 'anthropic/claude-haiku-5-5';
   readonly runtime = WaldeRuntime.job({ size: 'c1.medium' });
+}
+
+class SupportSpoken extends SupportFast {
+  readonly voice = { speaker: 'feminine', instructions: 'Read order numbers digit by digit.' } as const;
+}
+
+class SupportSlow extends SupportFast {
+  readonly voice = { instructions: 'Speak slowly.' };
+}
+
+class SupportAnnotated extends SupportFast {
+  readonly voice: WaldeAgentVoice = { speaker: 'masculine' };
+}
+
+class SupportRobot extends SupportFast {
+  // @ts-expect-error -- a speaker is feminine or masculine
+  readonly voice = { speaker: 'robot' } as const;
 }
 
 class FindCustomer extends WaldeTool<{ phone: string }, string> {
@@ -72,4 +89,4 @@ class WithoutGoal extends WaldeAgentStep<ClassifyInput, ClassifyOutput> {
   readonly agent = SupportFast;
 }
 
-export { step, loop, otherOutput, OrdersWorkflow, NamesAnAgent, WithoutGoal };
+export { step, loop, otherOutput, OrdersWorkflow, NamesAnAgent, WithoutGoal, SupportSpoken, SupportSlow, SupportAnnotated, SupportRobot };

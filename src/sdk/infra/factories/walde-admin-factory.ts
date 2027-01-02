@@ -1,6 +1,7 @@
 import { HttpSiteAgentsRepository } from '@/sdk/infra/adapters/repositories/http-site-agents-repo';
 import { HttpSiteFeedsRepository } from '@/sdk/infra/adapters/repositories/http-site-feeds-repo';
 import { HttpSiteVersionsRepository } from '@/sdk/infra/adapters/repositories/http-site-versions-repo';
+import { HttpSiteWorkflowsRepository } from '@/sdk/infra/adapters/repositories/http-site-workflows-repo';
 import { makeCaseChain } from './case-chain-factory';
 import { HttpSiteFilesRepository } from '@/sdk/infra/adapters/repositories/http-site-files-repo';
 import { NodeSiteFileTransfer } from '@/sdk/infra/adapters/files/node-site-file-transfer';
@@ -29,6 +30,11 @@ import { HttpBillingRepository } from '@/sdk/infra/adapters/repositories/http-bi
 import { HttpOpenItemsRepository } from '@/sdk/infra/adapters/repositories/http-open-items-repo';
 import { HttpInboxNotesRepository } from '@/sdk/infra/adapters/repositories/http-inbox-notes-repo';
 import { HttpGitHubRepository } from '@/sdk/infra/adapters/repositories/http-github-repo';
+import { HttpMeRepository } from '@/sdk/infra/adapters/repositories/http-me-repo';
+import { HttpMembersRepository } from '@/sdk/infra/adapters/repositories/http-members-repo';
+import { HttpStripeRepository } from '@/sdk/infra/adapters/repositories/http-stripe-repo';
+import { HttpLinkedAccountsRepository } from '@/sdk/infra/adapters/repositories/http-linked-accounts-repo';
+import { HttpWhatsAppRepository } from '@/sdk/infra/adapters/repositories/http-whatsapp-repo';
 import { HttpAutoTopUpRepository } from '@/sdk/infra/adapters/repositories/http-auto-top-up-repo';
 import { HttpBillingStandingRepository } from '@/sdk/infra/adapters/repositories/http-billing-standing-repo';
 import { HttpStoreAdminRepository } from '@/sdk/infra/adapters/repositories/http-store-admin-repo';
@@ -42,6 +48,7 @@ import { HttpSiteUserPoolRepo } from '@/sdk/infra/adapters/repositories/http-sit
 import { HttpKnowledgeBaseRepository } from '@/sdk/infra/adapters/repositories/http-knowledge-base-repo';
 import { HttpFormatRepository } from '@/sdk/infra/adapters/repositories/http-format-repo';
 import { HttpChatSessionRepository } from '@/sdk/infra/adapters/repositories/http-chat-session-repo';
+import { HttpVoiceCallsRepository } from '@/sdk/infra/adapters/repositories/http-voice-calls-repo';
 import { HttpConversationsRepository } from '@/sdk/infra/adapters/repositories/http-conversations-repo';
 import { HttpConversationResourcesRepository } from '@/sdk/infra/adapters/repositories/http-conversation-resources-repo';
 import { HttpContentRepo } from '@/sdk/infra/adapters/http/http-content-repo';
@@ -92,6 +99,8 @@ export class WaldeAdminFactory {
     const autoTopUpRepo = new HttpAutoTopUpRepository(apiClient);
     const billingStandingRepo = new HttpBillingStandingRepository(apiClient);
     const githubRepo = new HttpGitHubRepository(apiClient);
+    const whatsappRepo = new HttpWhatsAppRepository(apiClient);
+    const stripeRepo = new HttpStripeRepository(apiClient);
     const openItemsRepo = new HttpOpenItemsRepository(apiClient);
     const inboxNotesRepo = new HttpInboxNotesRepository(apiClient);
     const storeAdminRepo = new HttpStoreAdminRepository(apiClient);
@@ -154,6 +163,7 @@ export class WaldeAdminFactory {
       wsEndpoint: config.wsEndpoint,
       assetEventRepo,
       chatSessionRepo,
+      voiceCallsRepo: new HttpVoiceCallsRepository(apiClient),
       conversationsRepo,
       conversationResourcesRepo,
       profileRepo,
@@ -163,7 +173,12 @@ export class WaldeAdminFactory {
       autoTopUpRepo,
       billingStandingRepo,
       githubRepo,
+      whatsappRepo,
+      meRepo: new HttpMeRepository(apiClient),
+      membersRepo: new HttpMembersRepository(apiClient),
+      stripeRepo,
       openItemsRepo,
+      linkedAccountsRepo: new HttpLinkedAccountsRepository(apiClient),
       inboxNotesRepo,
       storeAdminRepo,
       chartAdminRepo,
@@ -173,6 +188,7 @@ export class WaldeAdminFactory {
       siteFileTransfer,
       caseChain,
       siteVersionsRepo: new HttpSiteVersionsRepository(apiClient),
+      siteWorkflowsRepo: new HttpSiteWorkflowsRepository(apiClient),
       ledgerAdminRepo,
       siteEnvironmentRepo,
       cloudApiDeploysRepo,

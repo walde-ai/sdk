@@ -134,6 +134,15 @@ describe('decodeQueuedEnvelope', () => {
     expect(decodeQueuedEnvelope('schedule', '[1]')).toEqual({ ok: false, message: 'The record body is not a JSON object.' });
   });
 
+  it('reads the events of the platform that a task may subscribe to', () => {
+    for (const op of ['walde.whatsapp.message', 'walde.whatsapp.status', 'walde.stripe.checkout.session.completed']) {
+      expect(decodeQueuedEnvelope('event', eventEnvelope({ op, source: 'walde' }))).toMatchObject({ ok: true, envelope: { op } });
+    }
+    for (const op of ['walde.whatsapp', 'walde.whatsapp.other', 'walde.stripe.payout.paid', 'walde.probe']) {
+      expect(decodeQueuedEnvelope('event', eventEnvelope({ op }))).toMatchObject({ ok: false, message: expect.stringContaining('reserved "walde." namespace') });
+    }
+  });
+
   it('answers malformed-payload for an op that is not of the adapter\'s class: a tick is no event, an event is no tick', () => {
     expect(decodeQueuedEnvelope('schedule', eventEnvelope())).toEqual({ ok: false, message: 'The envelope\'s op "lead.created" is not a schedule tick.' });
     expect(decodeQueuedEnvelope('event', tickEnvelope())).toEqual({

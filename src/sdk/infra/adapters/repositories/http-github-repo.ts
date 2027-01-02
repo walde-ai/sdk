@@ -12,12 +12,11 @@ import { WaldeConfigurationError, WaldeGithubError, isWaldeGithubErrorReason } f
 import type { BackendCommunication } from '@/sdk/domain/ports/out/backend-communication';
 import type { GitHubIntegrationRepository } from '@/sdk/domain/ports/out/github-integration-repository';
 
+import { readIntegrationRefusal } from './integration-refusal';
 import { isMissingDeployStatusRoute } from './writer-api-cloud-api-deploy-status-repo';
 
 /** The message of a GitHub call on a platform without the routes. */
 export const GITHUB_UNSUPPORTED_MESSAGE = 'This platform version has no GitHub integration.';
-
-const CODE_PATTERN = /^github\/([a-z0-9-]+)(?::\s*([\s\S]*))?$/;
 
 /**
  * {@link GitHubIntegrationRepository} over the Walde API (spec
@@ -156,22 +155,9 @@ export function toGitHubFailure(error: unknown): unknown {
   if (isMissingDeployStatusRoute(error)) {
     return new WaldeConfigurationError(GITHUB_UNSUPPORTED_MESSAGE);
   }
-  const details = (error as { details?: { statusCode?: unknown; response?: unknown } } | null)?.details;
-  const text = errorText(details?.response);
-  const match = text === undefined ? null : CODE_PATTERN.exec(text);
-  if (match === null || text === undefined) {
+  const refusal = readIntegrationRefusal(error, 'github');
+  if (refusal === null || !isWaldeGithubErrorReason(refusal.reason)) {
     return error;
   }
-  const reason = match[1] ?? '';
-  if (!isWaldeGithubErrorReason(reason)) {
-    return error;
-  }
-  const statusCode = typeof details?.statusCode === 'number' ? details.statusCode : undefined;
-  const sentence = (match[2] ?? '').trim();
-  return new WaldeGithubError(reason, sentence === '' ? text : sentence, { statusCode, code: `github/${reason}` });
-}
-
-function errorText(response: unknown): string | undefined {
-  const value = (response as { metadata?: { error?: unknown } } | null | undefined)?.metadata?.error;
-  return typeof value === 'string' ? value : undefined;
+  return new WaldeGithubError(refusal.reason, refusal.message, { ...refusal.details });
 }

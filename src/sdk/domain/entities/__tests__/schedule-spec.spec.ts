@@ -174,6 +174,30 @@ describe('validateScheduleSpec', () => {
     expect(fieldOf(validateScheduleSpec({ type: 'cron', expression: '0 9 * * MON-FRI *', timeZone: 'UTC' }))).toBe('schedule.expression');
   });
 
+  it('refuses a cron number outside of its field, naming the number and the field', () => {
+    const refusals: readonly (readonly [string, string])[] = [
+      ['60 0 * * ? *', 'has 60 in its minutes field, which takes 0 to 59'],
+      ['0 24 * * ? *', 'has 24 in its hours field, which takes 0 to 23'],
+      ['0 0 0 * ? *', 'has 0 in its day-of-month field, which takes 1 to 31'],
+      ['0 0 32W * ? *', 'has 32 in its day-of-month field, which takes 1 to 31'],
+      ['0 0 1 13 ? *', 'has 13 in its month field, which takes 1 to 12'],
+      ['0 0 ? * 0 *', 'has 0 in its day-of-week field, which takes 1 to 7'],
+      ['0 0 ? * 8#1 *', 'has 8 in its day-of-week field, which takes 1 to 7'],
+      ['0 0 1 1 ? 2200', 'has 2200 in its year field, which takes 1970 to 2199'],
+      ['0,75 0 * * ? *', 'has 75 in its minutes field, which takes 0 to 59'],
+      ['0 9-24/2 * * ? *', 'has 24 in its hours field, which takes 0 to 23'],
+    ];
+    for (const [expression, message] of refusals) {
+      expect(validateScheduleSpec({ type: 'cron', expression, timeZone: 'UTC' })).toEqual({ ok: false, field: 'schedule.expression', message });
+    }
+  });
+
+  it('accepts both ends of every cron field, and leaves a step, a week and a name to Scheduler', () => {
+    for (const expression of ['0 0 1 1 ? 1970', '59 23 31 12 ? 2199', '0 0 ? * 1,7 *', '00 09 ? * 6L *', '0/90 0/48 1/40 1/24 ? 2027/300', '0 0 ? * MON#9 *', '0 0 LW JAN-DEC ? *']) {
+      expect(validateScheduleSpec({ type: 'cron', expression, timeZone: 'UTC' })).toMatchObject({ ok: true });
+    }
+  });
+
   it('refuses a spec that is not an object, has no known type, or carries a member its type does not accept', () => {
     expect(validateScheduleSpec(undefined)).toEqual({ ok: false, field: 'schedule', message: 'is nothing; it must be an object' });
     expect(fieldOf(validateScheduleSpec([]))).toBe('schedule');

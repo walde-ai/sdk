@@ -4,10 +4,12 @@ import { WaldeUserError } from './walde-user-error';
 export const WORKFLOW_ERROR_REASONS = Object.freeze([
   'invalid-state',
   'state-too-large',
+  'invalid-request',
   'invalid-version',
   'invalid-reason',
   'not-found',
   'version-not-found',
+  'execution-not-found',
   'retired',
   'outdated-sdk',
   'request-reused',
@@ -31,7 +33,8 @@ export const WORKFLOW_ERROR_REASONS = Object.freeze([
 ] as const);
 
 /**
- * Why a run did not start, or an operation on it or on a version did nothing.
+ * Why a run did not start, why an operation on it or on a version did nothing,
+ * or why a workflow or a run could not be read.
  * Three are worth trying again as they are: `busy` and `upgrade-unavailable`
  * at once, and `too-many-starts` a minute later.
  */
@@ -48,8 +51,8 @@ export interface WaldeWorkflowIssue {
 }
 
 /**
- * A start of a workflow, or an operation on its run or on a version of its
- * tasks, that the platform refused.
+ * A start of a workflow, a read of it or of its runs, or an operation on its
+ * run or on a version of its tasks, that the platform refused.
  * Its message is the sentence of the platform. `issues` is empty unless the
  * state of a start is invalid.
  * Every field that the state does not declare is in it, and beside them the

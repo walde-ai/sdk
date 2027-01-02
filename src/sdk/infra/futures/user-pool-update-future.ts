@@ -9,6 +9,7 @@ export interface UserPoolUpdateFutureParams {
   readonly definition: UserPoolDefinition;
   readonly identity: UserPoolAdminIdentity;
   readonly name: string | undefined;
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
 }
 
@@ -29,6 +30,7 @@ export class UserPoolUpdateFuture extends Future<void, UserPoolUpdateFuture> {
         definition: this.params.definition,
         identity: this.params.identity,
         name: this.params.name,
+        language: this.params.language,
         attributes: this.params.attributes,
       });
     } catch (error) {

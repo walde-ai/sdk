@@ -319,6 +319,29 @@ describe('AuthenticateApiCaller', () => {
     ).toBe('unauthenticated');
   });
 
+  it('refuses a token of another issuer whose audience and signature are right, and asks for no key', async () => {
+    const getKey = vi.fn(async () => otherKey.jwk);
+    const token = signJwt({
+      header: { alg: 'RS256', kid: 'users-kid-1' },
+      payload: validPayload({ iss: 'https://cognito-idp.eu-central-1.amazonaws.com/eu-central-1_other123' }),
+      privateKey: otherKey.privateKey,
+    });
+
+    const result = await makeAuthenticator({ getKey }).execute({
+      rule: requiredUsersRule,
+      authorizationHeader: `Bearer ${token}`,
+      poolsByName,
+      apiClassName: 'GetCart',
+    });
+
+    expect(result).toEqual({
+      outcome: 'unauthenticated',
+      reason: 'unknown-issuer',
+      authOutcome: 'unauthenticated:unknown-issuer',
+    });
+    expect(getKey).not.toHaveBeenCalled();
+  });
+
   it('enforces strict exp and 60-second leeway on iat and nbf', async () => {
     const auth = makeAuthenticator();
 

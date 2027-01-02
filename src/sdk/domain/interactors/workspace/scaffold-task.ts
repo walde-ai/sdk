@@ -6,7 +6,8 @@ import type { WaldeSchedule } from '@/sdk/domain/entities/schedule';
 import { renderScheduleSource } from '@/sdk/domain/entities/schedule';
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 import { reservedHttpApiRouteReason } from '@/sdk/domain/entities/task-trigger';
-import { EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN, isWaldeEventName, reservedOpPrefixOf, RESERVED_OP_PREFIXES } from '@/sdk/domain/entities/walde-event';
+import { EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN, isPlatformEventName, isSubscribableEventName, reservedOpPrefixOf } from '@/sdk/domain/entities/walde-event';
+import { STRIPE_EVENT_TYPES, WHATSAPP_MESSAGE_EVENT_NAME, WHATSAPP_STATUS_EVENT_NAME, stripeEventName } from '@/sdk/domain/entities/walde-cloud-event';
 import { kebabToPascal, pascalToKebab } from '@/sdk/domain/entities/store-definition-reader';
 import { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
 import { TRIGGER_ID_PATTERN } from '@/sdk/domain/entities/queued-trigger-reader';
@@ -43,7 +44,8 @@ export interface ScaffoldTaskScheduleTrigger {
  * An event trigger: the task runs when the application event of the name is
  * published. The scaffold also writes the definition file of the event,
  * `dev/cloud/src/contracts/<name with dots as dashes>.ts`, with an empty
- * payload under a TODO, unless that file exists already.
+ * payload under a TODO, unless that file exists already. An event of the
+ * platform is defined in the SDK, so it gets no such file.
  */
 export interface ScaffoldTaskEventTrigger {
   readonly kind: 'event';
@@ -106,7 +108,7 @@ export interface ScaffoldTaskResultTrigger {
   readonly description: string;
   /** An event trigger alone: the name of the event it subscribes to. */
   readonly eventName?: string;
-  /** An event trigger alone: the definition file the scaffold wrote, relative to the project root. */
+  /** An event of the project alone: the definition file the scaffold wrote, relative to the project root. */
   readonly eventDefinitionFile?: string;
 }
 
@@ -211,32 +213,154 @@ function buildEventDefinitionContent(eventName: string): string {
   ].join('\n');
 }
 
+/** How a task file names what it takes from the definition of an event. */
+interface EventReference {
+  readonly definition: string;
+  readonly schema: string;
+  readonly payload: string;
+  /** Its import lines, the one of `WaldeTask` and `WaldeTrigger` among them. */
+  readonly imports: readonly string[];
+}
+
+const STRIPE_CHECKOUT_COMPLETED = stripeEventName('checkout.session.completed');
+
+interface PlatformEventReference extends Pick<EventReference, 'definition' | 'payload'> {
+  /** The class of the SDK that holds the event. */
+  readonly owner: string;
+}
+
+/** The events of the platform, by name: how the SDK spells each, and the type of its payload. */
+const PLATFORM_EVENT_REFERENCES: ReadonlyMap<string, PlatformEventReference> = new Map([
+  [WHATSAPP_MESSAGE_EVENT_NAME, { owner: 'WaldeWhatsApp', definition: 'WaldeWhatsApp.Message', payload: 'WaldeWhatsAppCustomerMessage' }],
+  [WHATSAPP_STATUS_EVENT_NAME, { owner: 'WaldeWhatsApp', definition: 'WaldeWhatsApp.Status', payload: 'WaldeWhatsAppMessageStatus' }],
+  ...STRIPE_EVENT_TYPES.map((type): [string, PlatformEventReference] => [
+    stripeEventName(type), { owner: 'WaldeStripe', definition: `WaldeStripe.event('${type}')`, payload: 'WaldeStripeEvent' },
+  ]),
+]);
+
+function eventReferenceOf(eventName: string): EventReference {
+  const ofPlatform = PLATFORM_EVENT_REFERENCES.get(eventName);
+  if (ofPlatform !== undefined) {
+    const { definition, owner, payload } = ofPlatform;
+    return {
+      definition,
+      payload,
+      schema: `${definition}.payload`,
+      imports: [
+        `import { ${['WaldeTask', 'WaldeTrigger', owner].sort().join(', ')} } from '@walde.ai/sdk';`,
+        `import type { EventTriggerSource, ${payload} } from '@walde.ai/sdk';`,
+      ],
+    };
+  }
+  const constant = eventConstantNameOf(eventName);
+  const stem = eventDefinitionFileStemOf(eventName);
+  return {
+    definition: constant,
+    schema: `${constant}PayloadSchema`,
+    payload: `${constant}Payload`,
+    imports: [
+      "import { WaldeTask, WaldeTrigger } from '@walde.ai/sdk';",
+      "import type { EventTriggerSource } from '@walde.ai/sdk';",
+      `import { ${constant}, ${constant}PayloadSchema } from '../contracts/${stem}';`,
+      `import type { ${constant}Payload } from '../contracts/${stem}';`,
+    ],
+  };
+}
+
 /**
  * The task file of a plain task under an event trigger: a `WaldeTask`
- * subclass whose input is the event's payload, read from the definition the
- * scaffold wrote beside it.
+ * subclass whose input is the event's payload, read from the definition that
+ * the scaffold wrote beside it, or from the SDK for an event of the platform.
  */
 function buildEventTaskContent(className: string, kebab: string, trigger: ScaffoldTaskEventTrigger): string {
-  const constant = eventConstantNameOf(trigger.eventName);
-  const stem = eventDefinitionFileStemOf(trigger.eventName);
+  if (trigger.eventName === WHATSAPP_MESSAGE_EVENT_NAME) {
+    return buildWhatsAppTaskContent(className, trigger);
+  }
+  if (trigger.eventName === STRIPE_CHECKOUT_COMPLETED) {
+    return buildPaidCheckoutTaskContent(className, trigger);
+  }
+  const { definition, schema, payload, imports } = eventReferenceOf(trigger.eventName);
   return [
-    "import { WaldeTask, WaldeTrigger } from '@walde.ai/sdk';",
-    "import type { EventTriggerSource } from '@walde.ai/sdk';",
-    `import { ${constant}, ${constant}PayloadSchema } from '../contracts/${stem}';`,
-    `import type { ${constant}Payload } from '../contracts/${stem}';`,
+    ...imports,
     '',
     `// A task that runs when ${trigger.eventName} is published on the site, never over HTTP.`,
     `// Under \`walde dev\` it runs only through: walde event emit ${trigger.eventName} --data '{...}'`,
-    `export class ${className} extends WaldeTask<${constant}Payload, void, EventTriggerSource<${constant}Payload>> {`,
-    `  readonly inputSchema = ${constant}PayloadSchema;`,
+    `export class ${className} extends WaldeTask<${payload}, void, EventTriggerSource<${payload}>> {`,
+    `  readonly inputSchema = ${schema};`,
     `  readonly triggers = [`,
-    `    WaldeTrigger.event('${trigger.id}', ${constant}),`,
+    `    WaldeTrigger.event('${trigger.id}', ${definition}),`,
     `  ];`,
     '',
-    `  async handler(input: ${constant}Payload): Promise<void> {`,
+    `  async handler(input: ${payload}): Promise<void> {`,
     `    // Delivery is at least once: a handler keeps itself idempotent with this.context.event.id.`,
     '    void input;',
     `    throw new Error('Not implemented');`,
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** The task file of a task that answers customers on WhatsApp. It works as it is, with an answer that the developer replaces. */
+function buildWhatsAppTaskContent(className: string, trigger: ScaffoldTaskEventTrigger): string {
+  const { definition, schema, payload, imports } = eventReferenceOf(trigger.eventName);
+  return [
+    ...imports,
+    '',
+    '// Runs for every message that a customer sends to a WhatsApp number of the stage, never over HTTP.',
+    '// Under `walde dev`: walde whatsapp receive "Hello" --from +393335550123',
+    `export class ${className} extends WaldeTask<${payload}, void, EventTriggerSource<${payload}>> {`,
+    `  readonly inputSchema = ${schema};`,
+    '  readonly triggers = [',
+    `    WaldeTrigger.event('${trigger.id}', ${definition}),`,
+    '  ];',
+    '  readonly permissions = [WaldeWhatsApp.grant().send()] as const;',
+    '',
+    `  async handler(message: ${payload}): Promise<void> {`,
+    '    // The number that the customer wrote to. A customer id belongs to it alone.',
+    '    const whatsapp = this.cloud().whatsapp({ number: message.number.identifier });',
+    '    await whatsapp.message(message.messageId).markRead({ typing: true }).resolve();',
+    '',
+    '    // TODO: write the answer. WhatsApp takes it within 24 hours of the last message of the customer.',
+    '    const answer = `You wrote: ${message.text}`;',
+    '    const sent = await whatsapp.to(message.customer.id).text(answer).resolve();',
+    '    if (sent.isErr()) {',
+    '      throw sent.unwrapErr();',
+    '    }',
+    '  }',
+    '}',
+    '',
+  ].join('\n');
+}
+
+/** The task file of a task that a payment on Stripe's page starts. It works as it is, and logs the order that the developer saves in its place. */
+function buildPaidCheckoutTaskContent(className: string, trigger: ScaffoldTaskEventTrigger): string {
+  const { definition, payload, imports } = eventReferenceOf(trigger.eventName);
+  return [
+    "import Stripe from 'stripe';",
+    ...imports,
+    '',
+    `const Paid = ${definition};`,
+    '',
+    "// Runs when a customer completes Stripe's checkout, never over HTTP.",
+    '// Under `walde dev`: put STRIPE_SECRET_KEY, the key of an account in test mode, into dev/cloud/.env.local and pay with a test card.',
+    `export class ${className} extends WaldeTask<${payload}, void, EventTriggerSource<${payload}>> {`,
+    '  readonly inputSchema = Paid.payload;',
+    '  readonly triggers = [',
+    `    WaldeTrigger.event('${trigger.id}', Paid),`,
+    '  ];',
+    '  readonly permissions = [WaldeStripe.grant().read()] as const;',
+    '',
+    `  async handler(event: ${payload}): Promise<void> {`,
+    '    // The event only names the session, and events come in any order: the session itself says how it stands.',
+    '    const session = await this.cloud().stripe(Stripe).checkout.sessions.retrieve(event.objectId, { expand: [\'line_items\'] });',
+    "    if (session.payment_status === 'unpaid') {",
+    "      // Such as a bank transfer. Stripe tells of its payment with 'checkout.session.async_payment_succeeded'.",
+    '      return;',
+    '    }',
+    '',
+    '    // TODO: save the order under session.id, so that an event that arrives twice makes one order.',
+    "    this.context.logger.info('order.paid', { session: session.id, amount: session.amount_total, currency: session.currency });",
     '  }',
     '}',
     '',
@@ -426,14 +550,14 @@ export class ScaffoldTask {
       }
       if (params.trigger?.kind === 'event') {
         const eventName = params.trigger.eventName;
-        if (typeof eventName !== 'string' || !isWaldeEventName(eventName)) {
+        if (typeof eventName !== 'string' || !isSubscribableEventName(eventName)) {
           const reserved = typeof eventName === 'string' ? reservedOpPrefixOf(eventName) : undefined;
           return err(reserved !== undefined
             ? `walde task create --event "${eventName}" names an event of the "${reserved}" namespace, which belongs to the platform.`
             : `walde task create --event must be an event name matching ${EVENT_NAME_PATTERN.source} and at most ${EVENT_NAME_MAX_LENGTH} characters; received "${String(eventName)}".`);
         }
         const definitionPath = path.join(params.targetPath, CONTRACTS_RELATIVE_PATH, `${eventDefinitionFileStemOf(eventName)}.ts`);
-        if (await this.scaffoldingRepo.fileExists(definitionPath)) {
+        if (!isPlatformEventName(eventName) && await this.scaffoldingRepo.fileExists(definitionPath)) {
           return err(`An event definition already exists at ${path.relative(params.targetPath, definitionPath)}; import its constant and pass --trigger-id to add a trigger, or choose another --event.`);
         }
       }
@@ -496,6 +620,9 @@ export class ScaffoldTask {
       if (trigger.kind === 'schedule') {
         await this.scaffoldingRepo.writeFile(taskPath, buildScheduledTaskContent(names.className, names.kebab, trigger));
         resultTrigger = { kind: 'schedule', id: trigger.id, description: trigger.schedule.describe() };
+      } else if (isPlatformEventName(trigger.eventName)) {
+        await this.scaffoldingRepo.writeFile(taskPath, buildEventTaskContent(names.className, names.kebab, trigger));
+        resultTrigger = { kind: 'event', id: trigger.id, description: trigger.eventName, eventName: trigger.eventName };
       } else {
         const definitionRelativePath = `${CONTRACTS_RELATIVE_PATH}/${eventDefinitionFileStemOf(trigger.eventName)}.ts`;
         const definitionPath = path.join(params.targetPath, definitionRelativePath);

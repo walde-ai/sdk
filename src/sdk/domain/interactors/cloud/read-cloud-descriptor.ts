@@ -71,7 +71,7 @@ function assertTasksRunAsSteps(workflow: CompiledWorkflow, tasks: readonly RawCl
 }
 
 function unreadDirectoryWarning(directory: UnreadCloudDirectory): string {
-  const declared = directory === 'cases' ? 'case categories' : directory === 'steps' ? 'agent steps' : directory;
+  const declared = directory === 'cases' ? 'case categories' : directory === 'steps' ? 'agent steps' : directory === 'templates' ? 'WhatsApp templates' : directory;
   return `dev/cloud/src/${directory} was not read: the @walde.ai/sdk installed in dev/cloud does not support ${declared}. If this folder declares ${declared}, update the package and push again.`;
 }
 
@@ -355,7 +355,7 @@ export class ReadCloudDescriptor {
         .sort((left, right) => byName({ name: left.pool }, { name: right.pool }))
         .map((pool) => Object.freeze({ ...pool })),
     );
-    return Object.freeze({ stores, charts, ledgers, files, tools, skills, connectors, agents, agentProfiles, agentSteps, feeds, workflows, workflowUpgrades, caseCategories: Object.freeze([...(output.caseCategories ?? [])]), userPools, tasks, tasksWithoutUndeclaredReadLog, unreadDirectories, warnings, presetApis, presetUserPools });
+    return Object.freeze({ stores, charts, ledgers, files, tools, skills, connectors, agents, agentProfiles, agentSteps, feeds, workflows, workflowUpgrades, caseCategories: Object.freeze([...(output.caseCategories ?? [])]), whatsappTemplates: Object.freeze([...(output.whatsappTemplates ?? [])].sort(byName)), userPools, tasks, tasksWithoutUndeclaredReadLog, unreadDirectories, warnings, presetApis, presetUserPools });
   }
 
   private assertWorkflowCount(workflowFilePaths: readonly string[]): void {

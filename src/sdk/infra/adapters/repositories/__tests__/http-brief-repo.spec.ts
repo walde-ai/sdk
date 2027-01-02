@@ -115,3 +115,14 @@ describe('HttpBriefRepository stateBeforeArchive backfill', () => {
     expect(brief.stateBeforeArchive).toBe('');
   });
 });
+
+describe('HttpBriefRepository asset uploads', () => {
+  it('says how large the file is, so that Walde counts and signs its size', async () => {
+    const target = { refKey: 'ref-1', uploadUrl: 'https://example.invalid/upload' };
+    const post = vi.fn().mockResolvedValue({ payload: target });
+    const repo = new HttpBriefRepository(new ApiClient({ post } as unknown as AdminHttpClient));
+
+    await expect(repo.requestAssetUpload({ briefId: 'brief-1', contentType: 'video/mp4', sizeBytes: 2048 })).resolves.toEqual(target);
+    expect(post).toHaveBeenCalledWith('/v1/briefs/brief-1/asset-uploads', { contentType: 'video/mp4', sizeBytes: 2048 }, undefined);
+  });
+});

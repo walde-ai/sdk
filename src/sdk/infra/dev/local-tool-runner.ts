@@ -2,10 +2,12 @@ import { createHash, randomUUID } from 'crypto';
 
 import { none, some } from '@/std';
 
+import { isCaseUser } from '@/sdk/domain/entities/case/case-user';
 import type { WaldeRunPerson } from '@/sdk/domain/entities/tool-context';
 import type { ToolDefinition } from '@/sdk/domain/entities/tool-definition';
 import { type ToolOutcomeDocument, toolOutcomeDocumentOf } from '@/sdk/domain/entities/tool-outcome';
 import { JsonTaskLogger } from '@/sdk/infra/runtime/json-task-logger';
+import { RecordingToolFiles } from '@/sdk/infra/runtime/recording-tool-files';
 import { ToolRuntime } from '@/sdk/infra/runtime/tool-runtime';
 
 /** The agent and the profile of a run that no agent started. */
@@ -29,15 +31,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The person of a body; undefined when the value is neither null nor a person with its three members. */
-function readPerson(value: unknown): WaldeRunPerson | null | undefined {
+/** The person of a body, or what is wrong with them. Members that a person does not have are left out. */
+function readPerson(value: unknown): { readonly person: WaldeRunPerson | null } | string {
   if (value === null || value === undefined) {
-    return null;
+    return { person: null };
   }
   if (!isRecord(value) || typeof value.email !== 'string' || typeof value.name !== 'string' || typeof value.language !== 'string') {
-    return undefined;
+    return 'The person of a tool run must have the members "email", "name" and "language", each a string.';
   }
-  return Object.freeze({ email: value.email, name: value.name, language: value.language });
+  const { email, language, name, user } = value;
+  if (user === undefined) {
+    return { person: Object.freeze({ email, name, language }) };
+  }
+  if (!isCaseUser(user)) {
+    return 'The member "user" of the person must be { "scope": "walde", "userId" } or { "scope": "pool", "pool", "userId" }.';
+  }
+  const { userId } = user;
+  return { person: Object.freeze({ email, name, language, user: Object.freeze(user.scope === 'pool' ? { scope: user.scope, pool: user.pool, userId } : { scope: user.scope, userId }) }) };
 }
 
 function readCall(rawBody: string | undefined): LocalToolCall | string {
@@ -45,22 +55,20 @@ function readCall(rawBody: string | undefined): LocalToolCall | string {
   try {
     body = JSON.parse(rawBody ?? '');
   } catch {
-    return 'The body of a tool run must be JSON: { "input": <json>, "person": null | { "email", "name", "language" } }.';
+    return 'The body of a tool run must be JSON: { "input": <json>, "person": null | { "email", "name", "language", "user"? } }.';
   }
   if (!isRecord(body)) {
     return 'The body of a tool run must be a JSON object with the member "input".';
   }
-  const person = readPerson(body.person);
-  if (person === undefined) {
-    return 'The person of a tool run must have the members "email", "name" and "language", each a string.';
-  }
-  return { input: body.input, person };
+  const read = readPerson(body.person);
+  return typeof read === 'string' ? read : { input: body.input, person: read.person };
 }
 
 /**
  * Runs the tools of the workspace for `walde tool run`, against the local
  * stores and files of the running `walde dev`. No agent and no model take
- * part: the run names `local` as both the agent and the profile.
+ * part: the run names `local` as both the agent and the profile, and has no
+ * file but those that the call itself adds, which end with it.
  */
 export class LocalToolRunner {
   private readonly toolsByFileName: ReadonlyMap<string, ToolDefinition>;
@@ -96,6 +104,7 @@ export class LocalToolRunner {
         callKey: createHash('sha256').update(runId).digest('hex'),
         person: call.person === null ? none() : some(call.person),
       }),
+      files: new RecordingToolFiles(),
     });
     return toolOutcomeDocumentOf(outcome);
   }

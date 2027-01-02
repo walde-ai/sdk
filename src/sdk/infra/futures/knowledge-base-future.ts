@@ -11,6 +11,8 @@ import {
   KnowledgeBaseAttachmentUpload,
   KnowledgeBaseAttachmentDownload,
   KnowledgeBaseAttachmentSplit,
+  KnowledgeBaseAttachmentView,
+  KnowledgeBaseAttachmentViewRequest,
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
@@ -283,6 +285,27 @@ export class KnowledgeBaseAttachmentSplitFuture extends Future<KnowledgeBaseAtta
   }
 }
 
+export class KnowledgeBaseAttachmentViewFuture extends Future<KnowledgeBaseAttachmentView | null, WaldeAdmin> {
+  constructor(
+    private readonly input: {
+      parent: WaldeAdmin;
+      knowledgeBaseRepo: KnowledgeBaseRepository;
+      projectId: string;
+      request: KnowledgeBaseAttachmentViewRequest;
+    }
+  ) {
+    super({ parent: input.parent });
+  }
+
+  async resolve(): Promise<Result<KnowledgeBaseAttachmentView | null, string>> {
+    try {
+      return ok(await this.input.knowledgeBaseRepo.viewChatAttachment(this.input.projectId, this.input.request));
+    } catch (e: unknown) {
+      return err(e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
 export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
   private readonly knowledgeBaseRepo: KnowledgeBaseRepository;
   private readonly projectId: string;
@@ -507,9 +530,8 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
   /**
    * Asks the project's `POST /v1/projects/{id}/attachments/split` endpoint
    * whether a durable chat attachment exceeds its format's limits and, when
-   * it does, prepares and durably stores the split pieces — the decision the
-   * `AttachmentMaterializer`'s split path consumes on the first view of a
-   * file. The tile geometry is required on every call (the resolved tile
+   * it does, prepares and durably stores the split pieces. The agents of Walde
+   * ask for a view with {@link viewChatAttachment} instead. The tile geometry is required on every call (the resolved tile
    * side and overlap percent of the model that will perceive the pieces);
    * the endpoint uses it only when the file is an image.
    */
@@ -532,6 +554,18 @@ export class KnowledgeBaseFuture extends Future<never, WaldeAdmin> {
       projectId: this.projectId,
       params,
     });
+  }
+
+  /**
+   * Shows a durable chat attachment as a model can read it, in the form that
+   * the agents of a business get. It answers `null` for a format that the
+   * platform does not open.
+   */
+  viewChatAttachment(request: KnowledgeBaseAttachmentViewRequest): KnowledgeBaseAttachmentViewFuture {
+    if (request.chatId.trim() === '' || request.refKey.trim() === '') {
+      throw new WaldeConfigurationError('chatId and refKey are required and must be non-empty');
+    }
+    return new KnowledgeBaseAttachmentViewFuture({ parent: this.parent, knowledgeBaseRepo: this.knowledgeBaseRepo, projectId: this.projectId, request });
   }
 
   async resolve(): Promise<Result<never, string>> {

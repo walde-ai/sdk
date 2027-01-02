@@ -8,6 +8,8 @@ import {
   KnowledgeBaseAttachmentUpload,
   KnowledgeBaseAttachmentDownload,
   KnowledgeBaseAttachmentSplit,
+  KnowledgeBaseAttachmentView,
+  KnowledgeBaseAttachmentViewRequest,
   KnowledgeBaseStructure,
   KnowledgeBaseThingVersion,
   KnowledgeBaseWriteItem,
@@ -149,5 +151,15 @@ export class HttpKnowledgeBaseRepository implements KnowledgeBaseRepository {
       tileSide: params.tileSide,
       overlapPercent: params.overlapPercent,
     });
+  }
+
+  async viewChatAttachment(projectId: string, request: KnowledgeBaseAttachmentViewRequest): Promise<KnowledgeBaseAttachmentView | null> {
+    const path = `${HttpKnowledgeBaseRepository.BASE_PATH}/${encodeURIComponent(projectId)}/attachments/split`;
+    const answer = await this.apiClient.post<KnowledgeBaseAttachmentSplit | ({ kind: 'view' } & KnowledgeBaseAttachmentView)>(path, { ...request, accepts: ['view'] });
+    if (answer.kind !== 'view') {
+      return null;
+    }
+    const { header, next, parts, sections } = answer;
+    return { header, parts, sections, next };
   }
 }

@@ -1,7 +1,10 @@
 import type { WaldeRecipient } from './auth/walde-user';
 import { type WaldeAnyConnectorTool, WaldeConnector, type WaldeConnectorClass } from './connector';
 import { type AllowedTool, ConnectorUse } from './connector-use';
+import { WaldeWhatsAppGrant } from './grant/whatsapp-grant';
 import type { WaldeDuration } from './walde-duration';
+import type { WaldeEventDefinition } from './walde-event';
+import { WHATSAPP_MESSAGE_EVENT, WHATSAPP_STATUS_EVENT, type WaldeWhatsAppCustomerMessage, type WaldeWhatsAppMessageStatus } from './whatsapp-events';
 
 /** The one tool of each of these connectors. The agent calls it `message_user`. */
 export const CHANNEL_CONNECTOR_TOOL = 'message';
@@ -59,9 +62,28 @@ export interface WaldeWhatsAppUseOptions {
   readonly warmFor?: WaldeDuration;
 }
 
-/** Lets the agent of a step talk with one person on WhatsApp. */
+/**
+ * WhatsApp in the code of a project. `use()` lets the agent of a step talk
+ * with one Walde user, or one user of a user pool of the site, who has linked
+ * their account, from the number of Walde itself. The rest is about the
+ * numbers that the business connects. `Message` and `Status` are their
+ * events, which a task subscribes to:
+ * `WaldeTrigger.event('on-whatsapp', WaldeWhatsApp.Message)`. With
+ * `WaldeWhatsApp.grant().send()` in its `permissions`, a task answers through
+ * `this.cloud().whatsapp()`.
+ */
 export class WaldeWhatsApp extends WaldeChannelConnector {
+  /** A customer wrote to a number of the site. The SDK refuses to publish it. */
+  static readonly Message: WaldeEventDefinition<WaldeWhatsAppCustomerMessage> = WHATSAPP_MESSAGE_EVENT;
+  /** A message that a task sent was accepted, delivered, or read, or failed. The SDK refuses to publish it. */
+  static readonly Status: WaldeEventDefinition<WaldeWhatsAppMessageStatus> = WHATSAPP_STATUS_EVENT;
+
   readonly channel = 'whatsapp';
+
+  /** What a task declares in its `permissions`. It covers every number of the stage. */
+  static grant(): WaldeWhatsAppGrant<never> {
+    return new WaldeWhatsAppGrant<never>([]);
+  }
 
   static use<TConnector extends WaldeConnector>(this: WaldeConnectorClass<TConnector>, options?: WaldeWhatsAppUseOptions): ChannelConnectorUse<TConnector, WaldeWhatsAppUseOptions | undefined> {
     return new ChannelConnectorUse(this, options);

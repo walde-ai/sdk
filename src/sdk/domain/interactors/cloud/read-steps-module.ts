@@ -184,9 +184,9 @@ export function readStepsModule(input: AgentsModuleSources & Pick<ReadStepsModul
   readonly humanSteps: readonly CloudWaitingStepDescriptor[];
   readonly classes: readonly NamedStepClass[];
 } {
-  const { files, agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds, carriesConversations, report, agentStepInput } = input;
+  const { files, agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds, pushesVoices, carriesConversations, report, agentStepInput } = input;
   const agents = new ReadAgentsModule(new AgentDefinitionReader(), new AgentProfileDefinitionReader())
-    .execute({ files: agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds, report: () => undefined });
+    .execute({ files: agentFiles, projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds, pushesVoices, report: () => undefined });
   const steps = new ReadStepsModule(new AgentStepDefinitionReader(), new CallbackStepDefinitionReader(), new HumanStepDefinitionReader())
     .execute({ files, agents, projectTools, projectConnectors, pushesNotes, pushesModelNeeds, carriesConversations, report });
   const agentSteps = steps.agentSteps.flatMap((step): CloudAgentStepDescriptor[] => {

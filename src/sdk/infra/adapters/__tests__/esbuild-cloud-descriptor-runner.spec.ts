@@ -66,7 +66,7 @@ function installOlderSdk(cloud: ScaffoldedCloudPackage): void {
   fs.mkdirSync(packageDir);
   fs.writeFileSync(path.join(packageDir, 'package.json'), JSON.stringify({ name: '@walde.ai/sdk', main: './index.js', exports: { '.': './index.js', './node': './index.js' } }), 'utf-8');
   fs.writeFileSync(path.join(packageDir, 'index.js'), [
-    `const { readToolsModule, readSkillsModule, readFeedsModule, readAgentsModule, readStepsModule, readConnectorModule, readWorkflowModule, readCaseCategoriesModule, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
+    `const { readToolsModule, readSkillsModule, readFeedsModule, readAgentsModule, readStepsModule, readConnectorModule, readWorkflowModule, readCaseCategoriesModule, readWhatsAppTemplateModule, ...sdk } = require(${JSON.stringify(path.join(SDK_PACKAGE_ROOT, 'dist/node.js'))});`,
     'module.exports = { ...sdk, readTaskDescriptor: (...args) => { const { runtime, ...task } = sdk.readTaskDescriptor(...args); return task; } };',
     '',
   ].join('\n'), 'utf-8');
@@ -850,6 +850,30 @@ describe('EsbuildCloudDescriptorRunner', () => {
     });
   });
 
+  it('reads each WhatsApp template by its file, and reports one that breaks a rule', async () => {
+    const template = (name: string, body: string): string => [
+      "import { WaldeWhatsAppTemplate } from '@walde.ai/sdk';",
+      `export class ${name} extends WaldeWhatsAppTemplate {`,
+      '  static readonly category = WaldeWhatsAppTemplate.UTILITY;',
+      "  static readonly variables = { order: '4821' };",
+      `  static readonly body = { en: '${body}' };`,
+      '}',
+    ].join('\n');
+    const cloud = scaffoldCloudPackage({
+      'src/templates/order-ready.ts': template('OrderReady', 'Your order {{order}} is ready.'),
+      'src/templates/order-late.ts': template('OrderLate', 'Your order is late.'),
+    });
+    const [ready, late] = ['src/templates/order-ready.ts', 'src/templates/order-late.ts'].map(cloud.file);
+    const output = await runnerWithTimeout(20_000).run({
+      taskFilePaths: [], storeFilePaths: [], userPoolFilePaths: [], whatsappTemplateFilePaths: [ready, late], storesDirectoryPath: cloud.storesDir,
+    });
+
+    expect(output.whatsappTemplates).toEqual([
+      { name: 'order-ready', category: 'UTILITY', variables: [{ name: 'order', example: '4821' }], bodies: [{ language: 'en', body: 'Your order {{order}} is ready.' }] },
+    ]);
+    expect(output.failures).toEqual([{ file: late, message: expect.stringContaining('The template "OrderLate" has a text in "en" that does not use the variable "order"; every text uses all of them.') }]);
+  });
+
   describe('case categories', () => {
     const CATEGORIES = [
       "import { WaldeCaseCategories } from '@walde.ai/sdk';",
@@ -989,6 +1013,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
     { directory: 'connectors', input: 'connectorFilePaths', base: 'WaldeConnector', refusal: 'declares a connector, and the @walde.ai/sdk installed in dev/cloud does not support connectors. Update the package and push again.' },
     { directory: 'workflows', input: 'workflowFilePaths', base: 'WaldeWorkflow', refusal: 'declares a workflow, and the @walde.ai/sdk installed in dev/cloud does not support workflows. Update the package and push again.' },
     { directory: 'cases', input: 'caseCategoriesFilePaths', base: 'WaldeCaseCategories', refusal: 'declares case categories, and the @walde.ai/sdk installed in dev/cloud does not support case categories. Update the package and push again.' },
+    { directory: 'templates', input: 'whatsappTemplateFilePaths', base: 'WaldeWhatsAppTemplate', refusal: 'declares a WhatsApp template, and the @walde.ai/sdk installed in dev/cloud does not support WhatsApp templates. Update the package and push again.' },
   ] as const)('the $directory directory with an SDK that has no reader for $base', ({ directory, input, base, refusal }) => {
     const runWith = async (source: string | null): Promise<{ file: string; run: Promise<CloudDescriptorRunOutput> }> => {
       const cloud = scaffoldCloudPackage({
@@ -1509,6 +1534,7 @@ describe('EsbuildCloudDescriptorRunner', () => {
       agentSteps: [],
       workflows: [],
       caseCategories: [],
+      whatsappTemplates: [],
       ledgers: [],
       files: [],
       unreadDirectories: [],

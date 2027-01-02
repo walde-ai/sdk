@@ -74,7 +74,7 @@ export interface WaldeJobRuntime {
 export interface WaldeContainerPoolOptions {
   /** The vCPU and the memory of each container, such as `'m1.medium'`. The cost follows it, so it has no default. */
   readonly size: WaldeContainerSize;
-  /** How many runs one container holds, 1 to 100; each gets an equal share of its memory, at least 100 MB. 20 when left out. */
+  /** How many runs one container holds, 1 to 100; each gets an equal share of its memory, at least 170 MB. 10 when left out. */
   readonly runsPerContainer?: number;
   /** The most containers of one group, 1 to 50; further runs wait. 5 when left out. */
   readonly maxContainers?: number;

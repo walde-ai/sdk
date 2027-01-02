@@ -101,6 +101,7 @@ describe('LocalFileUserPoolAdminEngine', () => {
     const createdAlice = await engine.createUser({
       email: 'alice@example.com',
       name: 'Alice',
+      language: undefined,
       attributes: { department: 'Eng', seats: '5' },
     });
     expect(createdAlice.isOk()).toBe(true);
@@ -125,6 +126,7 @@ describe('LocalFileUserPoolAdminEngine', () => {
     const dup = await engine.createUser({
       email: 'alice@example.com',
       name: undefined,
+      language: undefined,
       attributes: { department: 'Eng' },
     });
     expect(dup.isErr()).toBe(true);
@@ -135,6 +137,7 @@ describe('LocalFileUserPoolAdminEngine', () => {
       await engine.createUser({
         email: 'bob@example.com',
         name: 'Bob',
+        language: undefined,
         attributes: { department: 'Ops' },
       })
     ).unwrap();
@@ -145,10 +148,14 @@ describe('LocalFileUserPoolAdminEngine', () => {
         await engine.updateUserAttributes({
           identity: { by: 'id', value: alice.id },
           name: 'Alice Smith',
+          language: 'it',
           attributes: { seats: '10' },
         })
       ).isOk(),
     ).toBe(true);
+
+    const renamed = (await engine.getUser({ by: 'id', value: alice.id })).unwrap();
+    expect(renamed.isSome() && renamed.value).toMatchObject({ name: 'Alice Smith', language: 'it', attributes: { department: 'Eng', seats: '10' } });
 
     // Group add (idempotent), unknown group refusal, group remove (idempotent on non-member & missing group).
     expect(

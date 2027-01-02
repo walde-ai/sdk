@@ -6,6 +6,7 @@ import type { DeployBucketCredentials } from '@/sdk/domain/ports/out/deploy-buck
 import type { DeployManifest } from '@/sdk/domain/ports/out/deploy-bucket-uploader';
 import { DeployBucketS3Uploader } from '@/sdk/infra/adapters/deploy-bucket-s3-uploader';
 import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
+import { bundleContentsOf } from '@/sdk/domain/ports/out/__tests__/bundle-contents-of';
 import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
 import { FindUndeclaredEnvironmentReads } from '../cloud/find-undeclared-environment-reads';
 import { PushCloudTasks } from '../cloud/push-cloud-tasks';
@@ -34,8 +35,9 @@ async function manifestOf(tasks: readonly CloudTaskDescriptor[]): Promise<Deploy
   } as unknown as CloudDescriptorRunOutput;
   const builder: IBundleBuilder = {
     build: async (input): Promise<CloudTaskBundle[]> => input.tasks.map((task) => ({
-      name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', bundle: Buffer.from(''), sharedLambda: false, sourceFilePaths: [],
+      name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', bundle: bundleContentsOf(''), sharedLambda: false, sourceFilePaths: [],
     })),
+    discard: async () => undefined,
   };
   const credentials: DeployBucketCredentials = {
     accessKeyId: 'ak', secretAccessKey: 'sk', sessionToken: 'st', bucketName: 'site-1-deploy', region: 'eu-central-1', bundleEncodings: ['raw'],

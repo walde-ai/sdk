@@ -54,6 +54,8 @@ describe('HttpBillingStandingRepository', () => {
   it('reads GET /v1/agents/availability', async () => {
     const { repo, http } = makeRepo({ apiVersion: '2026-12-19', availability: 'paused' });
     expect(await repo.agentAvailability()).toEqual({ availability: 'paused' });
+    const { repo: withCalls } = makeRepo({ apiVersion: '2026-12-19', availability: 'available', voiceCalls: true });
+    expect(await withCalls.agentAvailability()).toEqual({ availability: 'available', voiceCalls: true });
     expect(http.get.mock.calls[0]?.[0]).toBe('/v1/agents/availability');
   });
 

@@ -105,11 +105,13 @@ function generateLocalClientId(): string {
   return value;
 }
 
-function isMissing(error: unknown): boolean {
+/** Whether a file or a folder is not there. */
+export function isMissing(error: unknown): boolean {
   return typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT';
 }
 
-async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
+/** Writes a JSON file so that a reader sees the old text or the new one, and never a part. */
+export async function writeJsonAtomic(filePath: string, data: unknown): Promise<void> {
   const dir = path.dirname(filePath);
   await fs.mkdir(dir, { recursive: true });
   const tmpPath = path.join(dir, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);

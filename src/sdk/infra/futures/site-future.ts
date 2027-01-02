@@ -2,6 +2,8 @@ import { SiteAgentsFuture } from './site-agents-future';
 import { SiteFeedsFuture } from './site-feeds-future';
 import { SiteCaseFuture } from './site-case-future';
 import { SiteCasesFuture } from './site-cases-future';
+import { SiteWorkflowsFuture } from './site-workflows-future';
+import { SiteWorkflowFuture } from './site-workflow-future';
 import { caseAddressOf } from '@/sdk/domain/entities/case/case-address';
 import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
 import { SiteFilesFuture } from './site-files-future';
@@ -18,6 +20,7 @@ import { SiteRepository, CertificateAssociationsResult } from '@/sdk/domain/port
 import { ContentsFuture } from './contents-future';
 import { ContentFuture, CustomContentParams, DEFAULT_CONTENT_LOCALE, INLINE_CONTENT_FORMAT_ID } from './content-future';
 import { ContentIterator } from './content-iterator';
+import type { FirstDeployUi } from '@/sdk/domain/interactors/ui/upload-ui-from-folder';
 import { UiFuture } from './ui-future';
 import { AssetFuture } from './asset-future';
 import { AssetManifestFuture } from './asset-manifest-future';
@@ -226,7 +229,30 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
     });
   }
 
-  uploadUiFromFolder(params: { path: string; onProgress?: (current: number, total: number, filePath: string, success: boolean, error?: Error) => void }): UiFuture {
+  /**
+   * Publish a built UI folder. With `firstDeploy`, which only a project's
+   * first deploy passes, it is published over the platform's placeholder page
+   * alone, and errs with a `WaldeNewerContentKeptError` when the site shows
+   * another page. When files could not be uploaded it errs with a
+   * `WaldeUploadError` that names them, with or without `onProgress`; no page
+   * is replaced before every other file arrived.
+   *
+   * Everything in the folder is published but for dot names other than
+   * `.well-known`, and `node_modules` beside a `package.json`; `onLeftOut`
+   * hears of those. A folder without a file to publish errs.
+   *
+   * A link is published when no such name is on the way to its target, and is
+   * left out otherwise. The target may lie anywhere below `workspaceRoot`, the
+   * folder of the project that the UI belongs to; without `workspaceRoot`,
+   * only in the built folder itself.
+   */
+  uploadUiFromFolder(params: {
+    path: string;
+    workspaceRoot?: string;
+    onProgress?: (current: number, total: number, filePath: string, success: boolean, error?: Error) => void;
+    onLeftOut?: (paths: readonly string[]) => void;
+    firstDeploy?: FirstDeployUi;
+  }): UiFuture {
     if (!this.siteId) {
       throw new WaldeConfigurationError('Site ID required for UI operations');
     }
@@ -237,10 +263,14 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
       uiUploadCredentialsRepo: this.parent.uiUploadCredentialsRepo,
       s3FilesRepoFactory: this.parent.s3FilesRepoFactory,
       uploadPath: params.path,
-      onProgress: params.onProgress || (() => {})
+      ...(params.workspaceRoot !== undefined ? { workspaceRoot: params.workspaceRoot } : {}),
+      onProgress: params.onProgress || (() => {}),
+      ...(params.onLeftOut !== undefined ? { onLeftOut: params.onLeftOut } : {}),
+      ...(params.firstDeploy !== undefined ? { firstDeploy: params.firstDeploy } : {})
     });
   }
 
+  /** Upload every file of a folder as an asset; errs with a `WaldeUploadError` that names the files that did not arrive. */
   uploadAssetsFromFolder(params: { path: string; onProgress?: (current: number, total: number, filePath: string, success: boolean, error?: Error) => void }): AssetUploadFolderFuture {
     if (!this.siteId) {
       throw new WaldeConfigurationError('Site ID required for asset operations');
@@ -362,6 +392,22 @@ export class SiteFuture<T extends SiteFutureValue = Site> extends Future<T, Wald
       throw new WaldeConfigurationError('Site ID required for case operations');
     }
     return new SiteCaseFuture({ ...this.parent.caseChain, address: caseAddressOf(this.siteId, params) });
+  }
+
+  /** The workflows of the site: `.list()`, and `.run({ executionId })` for one of their runs. Never mediated. */
+  workflows(): SiteWorkflowsFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for workflow operations');
+    }
+    return new SiteWorkflowsFuture(this.parent.siteWorkflowsRepo, this.siteId);
+  }
+
+  /** One workflow of the site: its figures, versions, definitions and runs. Never mediated. */
+  workflow({ name }: { readonly name: string }): SiteWorkflowFuture {
+    if (!this.siteId) {
+      throw new WaldeConfigurationError('Site ID required for workflow operations');
+    }
+    return new SiteWorkflowFuture(this.parent.siteWorkflowsRepo, { siteId: this.siteId, workflow: name });
   }
 
   /** The site's charts of accounts: `.list()`. Never mediated. */

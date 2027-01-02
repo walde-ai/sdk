@@ -12,10 +12,6 @@ export class S3MockClientFactory implements S3ClientFactory {
    * Create a mock S3 client configured with the provided credentials
    */
   createS3Client(credentials: UiUploadCredentials): S3MockClient {
-    return new S3MockClient(this.endpoint, {
-      accessKeyId: credentials.accessKey,
-      secretAccessKey: credentials.secretKey,
-      sessionToken: credentials.sessionToken
-    });
+    return new S3MockClient(this.endpoint, credentials);
   }
 }

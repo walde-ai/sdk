@@ -68,6 +68,8 @@ export class LocalContainerPools {
       findings.forEach((finding) => console.warn(`Warning: ${describeProgramStart(finding)}`));
     } catch (error) {
       console.warn(`Warning: the imports of the tasks in container pools could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      await this.bundleBuilder.discard().catch(() => undefined);
     }
   }
 }

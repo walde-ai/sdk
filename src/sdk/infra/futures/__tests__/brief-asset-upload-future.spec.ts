@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { type BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
+import type { BriefAssetUploadRequest, BriefRepository } from '@/sdk/domain/ports/out/brief-repository';
 import { Brief } from '@/sdk/domain/entities/brief';
 import { BriefAssetUploadFuture } from '@/sdk/infra/futures/brief-asset-upload-future';
 import type { WaldeAdmin } from '@/sdk/infra/futures/walde-admin-future';
@@ -72,7 +72,8 @@ function startPutSink(responseStatus: number): Promise<{ server: http.Server; ur
   });
 }
 
-function makeBriefRepo(uploadUrl: string): BriefRepository & { appendCalls: Array<Record<string, unknown>> } {
+function makeBriefRepo(uploadUrl: string): BriefRepository & { appendCalls: Array<Record<string, unknown>>; requests: BriefAssetUploadRequest[] } {
+  const requests: BriefAssetUploadRequest[] = [];
   const appendCalls: Array<Record<string, unknown>> = [];
   const materialized = new Brief(
     'b-brief', 'p-1', 't-tenant', 'A brief', 'DRAFT', '2026-10-08T00:00:00Z',
@@ -98,8 +99,12 @@ function makeBriefRepo(uploadUrl: string): BriefRepository & { appendCalls: Arra
     getAssetBytes: async () => {
       throw new Error('not expected in this suite');
     },
-    requestAssetUpload: async () => ({ refKey: 'r-ref', uploadUrl }),
+    requestAssetUpload: async (request) => {
+      requests.push(request);
+      return { refKey: 'r-ref', uploadUrl };
+    },
     appendCalls,
+    requests,
   };
 }
 
@@ -126,6 +131,7 @@ describe('BriefAssetUploadFuture', () => {
       }).resolve();
 
       expect(result.isOk()).toBe(true);
+      expect(briefRepo.requests).toEqual([{ briefId: 'b-brief', contentType: 'image/png', sizeBytes: 12_345 }]);
 
       const captured = sink.captured();
       expect(captured.method).toBe('PUT');

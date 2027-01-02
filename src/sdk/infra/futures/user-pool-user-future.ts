@@ -8,6 +8,7 @@ import type { WaldeUserPoolClass, WaldeUserPoolGroupName } from '@/sdk/domain/en
 import type { UserPoolDefinition } from '@/sdk/domain/entities/user-pool-definition';
 import { WaldeValidationError } from '@/sdk/domain/errors';
 import type { UserPoolAdminIdentity } from '@/sdk/domain/ports/out/user-pool-admin-engine';
+import { SiteUserAccountsFuture } from './site-user-accounts-future';
 import { UserPoolCreateFuture } from './user-pool-create-future';
 import { UserPoolDeleteFuture } from './user-pool-delete-future';
 import { UserPoolDisableFuture } from './user-pool-disable-future';
@@ -61,6 +62,7 @@ export class UserPoolUserFuture<TPool extends WaldeUserPoolClass> extends Future
       definition: this.params.definition,
       email: this.params.identity.value,
       name: undefined,
+      language: undefined,
       attributes: Object.freeze({}),
       groups: Object.freeze([]),
     });
@@ -72,6 +74,7 @@ export class UserPoolUserFuture<TPool extends WaldeUserPoolClass> extends Future
       definition: this.params.definition,
       identity: this.params.identity,
       name: encoded.name,
+      language: encoded.language,
       attributes: encoded.attributes,
       groups: Object.freeze([]),
       hasGroups: false,
@@ -98,6 +101,7 @@ export class UserPoolUserFuture<TPool extends WaldeUserPoolClass> extends Future
       definition: this.params.definition,
       identity: this.params.identity,
       name: undefined,
+      language: undefined,
       attributes: Object.freeze({}),
       groups: Object.freeze(validated),
       hasGroups: true,
@@ -148,10 +152,15 @@ export class UserPoolUserFuture<TPool extends WaldeUserPoolClass> extends Future
     });
   }
 
+  /** The accounts on WhatsApp and Telegram from which the user talks with the agent of the site. */
+  linkedAccounts(): SiteUserAccountsFuture {
+    return new SiteUserAccountsFuture(() => this.dependencies.openAccounts.execute(this.params));
+  }
+
   async resolve(): Promise<Result<never, WaldeValidationError>> {
     return err(
       new WaldeValidationError(
-        `User of pool "${this.params.definition.name}" is reached through an operation such as .get(), .create(), .profile(...).update(), .group(...).add(), .disable(), .enable(), .signOut(), .resetPassword(), or .delete().`,
+        `User of pool "${this.params.definition.name}" is reached through an operation such as .get(), .create(), .profile(...).update(), .group(...).add(), .disable(), .enable(), .signOut(), .resetPassword(), .delete(), or .linkedAccounts().`,
         { pool: this.params.definition.name },
       ),
     );

@@ -10,6 +10,8 @@ interface FailedAnswer {
   readonly statusMessage: string;
   readonly response: AdminErrorBody | null;
   readonly url: string;
+  /** Present when the answer carried a `Retry-After`. */
+  readonly retryAfterSeconds?: number;
 }
 
 /**
@@ -21,18 +23,20 @@ export function toAdminHttpError(error: unknown, path: string): unknown {
   if (!(error instanceof WaldeNetworkError) || typeof error.details?.statusCode !== 'number') {
     return error;
   }
-  const { statusCode, statusMessage, response, url } = error.details;
+  const { statusCode, statusMessage, response, url, retryAfterSeconds } = error.details;
   return errorOfStatus({
     statusCode: Number(statusCode),
     statusMessage: typeof statusMessage === 'string' && statusMessage !== '' ? statusMessage : 'Unknown error',
     response: (response as AdminErrorBody | null | undefined) || null,
     url: typeof url === 'string' && url !== '' ? url : path,
+    ...(typeof retryAfterSeconds === 'number' ? { retryAfterSeconds } : {}),
   });
 }
 
-function errorOfStatus({ statusCode, statusMessage, response, url }: FailedAnswer): Error {
+function errorOfStatus(answer: FailedAnswer): Error {
+  const { statusCode, statusMessage, response } = answer;
+  const details = { ...answer };
   const serverMessage = response?.metadata?.error;
-  const details = { statusCode, statusMessage, response, url };
 
   if (statusCode === 401) {
     return new WaldeAuthenticationError(

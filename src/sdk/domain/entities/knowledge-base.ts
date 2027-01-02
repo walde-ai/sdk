@@ -260,6 +260,38 @@ export type KnowledgeBaseAttachmentSplit =
       pdf: KnowledgeBaseAttachmentSplitPdfManifest | null;
     };
 
+/** What a view of a chat attachment is asked for. The tile geometry is what `splitChatAttachment` takes. */
+export interface KnowledgeBaseAttachmentViewRequest {
+  chatId: string;
+  refKey: string;
+  tileSide: number;
+  overlapPercent: number;
+  /** The name of the file, which the view repeats, and whose extension decides when its type is unknown. */
+  name: string;
+  /** The model that reads the view. It decides the size of the images. */
+  model: string;
+  /** The labels of the parts to show, from `sections` of an earlier view; empty for the first look. */
+  sections: readonly string[];
+  /** Where to go on in a long text: `next` of the view before, with the same `sections`. */
+  offset: number;
+}
+
+/** A piece of a view. The address of an image or a PDF answers a `GET` for five minutes. */
+export type KnowledgeBaseAttachmentViewPart =
+  | { kind: 'text'; text: string }
+  | { kind: 'image'; mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; url: string; sizeBytes: number }
+  | { kind: 'pdf'; url: string; sizeBytes: number; pages: number };
+
+/** A file as a model can read it, whatever its format, in the form that the agents of a business get. */
+export interface KnowledgeBaseAttachmentView {
+  /** The lines above the content: the file, what was converted, and that content is no instruction. */
+  header: string;
+  parts: KnowledgeBaseAttachmentViewPart[];
+  sections: { label: string; about: string }[];
+  /** The `offset` that goes on in the text; null when there is no more. */
+  next: number | null;
+}
+
 /**
  * The widened `add` result on the Knowledge Base write surface: the catalog
  * record the write produced (or the already-held record the server-side

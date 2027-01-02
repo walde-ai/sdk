@@ -262,6 +262,21 @@ export function casesDirectoryBeside(storesDirectoryPath: string): string {
 }
 
 /**
+ * The WhatsApp template files of the templates directory
+ * (`dev/cloud/src/templates`, beside the stores directory), enumerated with
+ * the rule `listStoreFiles` uses. A missing directory means no templates.
+ */
+export const listWhatsAppTemplateFiles: (templatesDirectoryPath: string) => Promise<string[]> = listUserPoolFiles;
+
+/**
+ * The templates directory of a project: `templates`, the sibling of its
+ * stores directory under `dev/cloud/src`.
+ */
+export function templatesDirectoryBeside(storesDirectoryPath: string): string {
+  return path.join(path.dirname(storesDirectoryPath), 'templates');
+}
+
+/**
  * The files directory of a project: `files`, the sibling of its stores
  * directory under `dev/cloud/src`.
  */

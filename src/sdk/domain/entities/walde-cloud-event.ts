@@ -32,6 +32,59 @@ export const NOTIFICATION_OP_PREFIX = 'notification.';
  */
 export const SCHEDULE_TICK_OP = 'walde.schedule.tick';
 
+/** A message that a customer sent to a WhatsApp number of the site. */
+export const WHATSAPP_MESSAGE_EVENT_NAME = 'walde.whatsapp.message';
+
+/** What became of a message that the site sent from a WhatsApp number of its own. */
+export const WHATSAPP_STATUS_EVENT_NAME = 'walde.whatsapp.status';
+
+/** The types of Stripe's events that a Task may subscribe to, as Stripe writes them. */
+export const STRIPE_EVENT_TYPES = [
+  'checkout.session.completed',
+  'checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed',
+  'checkout.session.expired',
+  'payment_intent.succeeded',
+  'payment_intent.payment_failed',
+  'payment_intent.canceled',
+  'setup_intent.succeeded',
+  'charge.refunded',
+  'charge.dispute.created',
+  'charge.dispute.closed',
+  'customer.created',
+  'customer.updated',
+  'customer.deleted',
+  'customer.subscription.created',
+  'customer.subscription.updated',
+  'customer.subscription.deleted',
+  'customer.subscription.trial_will_end',
+  'invoice.paid',
+  'invoice.payment_failed',
+  'invoice.payment_action_required',
+] as const;
+
+/** A type of Stripe's events that a task can subscribe to. */
+export type WaldeStripeEventType = (typeof STRIPE_EVENT_TYPES)[number];
+
+/** What the names of Stripe's events start with on the bus. */
+export const STRIPE_EVENT_PREFIX = 'walde.stripe.';
+
+/** The name of an event of Stripe on the bus, where a name has no underscore. */
+export function stripeEventName(type: WaldeStripeEventType): string {
+  return `${STRIPE_EVENT_PREFIX}${type.replaceAll('_', '-')}`;
+}
+
+/**
+ * The only events of the platform that a Task may subscribe to. Every other
+ * name under a reserved prefix stays refused. The SDK refuses to publish
+ * these; the topic itself does not, so a call to SNS with the role of a task
+ * still can. The API's `notification-constants.ts` has the same list,
+ * which a parity test compares.
+ */
+export const PLATFORM_EVENT_NAMES: readonly string[] = Object.freeze([
+  WHATSAPP_MESSAGE_EVENT_NAME, WHATSAPP_STATUS_EVENT_NAME, ...STRIPE_EVENT_TYPES.map(stripeEventName),
+]);
+
 /**
  * The target prefix of an envelope that concerns a site: `site:<siteId>` is
  * the target of every schedule tick and of every event a Task publishes.

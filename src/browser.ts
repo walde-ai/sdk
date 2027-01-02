@@ -26,6 +26,54 @@ export { WaldeConnector } from './sdk/domain/entities/connector';
 export { ConnectorUse } from './sdk/domain/entities/connector-use';
 export { ChannelConnectorUse, WaldeChannelConnector, WaldeHub, WaldeTelegram, WaldeWhatsApp } from './sdk/domain/entities/channel-connectors';
 export type { AllowedMessage, ChannelMessageLimits, ConversationChannel, WaldeWhatsAppUseOptions } from './sdk/domain/entities/channel-connectors';
+// The events of the WhatsApp numbers that a business connects: `WaldeWhatsApp.Message` and `WaldeWhatsApp.Status`.
+export type {
+  WaldeWhatsAppButton, WaldeWhatsAppContact, WaldeWhatsAppCustomer, WaldeWhatsAppCustomerMessage, WaldeWhatsAppCustomerMessageType, WaldeWhatsAppDeliveryError,
+  WaldeWhatsAppDeliveryErrorReason, WaldeWhatsAppDeliveryStatus, WaldeWhatsAppMedia, WaldeWhatsAppMessageStatus, WaldeWhatsAppNumberRef, WaldeWhatsAppTranscription,
+} from './sdk/domain/entities/whatsapp-events';
+// WhatsApp in cloud code (#2088): a task declares `WaldeWhatsApp.grant().send()` in its
+// `permissions` and answers through `this.cloud().whatsapp()`.
+export type { WaldeWhatsAppCapability, WaldeWhatsAppGrant } from './sdk/domain/entities/grant/whatsapp-grant';
+export type { WaldeGrantedWhatsApp } from './sdk/domain/entities/grant/walde-cloud-types';
+export type { WaldeWhatsAppButtonsParams, WaldeWhatsAppDocumentParams, WaldeWhatsAppImageParams, WaldeWhatsAppReplyButton } from './sdk/domain/entities/whatsapp-content';
+export type {
+  WaldeCloudWhatsAppOperations, WaldeWhatsAppMediaOperations, WaldeWhatsAppReceivedOperations, WaldeWhatsAppRecipientOperations, WaldeWhatsAppResolvable, WhatsAppNumberParams,
+} from './sdk/domain/ports/in/cloud-whatsapp-operations';
+export type { SentWhatsAppMessage, WhatsAppMediaFile } from './sdk/domain/ports/out/whatsapp-gateway';
+export { WaldeWhatsAppAccessError } from './sdk/domain/errors/walde-whatsapp-access-error';
+// Stripe in cloud code (#2090): a task declares `WaldeStripe.grant().write()` in its
+// `permissions` and calls Stripe's own client, `this.cloud().stripe(Stripe)`.
+export { WaldeStripe } from './sdk/domain/entities/stripe';
+export type { WaldeStripeEvent } from './sdk/domain/entities/stripe-events';
+export type { WaldeStripeEventType } from './sdk/domain/entities/walde-cloud-event';
+export type { WaldeStripeCapability, WaldeStripeGrant } from './sdk/domain/entities/grant/stripe-grant';
+export type { WaldeGrantedStripeAccount } from './sdk/domain/entities/grant/walde-cloud-types';
+export type { WaldeStripeCode } from './sdk/domain/entities/stripe/stripe-answer';
+export type { WaldeCloudStripeAccountOperations, WaldeStripeClass, WaldeStripeResolvable } from './sdk/domain/ports/in/cloud-stripe-operations';
+export type { WaldeStripeAccountDetails } from './sdk/domain/ports/out/stripe-gateway';
+export { WaldeStripeAccessError } from './sdk/domain/errors/walde-stripe-access-error';
+// Walde's staff in cloud code (#2486): a task declares `WaldeStaff.grant().notify()` in its
+// `permissions` and turns to them through `this.cloud().waldeStaff()`.
+export { WaldeStaff } from './sdk/domain/entities/grant/walde-staff-grant';
+export type { WaldeStaffCapability, WaldeStaffGrant } from './sdk/domain/entities/grant/walde-staff-grant';
+export type { WaldeGrantedStaff } from './sdk/domain/entities/grant/walde-cloud-types';
+export type { WaldeStaffNotificationParams } from './sdk/domain/entities/staff-notification';
+export type { WaldeCloudStaffOperations, WaldeStaffNotificationResolvable } from './sdk/domain/ports/in/cloud-walde-staff-operations';
+export type { SentStaffNotification } from './sdk/domain/ports/out/staff-notification-gateway';
+export { WaldeStaffAccessError } from './sdk/domain/errors/walde-staff-access-error';
+export { WaldeStaffNotificationError } from './sdk/domain/errors/walde-staff-notification-error';
+export type { WaldeStaffNotificationErrorReason } from './sdk/domain/errors/walde-staff-notification-error';
+
+// The usage of runs (#2556): a task declares `WaldeUsage.grant().read()` in its `permissions` and
+// reads it through `this.cloud().usage()`, and a person through `admin.usage()`.
+export { WaldeUsage } from './sdk/domain/entities/grant/walde-usage-grant';
+export type { WaldeUsageCapability, WaldeUsageGrant } from './sdk/domain/entities/grant/walde-usage-grant';
+export type { WaldeGrantedUsage } from './sdk/domain/entities/grant/walde-cloud-types';
+export type { RunDayUsage, RunModelUsage, RunUsage, RunUsagePage, RunUsageQuery } from './sdk/domain/entities/run-usage';
+export type { WaldeCloudUsageOperations, WaldeRunUsageResolvable } from './sdk/domain/ports/in/cloud-usage-operations';
+export { WaldeRunUsageAccessError } from './sdk/domain/errors/walde-run-usage-access-error';
+export { WaldeRunUsageError } from './sdk/domain/errors/walde-run-usage-error';
+export type { WaldeRunUsageErrorReason } from './sdk/domain/errors/walde-run-usage-error';
 export type { ConnectorEntry, ConnectorToolKey, ConnectorToolLimits } from './sdk/domain/entities/connector-use';
 // What a call of a connector's tool may contain, for the second argument of `allow`.
 export { WaldeParam } from './sdk/domain/entities/param-limit';
@@ -34,11 +82,13 @@ export type { ConnectorRun, ConnectorToolContext, WaldeConnectorTool, WaldeConne
 export { WaldeAgent } from './sdk/domain/entities/agent';
 export { WaldeAgentProfile } from './sdk/domain/entities/agent-profile';
 export type { WaldeAgentChat } from './sdk/domain/entities/agent-profile';
+export type { WaldeAgentVoice } from './sdk/domain/entities/agent-voice';
 export { WaldeAgentStep } from './sdk/domain/entities/agent-step';
 // The first message of a step's run, which Walde's container writes and `walde agent check` shows.
 export { MAX_AGENT_STEP_INPUT_LENGTH } from './sdk/domain/entities/agent-limits';
 export { composeGoalMessage } from './sdk/domain/entities/goal-message';
 export type { WaldeRunPerson, WaldeToolContext, WaldeToolRun } from './sdk/domain/entities/tool-context';
+export type { NewWaldeToolFile, WaldeToolFile, WaldeToolFiles } from './sdk/domain/entities/tool-files';
 // Workflows: the classes a workflow is written with, browser-safe as a task is.
 export { WaldeStep } from './sdk/domain/entities/workflow/walde-step';
 export type {
@@ -61,6 +111,10 @@ export type { WaldeWorkflowVersionChain, WaldeWorkflowVersionsFactory } from './
 export type { WaldeConversationFile, WaldeConversationRequest } from './sdk/domain/entities/workflow/conversation-request';
 export type { WaldeWhatsAppFile, WaldeWhatsAppMessage } from './sdk/domain/entities/workflow/whatsapp-message';
 export type { WorkflowCondition, WorkflowConditionNode, WorkflowStateReference } from './sdk/domain/entities/workflow/workflow-condition';
+// WhatsApp templates: the class a project declares one with.
+export { WaldeWhatsAppTemplate } from './sdk/domain/entities/whatsapp-template';
+export type { WaldeWhatsAppTemplateClass } from './sdk/domain/entities/whatsapp-template';
+export type { WaldeWhatsAppTemplateParams } from './sdk/domain/entities/whatsapp-template-message';
 // Case categories: the class a project declares them with, browser-safe as a workflow is.
 export { WaldeCaseCategories } from './sdk/domain/entities/case/case-categories';
 export type { WaldeCaseCategoriesClass } from './sdk/domain/entities/case/case-categories';
@@ -201,6 +255,8 @@ export type {
   UserPoolProfileAttributes,
   RequiredUserPoolAttributeKeys,
 } from './sdk/domain/entities/pool-user';
+export type { SiteUserAccount, SiteUserAccountChannel, SiteUserLinkCode } from './sdk/domain/entities/site-user-account';
+export type { SiteUserAccountOperations } from './sdk/domain/ports/in/site-user-account-operations';
 export type { WaldeCloud, WaldeGrantedCloud, WaldeGrantedStore, WaldeMissingPermission } from './sdk/domain/entities/grant/walde-cloud-types';
 export type {
   WaldeStoreOperations,
@@ -415,7 +471,7 @@ export type { ScheduleSpecValidation } from './sdk/domain/entities/schedule-spec
 // `WaldeEvent.define({ name, payload })`. The definition carries the brand,
 // the name and the structural schema of the payload; `readEventPayload`
 // validates a publication against it, as `events().emit` does.
-export { WaldeEvent, EVENT_BRAND, EVENT_NAME_PATTERN, isWaldeEventName, isWaldeEventDefinition, readEventPayload, EVENT_DATA_MAX_BYTES } from './sdk/domain/entities/walde-event';
+export { WaldeEvent, EVENT_BRAND, EVENT_NAME_PATTERN, PLATFORM_EVENT_NAMES, isSubscribableEventName, isWaldeEventName, isWaldeEventDefinition, readEventPayload, EVENT_DATA_MAX_BYTES } from './sdk/domain/entities/walde-event';
 export type { WaldeEventDefinition, WaldeEventDefinitionInput, EventPayloadRead } from './sdk/domain/entities/walde-event';
 export type {
   BaseTriggerSource,
@@ -435,6 +491,7 @@ export type {
   ITaskCloud,
   ITaskEvents,
   TaskContext,
+  TaskSite,
   ApiTaskContext,
 } from './sdk/domain/entities/task-context';
 export type { NewTaskCaseFile, TaskCase, TaskCaseFile } from './sdk/domain/entities/task-case';
@@ -496,6 +553,8 @@ export { WaldeUserPoolAccessError } from './sdk/domain/errors/walde-user-pool-ac
 export type { WaldeUserPoolAccessErrorDetails } from './sdk/domain/errors/walde-user-pool-access-error';
 export { WaldeUserPoolUserError } from './sdk/domain/errors/walde-user-pool-user-error';
 export type { WaldeUserPoolUserErrorReason } from './sdk/domain/errors/walde-user-pool-user-error';
+export { WaldeSiteUserAccountError } from './sdk/domain/errors/walde-site-user-account-error';
+export type { WaldeSiteUserAccountErrorReason } from './sdk/domain/errors/walde-site-user-account-error';
 export { WaldeConfigurationError } from './sdk/domain/errors/walde-configuration-error';
 export { WaldeUsageError } from './sdk/domain/errors/walde-usage-error';
 export { WaldeNetworkError } from './sdk/domain/errors/walde-network-error';
@@ -572,7 +631,7 @@ export type {
 } from './sdk/domain/entities/knowledge-base';
 
 // WebSocket session types for hub chat
-export type { ChatNewData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatAttachmentStatusData, ChatCostEstimateData, BackgroundTaskAgent, BriefUpdatedData, BriefTodosData, ChatWorkflowRequestData, ChatWorkflowRequestState, ChatWorkflowRequestValue, EstimateUpdatedData, UiNavData, ContextItem, OpeningDisplay } from '@walde.ai/ws-protocol';
+export type { ChatNewData, ChatStreamData, ChatStreamEndData, ChatThinkingData, ChatMessageCompleteData, ChatAttachmentStatusData, ChatCostEstimateData, BackgroundTaskAgent, BriefUpdatedData, BriefTodosData, ChatWorkflowRequestData, ChatWorkflowRequestState, ChatWorkflowRequestValue, CallStateData, CallLineData, CallEndedData, EstimateUpdatedData, UiNavData, ContextItem, OpeningDisplay } from '@walde.ai/ws-protocol';
 export type { IWaldeWSSession } from './sdk/domain/ports/in/walde-ws-session';
 
 // Google sign-in of a federated user pool
@@ -651,12 +710,15 @@ export type {
 } from './sdk/domain/entities/billing-standing';
 
 // Open items — what waits for a person, admin.openItems().list() (spec issues/2026-12-22-hub-ux, spec-05); never mediated
-export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState } from './sdk/domain/entities/open-item';
+export type { OpenItem, DeploymentFailedOpenItem, GitHubAttentionOpenItem, GitHubAttentionState, WhatsAppAttentionOpenItem, WhatsAppAttentionReason, StripeAttentionOpenItem } from './sdk/domain/entities/open-item';
 
 // The Inbox — admin.inbox() and the pages of admin.chats({ limit, cursor, query }); never mediated
 export type { InboxNote, InboxNoteDetail, InboxNotesPage } from './sdk/domain/entities/inbox-note';
 export type { ChatsPage } from './sdk/domain/entities/chats-page';
 export type { ListPageInput } from './sdk/domain/entities/list-page';
+
+// The devices with notifications — admin.pushDevices(); never mediated
+export type { PushDevice, PushDeviceInput, PushEvents, PushSubscriptionInput } from './sdk/domain/entities/push-device';
 
 // GitHub — the result types and the error of admin.github() and project({ id }).github() (spec issues/2026-12-18-github-integration, spec-02); the chain rides the browser-admin entry
 export type {
@@ -679,3 +741,34 @@ export type {
 } from './sdk/domain/entities/github';
 export { WaldeGithubError, WALDE_GITHUB_ERROR_REASONS, isWaldeGithubErrorReason } from './sdk/domain/errors/walde-github-error';
 export type { WaldeGithubErrorReason } from './sdk/domain/errors/walde-github-error';
+
+// The tenant's own WhatsApp numbers — admin.whatsapp(), project({ id }).whatsapp() and stage({ name }).whatsapp() (spec issues/2026-12-23-whatsapp-connector, spec-01); never mediated
+export type {
+  WhatsAppNumber,
+  WhatsAppNumberState,
+  WhatsAppNumberProblem,
+  WhatsAppNumberQuality,
+  WhatsAppStage,
+  WhatsAppTemplateReview,
+  WhatsAppTemplateStatus,
+  WhatsAppSignup,
+  WhatsAppConnectInput,
+  WhatsAppUseInput,
+} from './sdk/domain/entities/whatsapp';
+export { formatPhoneNumber } from './sdk/domain/entities/phone-number';
+export { WaldeWhatsAppError, WALDE_WHATSAPP_ERROR_REASONS, isWaldeWhatsAppErrorReason } from './sdk/domain/errors/walde-whatsapp-error';
+export type { WaldeWhatsAppErrorReason } from './sdk/domain/errors/walde-whatsapp-error';
+
+// The tenant's own Stripe accounts — admin.stripe(), project({ id }).stripe() and stage({ name }).stripe() (spec issues/2026-12-23-stripe-connector, spec-01); never mediated. Types and the error only: the client lives in ./browser-admin
+export type {
+  StripeConnection,
+  StripeConnectionMode,
+  StripeConnectionProblem,
+  StripeConnectionState,
+  StripeKeysInput,
+  StripeOverview,
+  StripeStage,
+  StripeUseInput,
+} from './sdk/domain/entities/stripe-connection';
+export { WaldeStripeError, WALDE_STRIPE_ERROR_REASONS, isWaldeStripeErrorReason } from './sdk/domain/errors/walde-stripe-error';
+export type { WaldeStripeErrorReason } from './sdk/domain/errors/walde-stripe-error';

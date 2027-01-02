@@ -80,4 +80,6 @@ export type AgentAvailabilityState = 'available' | 'needs-credits' | 'paused';
 
 export interface AgentAvailability {
   readonly availability: AgentAvailabilityState;
+  /** Whether people can call agents by voice. Missing on a platform from before voice calls, which has none. */
+  readonly voiceCalls?: boolean;
 }

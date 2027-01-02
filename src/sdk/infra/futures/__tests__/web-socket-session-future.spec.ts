@@ -278,3 +278,44 @@ describe('WSSessionBuilder onWorkflowRequest', () => {
     logged.mockRestore();
   });
 });
+
+describe('WSSessionBuilder onCallState, onCallLine and onCallEnded', () => {
+  const call = { chatId: 'chat-1', callId: 'call-1' };
+  const frames = {
+    'call.state': { ...call, state: 'of-the-future', working: true },
+    'call.line': { ...call, line: { seq: 1, at: '2026-12-30T10:00:02.000Z', speaker: 'voice', text: 'Hello.' } },
+    'call.ended': { ...call, endReason: 'person-hung-up' },
+  };
+
+  it('gives each callback its frame, and goes on after frames that are malformed or unknown', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const [onState, onLine, onEnded, onClose] = [vi.fn(), vi.fn(), vi.fn(), vi.fn()];
+    const { builder, client } = makeBuilder();
+    expect((await builder.onCallState(onState).onCallLine(onLine).onCallEnded(onEnded).onClose(onClose).connect().resolve()).isOk()).toBe(true);
+
+    for (const op of Object.keys(frames)) {
+      client.receive(JSON.stringify({ op, data: call }));
+      client.receive(JSON.stringify({ op, data: null }));
+    }
+    client.receive(JSON.stringify({ op: 'call.of_the_future', data: call }));
+    client.receive('{"op":"call.line"');
+    Object.entries(frames).forEach(([op, data]) => client.receive(JSON.stringify({ op, data })));
+
+    await vi.waitFor(() => expect(onEnded.mock.calls).toEqual([[frames['call.ended']]]));
+    expect(onState.mock.calls).toEqual([[frames['call.state']]]);
+    expect(onLine.mock.calls).toEqual([[frames['call.line']]]);
+    expect(onClose).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
+  it('ignores the frames without a callback', async () => {
+    const inbox = vi.fn();
+    const { builder, client } = makeBuilder();
+    expect((await builder.onInboxChanged(inbox).connect().resolve()).isOk()).toBe(true);
+
+    Object.entries(frames).forEach(([op, data]) => client.receive(JSON.stringify({ op, data })));
+    client.receive(JSON.stringify({ op: 'inbox.changed', data: {} }));
+
+    await vi.waitFor(() => expect(inbox).toHaveBeenCalledTimes(1));
+  });
+});

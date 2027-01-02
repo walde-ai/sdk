@@ -1,12 +1,15 @@
 import type { ISiteAgentsRepository } from '@/sdk/domain/ports/out/site-agents-repository';
 import type { ISiteFeedsRepository } from '@/sdk/domain/ports/out/site-feeds-repository';
 import type { SiteFilesRepository } from '@/sdk/domain/ports/out/site-files-repository';
+import type { SiteWorkflowsRepository } from '@/sdk/domain/ports/out/site-workflows-repository';
 import { SiteAgentsFuture } from './site-agents-future';
 import { SiteFeedsFuture } from './site-feeds-future';
 import { SiteFilesFuture } from './site-files-future';
 import { SiteCaseFuture } from './site-case-future';
 import type { CaseChainDependencies } from './site-case-future';
 import { SiteCasesFuture } from './site-cases-future';
+import { SiteWorkflowFuture } from './site-workflow-future';
+import { SiteWorkflowsFuture } from './site-workflows-future';
 import { caseAddressOf } from '@/sdk/domain/entities/case/case-address';
 import type { CaseParams } from '@/sdk/domain/entities/case/case-address';
 import { Future, Result, ok, err } from '@/std';
@@ -62,6 +65,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   private readonly siteFeedsRepo?: ISiteFeedsRepository;
   private readonly siteAgentsRepo?: ISiteAgentsRepository;
   private readonly caseChain?: CaseChainDependencies;
+  private readonly siteWorkflowsRepo?: SiteWorkflowsRepository;
   private readonly siteEnvironmentRepo?: SiteEnvironmentRepository;
   private readonly cloudApiDeploysRepo?: CloudApiDeploysRepository;
   private readonly siteTaskErrorRepo?: SiteTaskErrorRepository;
@@ -83,6 +87,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     siteFeedsRepo?: ISiteFeedsRepository,
     siteAgentsRepo?: ISiteAgentsRepository,
     caseChain?: CaseChainDependencies,
+    siteWorkflowsRepo?: SiteWorkflowsRepository,
   ) {
     super({ parent: undefined as never });
     this.sitesRepo = sitesRepo;
@@ -95,6 +100,7 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
     this.siteFeedsRepo = siteFeedsRepo;
     this.siteAgentsRepo = siteAgentsRepo;
     this.caseChain = caseChain;
+    this.siteWorkflowsRepo = siteWorkflowsRepo;
     this.siteEnvironmentRepo = siteEnvironmentRepo;
     this.cloudApiDeploysRepo = cloudApiDeploysRepo;
     this.siteTaskErrorRepo = siteTaskErrorRepo;
@@ -178,6 +184,23 @@ export class BrowserSiteFuture<T extends BrowserSiteFutureValue = Site> extends 
   /** One case of the site, by the number people use or by its id. A file is attached here as a blob. Never mediated. */
   case(params: CaseParams): SiteCaseFuture {
     return new SiteCaseFuture({ ...this.requireCaseChain(), address: caseAddressOf(this.siteId, params) });
+  }
+
+  /** The workflows of the site: `.list()`, and `.run({ executionId })` for one of their runs. Never mediated: pushes and runs change them. */
+  workflows(): SiteWorkflowsFuture {
+    return new SiteWorkflowsFuture(this.requireSiteWorkflowsRepo(), this.siteId);
+  }
+
+  /** One workflow of the site: its figures, versions, definitions and runs. Never mediated. */
+  workflow({ name }: { readonly name: string }): SiteWorkflowFuture {
+    return new SiteWorkflowFuture(this.requireSiteWorkflowsRepo(), { siteId: this.siteId, workflow: name });
+  }
+
+  private requireSiteWorkflowsRepo(): SiteWorkflowsRepository {
+    if (!this.siteWorkflowsRepo) {
+      throw new WaldeConfigurationError('SiteWorkflowsRepository not configured on BrowserSiteFuture');
+    }
+    return this.siteWorkflowsRepo;
   }
 
   private requireCaseChain(): CaseChainDependencies {

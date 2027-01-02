@@ -130,7 +130,7 @@ export class WaldeGrantSet {
 
       const rawCapabilities: unknown = entry.capabilities;
       if (!Array.isArray(rawCapabilities) || rawCapabilities.length === 0) {
-        const className = resourceClassName(entry.resource);
+        const className = kindEntry.grantedBy ?? resourceClassName(entry.resource);
         throw new WaldeConfigurationError(
           `The Cloud API handler ${handlerName} declares an empty grant: ${className}.grant() lists no capability; add ${formatAvailableCalls(kindEntry)}.`,
           { handler: handlerName, kind: entry.kind, resource: className },
@@ -139,7 +139,7 @@ export class WaldeGrantSet {
 
       for (const capability of rawCapabilities) {
         if (typeof capability !== 'string' || !kindEntry.capabilities.includes(capability)) {
-          const className = resourceClassName(entry.resource);
+          const className = kindEntry.grantedBy ?? resourceClassName(entry.resource);
           throw new WaldeConfigurationError(
             `The Cloud API handler ${handlerName} grants unknown capability ${describeValue(capability)} on ${kindEntry.noun} "${className}"; available capabilities are ${kindEntry.capabilities.join(', ')}.`,
             { handler: handlerName, kind: entry.kind, resource: className, capability },

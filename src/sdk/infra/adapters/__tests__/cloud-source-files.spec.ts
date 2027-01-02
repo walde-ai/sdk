@@ -3,7 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { casesDirectoryBeside, listCaseCategoriesFiles, listWorkflowFiles, listWorkflowVersionsFiles, workflowsDirectoryBeside } from '../cloud-source-files';
+import { casesDirectoryBeside, listCaseCategoriesFiles, listWhatsAppTemplateFiles, listWorkflowFiles, listWorkflowVersionsFiles, templatesDirectoryBeside, workflowsDirectoryBeside } from '../cloud-source-files';
 
 describe('the workflow files of a project', () => {
   let root: string;
@@ -58,5 +58,23 @@ describe('the case categories files of a project', () => {
 
   it('are none when the directory is missing', async () => {
     expect(await listCaseCategoriesFiles(path.join(root, 'cases'))).toEqual([]);
+  });
+});
+
+describe('the WhatsApp template files of a project', () => {
+  it('are the .ts files of templates, beside stores, without index.ts, and none without the directory', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'walde-cloud-source-files-'));
+    const directory = templatesDirectoryBeside(path.join(root, 'stores'));
+    try {
+      expect(directory).toBe(path.join(root, 'templates'));
+      expect(await listWhatsAppTemplateFiles(directory)).toEqual([]);
+      fs.mkdirSync(directory);
+      for (const file of ['order-ready.ts', 'booking.ts', 'index.ts', 'notes.md']) {
+        fs.writeFileSync(path.join(directory, file), '', 'utf-8');
+      }
+      expect(await listWhatsAppTemplateFiles(directory)).toEqual([path.join(directory, 'booking.ts'), path.join(directory, 'order-ready.ts')]);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 });

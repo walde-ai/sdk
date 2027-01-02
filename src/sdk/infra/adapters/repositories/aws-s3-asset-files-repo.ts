@@ -3,7 +3,7 @@ import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { RemoteFilesRepo } from '@/sdk/domain/ports/out/remote-files-repo';
 import { S3ClientFactory } from '@/sdk/domain/ports/out/s3-client-factory';
 import { File, UiUploadCredentials } from '@/sdk/domain/entities';
-import { WaldeLocalError } from '@/sdk/domain/errors';
+import { s3UploadError } from '@/sdk/infra/adapters/s3-upload-remedy';
 import { contentTypeOfUploadedFile } from '@/sdk/infra/adapters/uploaded-file-content-type';
 
 export class AwsS3AssetFilesRepo implements RemoteFilesRepo {
@@ -28,7 +28,7 @@ export class AwsS3AssetFilesRepo implements RemoteFilesRepo {
     try {
       await s3Client.send(command);
     } catch (error) {
-      throw new WaldeLocalError('Failed to upload asset to S3', error as Error, { filePath: file.path });
+      throw s3UploadError('Failed to upload asset to S3', error, file.path);
     }
   }
 }

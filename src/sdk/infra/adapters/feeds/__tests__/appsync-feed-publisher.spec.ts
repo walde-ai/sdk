@@ -150,7 +150,19 @@ describe('AppSyncFeedPublisher', () => {
     const error = (await publish()).unwrapErr();
     expect(error.reason).toBe(reason);
     expect(requests).toHaveLength(attempts);
-    expect(warnings).toEqual([{ message: 'feed.publish.failed', fields: { feed: 'order-status', reason, attempts, messageId: publication.envelope.id } }]);
+    expect(warnings).toEqual([{ message: 'feed.publish.failed', fields: { feed: 'order-status', reason, attempts, messageId: publication.envelope.id, status: answer instanceof Error ? null : answer.status } }]);
+  });
+
+  it('says of a 403 that AWS does not let the task publish, and that a new right can take a while', async () => {
+    answers = [{ status: 403, body: '' }];
+    expect((await publish()).unwrapErr().message).toBe(
+      'The message to the feed "order-status" was not accepted after 1 attempt: AWS does not let this task publish to the feed (HTTP 403). A right that a push has just added can take a few minutes to work.',
+    );
+  });
+
+  it('names what AppSync refused about a message it answered 200 for', async () => {
+    answers = [{ status: 200, body: '{"failed":[{"index":0,"code":"EventTooLargeException","message":"too large"}],"successful":[]}' }];
+    expect((await publish()).unwrapErr().message).toBe('The message to the feed "order-status" was not accepted after 1 attempt: EventTooLargeException: too large.');
   });
 
   it('answers unavailable without a request when the site has no host for feeds', async () => {
@@ -159,5 +171,6 @@ describe('AppSyncFeedPublisher', () => {
     expect(error).toMatchObject({ reason: 'unavailable' });
     expect(error.message).toContain('WALDE_FEEDS_HOST is not set');
     expect(requests).toEqual([]);
+    expect(warnings).toEqual([expect.objectContaining({ fields: expect.objectContaining({ status: null }) })]);
   });
 });

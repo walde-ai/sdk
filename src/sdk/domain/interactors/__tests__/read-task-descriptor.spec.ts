@@ -11,6 +11,8 @@ import type { WaldeRawRequest } from '@/sdk/domain/entities/raw-request';
 import { WaldeUserPool } from '@/sdk/domain/entities/user-pool';
 import { WaldeEnv } from '@/sdk/domain/entities/environment';
 import { WaldeStore } from '@/sdk/domain/entities/store';
+import { WaldeWhatsApp } from '@/sdk/domain/entities/channel-connectors';
+import { WaldeStripe } from '@/sdk/domain/entities/stripe';
 import { PUBLIC_CLOUD_API_AUTH_RULE } from '@/sdk/domain/entities/cloud-api-auth-rule';
 import { WaldeTask } from '@/sdk/domain/entities/task';
 import { WaldeInput, type WaldeInputSchema } from '@/sdk/domain/entities/task-input';
@@ -434,6 +436,16 @@ describe('readTaskDescriptor: the schedule and event triggers', () => {
     }
   });
 
+  it('reads a subscription to an event of the platform by its name', () => {
+    expect(read(taskWithTriggers([WaldeTrigger.event('on-whatsapp', WaldeWhatsApp.Message), WaldeTrigger.event('on-status', WaldeWhatsApp.Status)])).triggers).toEqual([
+      { kind: 'event', id: 'on-whatsapp', name: 'walde.whatsapp.message' },
+      { kind: 'event', id: 'on-status', name: 'walde.whatsapp.status' },
+    ]);
+    expect(read(taskWithTriggers([WaldeTrigger.event('on-failure', WaldeStripe.event('payment_intent.payment_failed'))])).triggers).toEqual([
+      { kind: 'event', id: 'on-failure', name: 'walde.stripe.payment-intent.payment-failed' },
+    ]);
+  });
+
   it('refuses two event triggers of one task that subscribe to the same name, naming both triggers', () => {
     const error = refusalOf(taskWithTriggers([
       { [TRIGGER_BRAND]: true, kind: 'event', id: 'on-lead', event: eventDefinition('lead.created') },
@@ -714,7 +726,7 @@ describe('readTaskDescriptor: a container pool', () => {
   it.each(Object.keys(CONTAINER_SIZES))('reads the size %s with the defaults, which every size has the memory for', (size) => {
     expect(read({ size })).toMatchObject({
       triggers: [],
-      runtime: { kind: 'container-pool', name: 'shared', size, timeoutSeconds: 3_600, diskGb: 20, runsPerContainer: 20, maxContainers: 5, minWarm: 0, idleTimeoutSeconds: 600 },
+      runtime: { kind: 'container-pool', name: 'shared', size, timeoutSeconds: 3_600, diskGb: 20, runsPerContainer: 10, maxContainers: 5, minWarm: 0, idleTimeoutSeconds: 600 },
     });
   });
 
@@ -731,7 +743,7 @@ describe('readTaskDescriptor: a container pool', () => {
     [{ size: 'm1.medium', runsPerContainer: 0 }, 'with runsPerContainer 0; use a whole number from 1 to 100.'],
     [{ size: 'r1.4xlarge', runsPerContainer: 101 }, 'with runsPerContainer 101; use a whole number from 1 to 100.'],
     [{ size: 'm1.medium', runsPerContainer: '20' }, 'with runsPerContainer "20"; use a whole number from 1 to 100.'],
-    [{ size: 'c1.medium', runsPerContainer: 21 }, 'with 21 runs in c1.medium, which leaves 97 MB for each run; a run needs at least 100 MB. Use at most 20 runs, or a larger size.'],
+    [{ size: 'c1.medium', runsPerContainer: 13 }, 'with 13 runs in c1.medium, which leaves 157 MB for each run; a run needs at least 170 MB. Use at most 12 runs, or a larger size.'],
     [{ size: 'm1.medium', maxContainers: 51 }, 'with maxContainers 51; use a whole number from 1 to 50.'],
     [{ size: 'm1.medium', maxContainers: 2, minWarm: 3 }, 'with minWarm 3; use a whole number from 0 to maxContainers (2).'],
     [{ size: 'm1.medium', minWarm: -1 }, 'with minWarm -1; use a whole number from 0 to maxContainers (5).'],

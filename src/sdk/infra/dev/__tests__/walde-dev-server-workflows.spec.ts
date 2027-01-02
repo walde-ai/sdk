@@ -362,6 +362,28 @@ export class ApproveRefund extends WaldeHumanStep<{ message: string }, { categor
     expect(hasListened()).toBe(false);
   });
 
+  it('checks the WhatsApp templates before it listens, with the message of the push', async () => {
+    const template = (name: string, body: string): string => `
+import { WaldeWhatsAppTemplate } from '${SDK_ENTRY}';
+
+export class ${name} extends WaldeWhatsAppTemplate {
+  static readonly category = WaldeWhatsAppTemplate.UTILITY;
+  static readonly variables = { order: '4821' };
+  static readonly body = { en: '${body}' };
+}
+`;
+    write('workflows/handle-request.ts', workflowOf(COMPLETE));
+    write('templates/order-ready.ts', template('OrderReady', 'Your order {{order}} is ready.'));
+    await server.start();
+    expect(lines).toContain('Local WhatsApp templates: 1');
+    await server.stop();
+    listen.mockClear();
+
+    write('templates/order-late.ts', template('OrderLate', '{{order}} is late.'));
+    await expect(server.start()).rejects.toThrow('dev/cloud/src/templates/order-late.ts: The template "OrderLate" has a text in "en" that starts or ends with a variable, which Meta refuses.');
+    expect(hasListened()).toBe(false);
+  });
+
   it('refuses a task without a trigger that no workflow uses, with the message of the push', async () => {
     await expect(server.start()).rejects.toThrow(
       `The task file "${sourceOf('tasks/classify.ts')}" declares a task of kind "task" with no trigger; declare one with WaldeTrigger.schedule(...) or WaldeTrigger.event(...), use it as a step of a workflow, or extend WaldeApi to serve it over HTTP.`,

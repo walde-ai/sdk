@@ -16,6 +16,7 @@ export interface UserPoolUserDraftFutureParams {
   readonly definition: UserPoolDefinition;
   readonly identity: UserPoolAdminIdentity;
   readonly name: string | undefined;
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
   readonly groups: readonly string[];
   readonly hasGroups: boolean;
@@ -63,6 +64,7 @@ export class UserPoolUserDraftFuture<TPool extends WaldeUserPoolClass> extends F
     return new UserPoolUserDraftFuture<TPool>(this.dependencies, {
       ...this.params,
       name: encoded.name !== undefined ? encoded.name : this.params.name,
+      language: encoded.language ?? this.params.language,
       attributes: Object.freeze({
         ...this.params.attributes,
         ...encoded.attributes,
@@ -105,6 +107,7 @@ export class UserPoolUserDraftFuture<TPool extends WaldeUserPoolClass> extends F
       definition: this.params.definition,
       email: this.params.identity.value,
       name: this.params.name,
+      language: this.params.language,
       attributes: this.params.attributes,
       groups: this.params.groups,
     });
@@ -117,9 +120,9 @@ export class UserPoolUserDraftFuture<TPool extends WaldeUserPoolClass> extends F
         { pool: this.params.definition.name },
       );
     }
-    if (this.params.name === undefined && Object.keys(this.params.attributes).length === 0) {
+    if (this.params.name === undefined && this.params.language === undefined && Object.keys(this.params.attributes).length === 0) {
       throw new WaldeValidationError(
-        `User pool "${this.params.definition.name}": update() requires profile() to specify "name" or at least one custom attribute.`,
+        `User pool "${this.params.definition.name}": update() requires profile() to specify "name", "language" or at least one custom attribute.`,
         { pool: this.params.definition.name },
       );
     }
@@ -127,6 +130,7 @@ export class UserPoolUserDraftFuture<TPool extends WaldeUserPoolClass> extends F
       definition: this.params.definition,
       identity: this.params.identity,
       name: this.params.name,
+      language: this.params.language,
       attributes: this.params.attributes,
     });
   }

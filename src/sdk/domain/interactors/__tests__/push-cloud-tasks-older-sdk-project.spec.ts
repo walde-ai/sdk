@@ -10,6 +10,7 @@ import { DeployBucketS3Uploader } from '@/sdk/infra/adapters/deploy-bucket-s3-up
 import { cloudLambdaNamesOf } from '@/sdk/infra/adapters/task-lambda-name';
 import type { Result } from '@/std';
 import type { CloudDeployResult } from '@/sdk/domain/entities/cloud-deploy-result';
+import { bundleContentsOf } from '@/sdk/domain/ports/out/__tests__/bundle-contents-of';
 import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
 import { FindUndeclaredEnvironmentReads } from '../cloud/find-undeclared-environment-reads';
 import { PushCloudTasks } from '../cloud/push-cloud-tasks';
@@ -51,9 +52,10 @@ async function push(options: {
       build: async (input) => {
         builtFeedFilePaths = input.feedFilePaths;
         return input.tasks.map((task) => ({
-          name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: Buffer.from(Object.values(sources).join('')), sourceFilePaths: Object.keys(sources),
+          name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: bundleContentsOf(Object.values(sources).join('')), sourceFilePaths: Object.keys(sources),
         }));
       },
+      discard: async () => undefined,
     },
     { request: options.credentials ?? (async () => ({ accessKeyId: 'ak', secretAccessKey: 'sk', sessionToken: 'st', bucketName: 'site-1-deploy', region: 'eu-central-1', bundleEncodings: ['raw'] })) },
     new DeployBucketS3Uploader({ createS3Client: () => s3 }),

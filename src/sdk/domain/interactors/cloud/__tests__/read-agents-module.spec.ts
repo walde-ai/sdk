@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
 import { GetOrder, ReadSheet, PROJECT_SKILLS, PROJECT_TOOLS, RecordRefund, Support, agentClassWith, profileClassWith } from '@/sdk/domain/entities/__tests__/agent-fixtures';
-import { PROJECT_CONNECTORS, Stripe, labelsOf } from '@/sdk/domain/entities/__tests__/connector-fixtures';
+import { Billing, PROJECT_CONNECTORS, Stripe, labelsOf } from '@/sdk/domain/entities/__tests__/connector-fixtures';
 
 import { WaldeUser } from '@/sdk/domain/entities/auth/walde-user';
 import { WaldeFileView } from '@/sdk/domain/entities/file-view';
 import { WaldeInbox } from '@/sdk/domain/entities/inbox';
+import { WaldeUserPool } from '@/sdk/domain/entities/user-pool';
+import { WaldeParam } from '@/sdk/domain/entities/param-limit';
 
 import { readAgentsModule } from '../read-agents-module';
 
+class MembersUserPool extends WaldeUserPool {}
+
 const AGENTS = '/shop/dev/cloud/src/agents';
 
-function read(files: Record<string, object>, { pushesNotes, pushesModelNeeds }: { readonly pushesNotes?: boolean; readonly pushesModelNeeds?: boolean } = { pushesNotes: true, pushesModelNeeds: true }): { answer: ReturnType<typeof readAgentsModule>; failures: string[] } {
+function read(files: Record<string, object>, { pushesNotes, pushesModelNeeds, pushesVoices }: { readonly pushesNotes?: boolean; readonly pushesModelNeeds?: boolean; readonly pushesVoices?: boolean } = { pushesNotes: true, pushesModelNeeds: true, pushesVoices: true }): { answer: ReturnType<typeof readAgentsModule>; failures: string[] } {
   const failures: string[] = [];
   const answer = readAgentsModule({
     files: Object.entries(files).map(([name, moduleNamespace]) => ({ moduleNamespace, filePath: `${AGENTS}/${name}.ts` })),
@@ -20,6 +24,7 @@ function read(files: Record<string, object>, { pushesNotes, pushesModelNeeds }: 
     projectConnectors: PROJECT_CONNECTORS,
     pushesNotes,
     pushesModelNeeds,
+    pushesVoices,
     report: (_filePath, error) => failures.push((error as Error).message),
   });
   return { answer, failures };
@@ -53,6 +58,43 @@ describe('readAgentsModule', () => {
         className: 'ASupport',
       }],
     });
+  });
+
+  it('answers the voice that a profile declares', () => {
+    const { answer, failures } = read({ support: { Support }, 'support-chat': { SupportChat: profileClassWith({ chat, voice: { speaker: 'masculine' } }) } });
+    expect(failures).toEqual([]);
+    expect(answer.profiles).toMatchObject([{ name: 'support-chat', voice: { speaker: 'masculine' } }]);
+  });
+
+  it('refuses a voice for a CLI that would push the profile without it', () => {
+    const files = { support: { Support }, 'support-chat': { SupportChat: profileClassWith({ chat, voice: {} }) } };
+    expect(read(files, { pushesNotes: true, pushesModelNeeds: true }).failures)
+      .toEqual(['The profile "support-chat" declares a voice, which this version of the Walde CLI does not know. Update the CLI.']);
+    expect(read({ support: { Support }, 'support-chat': { SupportChat: profileClassWith({ chat }) } }, {}).failures).toEqual([]);
+  });
+
+  it('refuses two profiles for one user pool', () => {
+    const members = { ...chat, userPools: [MembersUserPool], businessName: 'Riverside Tennis' };
+    const { failures } = read({
+      support: { Support },
+      'support-chat': { SupportChat: profileClassWith({ chat: members }) },
+      'support-night': { SupportNight: profileClassWith({ chat: { ...members, name: 'Night' } }, 'SupportNight') },
+    });
+    expect(failures).toEqual([
+      'Profiles "support-chat" and "support-night" both answer the users of the user pool "members". One agent answers a pool: remove it from the "userPools" of the other.',
+    ]);
+  });
+
+  it('refuses a user pool for an agent that takes a bound value, which no message from a phone brings', () => {
+    const Refunder = agentClassWith({ connectors: [Billing.use().allow('refund', { reference: WaldeParam.fixed(WaldeParam.bound('paymentId')) })] }, 'Support');
+    const filesWith = (members: object): Record<string, object> => ({
+      support: { Support: Refunder },
+      'support-chat': { SupportChat: profileClassWith({ agent: Refunder, chat: { ...chat, ...members } }) },
+    });
+    expect(read(filesWith({})).failures).toEqual([]);
+    expect(read(filesWith({ userPools: [MembersUserPool], businessName: 'Riverside Tennis' })).failures).toEqual([
+      'dev/cloud/src/agents/support-chat.ts: profile "support-chat" cannot answer the users of a user pool. The limit on "reference" of billing.refund takes the bound value "paymentId", which only code can give when it starts the chat.',
+    ]);
   });
 
   it.each([

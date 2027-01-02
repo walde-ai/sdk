@@ -2,7 +2,7 @@ import { isWaldeAgentClass } from '@/sdk/domain/entities/agent';
 import type { AgentDefinition, AgentProfileDefinition } from '@/sdk/domain/entities/agent-definition';
 import { AgentDefinitionReader, type NamedSkillClass } from '@/sdk/domain/entities/agent-definition-reader';
 import { isWaldeAgentProfileClass } from '@/sdk/domain/entities/agent-profile';
-import { AgentProfileDefinitionReader, assertDistinctChatHandles } from '@/sdk/domain/entities/agent-profile-definition-reader';
+import { AgentProfileDefinitionReader, assertDistinctChatHandles, assertOneAgentForEachPool } from '@/sdk/domain/entities/agent-profile-definition-reader';
 import { cloudFileError } from '@/sdk/domain/entities/cloud-class-file';
 import { type ComposedAgent, composeAgent } from '@/sdk/domain/entities/composed-agent';
 import { WaldeConfigurationError } from '@/sdk/domain/errors';
@@ -12,6 +12,8 @@ import { type ProjectConnector, resolveRunConnectors } from '@/sdk/domain/entiti
 import type { NamedToolClass } from '@/sdk/domain/entities/skill-definition-reader';
 import { validateBoundValues } from '@/sdk/domain/entities/validate-bound-values';
 import type { CloudAgentDescriptor, CloudAgentProfileDescriptor } from '@/sdk/domain/ports/out/cloud-descriptor-runner';
+
+import { checkBoundValueOfPools } from './check-bound-value-sources';
 
 /** A module of the agents directory and the file it was loaded from. */
 export interface AgentsModuleFile {
@@ -29,6 +31,8 @@ export interface AgentsModuleSources {
   readonly pushesNotes?: boolean;
   /** Whether the CLI writes in the manifest what an agent needs of its model. An older one says nothing, and a need is refused. */
   readonly pushesModelNeeds?: boolean;
+  /** Whether the CLI writes the voice of a profile in the manifest. An older one says nothing, and a voice is refused. */
+  readonly pushesVoices?: boolean;
 }
 
 /**
@@ -57,6 +61,13 @@ export function assertNotesArePushed({ name, note }: Pick<ComposedAgent, 'name' 
 export function assertModelNeedsArePushed({ name, modelNeeds }: Pick<ComposedAgent, 'name' | 'modelNeeds'>, pushesModelNeeds: boolean | undefined): void {
   if (modelNeeds.length > 0 && pushesModelNeeds !== true) {
     throw new WaldeConfigurationError(`The agent "${name}" says what it needs of its model, which this version of the Walde CLI does not know. Update the CLI.`, { agent: name });
+  }
+}
+
+/** An older CLI would push the profile without its voice, and say nothing. */
+function assertVoiceIsPushed({ name, voice }: Pick<AgentProfileDefinition, 'name' | 'voice'>, pushesVoices: boolean | undefined): void {
+  if (voice !== undefined && pushesVoices !== true) {
+    throw new WaldeConfigurationError(`The profile "${name}" declares a voice, which this version of the Walde CLI does not know. Update the CLI.`, { profile: name });
   }
 }
 
@@ -98,7 +109,7 @@ export class ReadAgentsModule {
   ) {}
 
   execute(input: ReadAgentsModuleInput): AgentsOfProject {
-    const { projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds } = input;
+    const { projectTools, projectSkills, projectConnectors, pushesNotes, pushesModelNeeds, pushesVoices } = input;
     const files = this.readEach(input.files, input, (file) => ({ ...file, kind: agentsModuleKindOf(file) }));
     const agents = this.readEach(files.filter(({ kind }) => kind === 'agent'), input, ({ moduleNamespace, filePath }) => {
       const definition = this.agentReader.fromModule(moduleNamespace, { filePath, projectTools, projectSkills });
@@ -111,12 +122,16 @@ export class ReadAgentsModule {
       return { definition, connectors, filePath };
     });
     const projectAgents = agents.map(({ definition }) => definition);
-    const profiles = this.readEach(files.filter(({ kind }) => kind === 'profile'), input, ({ moduleNamespace, filePath }) => ({
-      definition: this.profileReader.fromModule(moduleNamespace, { filePath, projectAgents }),
-      filePath,
-    }));
+    const profiles = this.readEach(files.filter(({ kind }) => kind === 'profile'), input, ({ moduleNamespace, filePath }) => {
+      const definition = this.profileReader.fromModule(moduleNamespace, { filePath, projectAgents });
+      assertVoiceIsPushed(definition, pushesVoices);
+      checkBoundValueOfPools(definition, { filePath, connectors: agents.filter(({ definition: { name } }) => name === definition.agent).flatMap(({ connectors }) => connectors) });
+      return { definition, filePath };
+    });
     if (profiles.length > 0) {
-      this.readEach(profiles.slice(-1), input, () => assertDistinctChatHandles(profiles.map(({ definition }) => definition)));
+      const definitions = profiles.map(({ definition }) => definition);
+      this.readEach(profiles.slice(-1), input, () => assertDistinctChatHandles(definitions));
+      this.readEach(profiles.slice(-1), input, () => assertOneAgentForEachPool(definitions));
     }
     return Object.freeze({ agents: Object.freeze(agents), profiles: Object.freeze(profiles) });
   }

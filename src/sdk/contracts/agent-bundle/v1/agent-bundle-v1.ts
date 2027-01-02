@@ -6,6 +6,17 @@ import type { ToolOutcome } from '@/sdk/domain/entities/tool-outcome';
 /** The version of the contract below: the date it was written. */
 export const AGENT_BUNDLE_API_VERSION = '2026-12-27';
 
+/** What the host answers of a file. The text of a refusal is written for the model, and a failure of the platform rejects. */
+export type AgentBundleFileAnswerV1<TAnswer> =
+  | { readonly kind: 'done'; readonly answer: TAnswer }
+  | { readonly kind: 'refused'; readonly text: string };
+
+/** The files of the run, as the tools reach them. */
+export interface AgentBundleFilesV1 {
+  readonly open: (id: string) => Promise<AgentBundleFileAnswerV1<{ readonly name: string; readonly contentType: string; readonly bytes: Uint8Array }>>;
+  readonly add: (file: { readonly name: string; readonly contentType: string; readonly bytes: Uint8Array }) => Promise<AgentBundleFileAnswerV1<{ readonly id: string }>>;
+}
+
 /** What the host passes beside the input of a call. */
 export interface AgentBundleCallV1 {
   readonly run: WaldeToolRun;
@@ -17,6 +28,8 @@ export interface AgentBundleCallV1 {
    * from before the member sends none, as every host does for a chat.
    */
   readonly ownCaseId?: string;
+  /** A host from before the member sends none, and the tool then has no files. */
+  readonly files?: AgentBundleFilesV1;
 }
 
 /** How a call ended, and the text the model receives for it. */

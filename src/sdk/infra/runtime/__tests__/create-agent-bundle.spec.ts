@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
+import type { AgentBundleFilesV1, AgentBundleToolAnswerV1 } from '@/sdk/contracts/agent-bundle/v1/agent-bundle-v1';
 import { GetOrder, ReadSheet, RecordRefund, Refunds, Support, agentClassWith, profileClassWith, stepClassWith } from '@/sdk/domain/entities/__tests__/agent-fixtures';
 import { WaldeFileView } from '@/sdk/domain/entities/file-view';
 import { ownCaseOf } from '@/sdk/domain/entities/case/own-case';
@@ -114,8 +115,55 @@ describe('createAgentBundle', () => {
     expect(seen.map(({ ownCase }) => ownCase)).toEqual(['case-a', 'case-b', null]);
     for (const { context } of seen) {
       expect(context.run).toBe(run);
-      expect(Object.keys(context).sort()).toEqual(['logger', 'run', 'signal']);
+      expect(Object.keys(context).sort()).toEqual(['files', 'logger', 'run', 'signal']);
     }
+  });
+
+  describe('with the files of the run (#2258)', () => {
+    class MakeReport extends WaldeTool<{ sheetId: string }, unknown> {
+      readonly description = 'Makes the report of a sheet.';
+      readonly inputSchema = z.object({ sheetId: z.string() });
+      readonly outputSchema = z.unknown();
+
+      async handler({ sheetId }: { sheetId: string }): Promise<unknown> {
+        const sheet = await this.context.files.open(sheetId);
+        const { id } = await this.context.files.add({ name: 'report.txt', contentType: 'text/plain', body: `Total of ${sheet.name}: ${sheet.bytes.byteLength}` });
+        return { reportId: id };
+      }
+    }
+    const call = async (files: AgentBundleFilesV1 | undefined): Promise<AgentBundleToolAnswerV1> => {
+      const { tools: [tool] } = createAgentBundle({
+        taskName: 'walde-step-classify',
+        agent: { name: 'support', agentClass: agentClassWith({ tools: [MakeReport] }) },
+        profile: { name: 'support-fast', profileClass: profileClassWith({}) },
+        tools: [{ toolClass: MakeReport, fileName: 'make-report' }],
+        skills: [],
+      });
+      return await tool.invoke({ sheetId: 'file-1' }, { run: createToolRun(), signal: new AbortController().signal, ...(files === undefined ? {} : { files }) });
+    };
+    const added: unknown[] = [];
+    const host: AgentBundleFilesV1 = {
+      open: async (id) => ({ kind: 'done', answer: { name: `${id}.jpg`, contentType: 'image/jpeg', bytes: new Uint8Array(3) } }),
+      add: async (file) => { added.push(file); return { kind: 'done', answer: { id: 'file-2' } }; },
+    };
+
+    beforeEach(() => { added.length = 0; });
+
+    it('opens one and adds another through the host, a text as its bytes', async () => {
+      expect(await call(host)).toEqual({ kind: 'succeeded', text: '{"reportId":"file-2"}' });
+      expect(added).toEqual([{ name: 'report.txt', contentType: 'text/plain', bytes: new TextEncoder().encode('Total of file-1.jpg: 3') }]);
+    });
+
+    it('tells the model why the host refuses, and only that something failed when the platform did', async () => {
+      const refusing = async (): Promise<{ kind: 'refused'; text: string }> => ({ kind: 'refused', text: 'You have no file with this id.' });
+      expect(await call({ ...host, open: refusing })).toEqual({ kind: 'failed', text: 'Error: You have no file with this id.' });
+      expect(await call({ ...host, add: refusing })).toEqual({ kind: 'failed', text: 'Error: You have no file with this id.' });
+      expect(await call({ ...host, open: async () => { throw new Error('The API answered 500.'); } })).toEqual({ kind: 'failed', text: 'Error: make_report failed.' });
+    });
+
+    it('fails on a host from before the files, and runs every tool that uses none', async () => {
+      expect(await call(undefined)).toEqual({ kind: 'failed', text: 'Error: make_report failed.' });
+    });
   });
 
   it('lets a tool with the grant use the cases in the name of the task of the bundle, with the case of the run', async () => {

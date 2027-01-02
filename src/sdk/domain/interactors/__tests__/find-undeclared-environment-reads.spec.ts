@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import type { IScaffoldingRepo } from '@/sdk/domain/ports/out/scaffolding-repo';
+import { bundleContentsOf } from '@/sdk/domain/ports/out/__tests__/bundle-contents-of';
 import { FindUndeclaredEnvironmentReads, type EnvironmentDeclarer } from '../cloud/find-undeclared-environment-reads';
 
 const DECLARERS: EnvironmentDeclarer[] = [
@@ -21,7 +22,7 @@ async function find(files: Record<string, string>, options: { tasks?: string[]; 
   const reads = await new FindUndeclaredEnvironmentReads({ readFile } as unknown as IScaffoldingRepo).execute({
     bundles: (options.tasks ?? ['get-rates']).map((name) => ({
       name,
-      bundle: Buffer.from(options.bundleText ?? Object.values(files).join('\n')),
+      bundle: bundleContentsOf(options.bundleText ?? Object.values(files).join('\n')),
       sharedLambda: options.sharedLambda ?? false,
       sourceFilePaths: Object.keys(files).map((file) => `/project/${file}`),
     })),
@@ -109,7 +110,7 @@ describe('FindUndeclaredEnvironmentReads', () => {
   it('rejects when a file cannot be read', async () => {
     const finder = new FindUndeclaredEnvironmentReads({ readFile: async () => { throw new Error('EACCES'); } } as unknown as IScaffoldingRepo);
     await expect(finder.execute({
-      bundles: [{ name: 'get-rates', bundle: new Uint8Array(), sharedLambda: false, sourceFilePaths: ['/project/a.ts'] }], declarers: DECLARERS, projectRootPath: '/project',
+      bundles: [{ name: 'get-rates', bundle: bundleContentsOf(''), sharedLambda: false, sourceFilePaths: ['/project/a.ts'] }], declarers: DECLARERS, projectRootPath: '/project',
     })).rejects.toThrow('EACCES');
   });
 });

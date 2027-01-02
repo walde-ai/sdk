@@ -15,11 +15,13 @@ import { AwaitCloudDeployOutcome } from '../cloud/await-cloud-deploy-outcome';
 import type { ReadCloudDescriptor } from '../cloud/read-cloud-descriptor';
 import { FindUndeclaredEnvironmentReads } from '../cloud/find-undeclared-environment-reads';
 import { FileSystemScaffoldingRepo } from '@/sdk/infra/adapters/filesystem/file-system-scaffolding-repo';
+import { bundleContentsOf } from '@/sdk/domain/ports/out/__tests__/bundle-contents-of';
 import { PushCloudApis } from '../cloud/push-cloud-apis';
 import { PushCloudTasks, UNCONFIRMED_DEPLOY_WARNING } from '../cloud/push-cloud-tasks';
 
 interface Harness {
   order: string[];
+  discard: ReturnType<typeof vi.fn>;
   pushApis: PushCloudApis;
   pushTasks: PushCloudTasks;
   descriptorInput: () => CloudDescriptorRunInput | undefined;
@@ -97,12 +99,14 @@ function harness(
   let uploaded: UploadDeployArtifactsInput | undefined;
   let bundleInput: BundleBuilderInput | undefined;
 
+  const discard = vi.fn(async (): Promise<void> => undefined);
   const bundleBuilder: IBundleBuilder = {
     build: vi.fn(async (input: BundleBuilderInput): Promise<CloudTaskBundle[]> => {
       order.push('bundles');
       bundleInput = input;
-      return input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: new Uint8Array([1]), sourceFilePaths: [], builtinImports: [] }));
+      return input.tasks.map((task) => ({ name: task.name, lambdaName: `site-1-${task.name}`, hash: 'sha256:x', sharedLambda: false, bundle: bundleContentsOf(new Uint8Array([1])), sourceFilePaths: [], builtinImports: [] }));
     }),
+    discard,
   };
   const credentialsProvider: IDeployBucketCredentialsProvider = {
     request: vi.fn(async (): Promise<DeployBucketCredentials> => {
@@ -143,6 +147,7 @@ function harness(
   const undeclaredReadsFinder = new FindUndeclaredEnvironmentReads(new FileSystemScaffoldingRepo());
   return {
     order,
+    discard,
     agentBundlesChecker,
     pushApis: new PushCloudApis(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, agentBundlesChecker, cloudLambdaNamesOf),
     pushTasks: new PushCloudTasks(bundleBuilder, credentialsProvider, uploader, deployTrigger, deployOutcome, descriptorReader as unknown as ReadCloudDescriptor, undeclaredReadsFinder, agentBundlesChecker, cloudLambdaNamesOf),
@@ -167,6 +172,7 @@ describe('PushCloudTasks', () => {
       projectRootPath: '/project',
     });
     expect(result.isErr() && result.error.message).toBe('The agent cannot start.');
+    expect(h.discard).toHaveBeenCalled();
     expect(h.order).toEqual(['descriptor', 'bundles']);
   });
 

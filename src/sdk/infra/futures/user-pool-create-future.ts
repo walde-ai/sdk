@@ -10,6 +10,7 @@ export interface UserPoolCreateFutureParams {
   readonly definition: UserPoolDefinition;
   readonly email: string;
   readonly name: string | undefined;
+  readonly language: string | undefined;
   readonly attributes: Readonly<Record<string, string>>;
   readonly groups: readonly string[];
 }
@@ -34,6 +35,7 @@ export class UserPoolCreateFuture<TPool extends WaldeUserPoolClass> extends Futu
         definition: this.params.definition,
         email: this.params.email,
         name: this.params.name,
+        language: this.params.language,
         attributes: this.params.attributes,
         groups: this.params.groups,
       });

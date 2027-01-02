@@ -1,4 +1,4 @@
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { setTimeout as pause } from 'node:timers/promises';
 
 import { SNSClient } from '@aws-sdk/client-sns';
@@ -38,7 +38,7 @@ import { LOCAL_NOTIFICATION_TOPIC_ARN } from '@/sdk/infra/dev/local-notification
 import { WaldeCloudRelay } from '@/sdk/infra/futures/walde-cloud-future';
 import type { WaldeCloudResolved } from '@/sdk/infra/futures/walde-cloud-future';
 import { WaldeHandlerCloud } from '@/sdk/infra/futures/walde-handler-cloud';
-import type { ITaskLogger } from '@/sdk/domain/entities/task-context';
+import type { ITaskLogger, TaskSite } from '@/sdk/domain/entities/task-context';
 import type { IFilesEngineFactory } from '@/sdk/domain/ports/out/files-engine';
 import type { IFilesTargetSigner } from '@/sdk/domain/ports/out/files-target-signer';
 import type { IFeedPublisherFactory } from '@/sdk/domain/ports/out/feed-publisher';
@@ -48,11 +48,29 @@ import { S3FilesEngineFactory, loadS3FilesClientModule } from '@/sdk/infra/adapt
 import { S3FilesTargetSigner, loadS3PresignModule, loadS3PresignedPostModule } from '@/sdk/infra/adapters/files/s3-files-target-signer';
 import { StsFilesSignerSessionProvider, loadStsFilesClientModule } from '@/sdk/infra/adapters/files/sts-files-signer-session-provider';
 import type { ITaskCaseRepositoryFactory } from '@/sdk/domain/ports/out/task-case-repository';
+import type { IStripeGatewayFactory } from '@/sdk/domain/ports/out/stripe-gateway';
+import type { ISiteUserAccountsFactory } from '@/sdk/domain/ports/out/site-user-accounts';
+import type { IRunUsageGatewayFactory } from '@/sdk/domain/ports/out/run-usage-gateway';
+import type { IStaffNotificationGatewayFactory } from '@/sdk/domain/ports/out/staff-notification-gateway';
+import type { IWhatsAppGatewayFactory } from '@/sdk/domain/ports/out/whatsapp-gateway';
+import { DeployedSiteUserAccountsFactory } from '@/sdk/infra/adapters/task/deployed-site-user-accounts-factory';
+import { DeployedRunUsageGatewayFactory } from '@/sdk/infra/adapters/task/deployed-run-usage-gateway-factory';
+import { DeployedStaffNotificationGatewayFactory } from '@/sdk/infra/adapters/task/deployed-staff-notification-gateway-factory';
+import { DeployedTaskAccess } from '@/sdk/infra/adapters/task/deployed-task-access';
+import { DeployedStripeGatewayFactory } from '@/sdk/infra/adapters/task/deployed-stripe-gateway-factory';
 import { DeployedTaskCaseRepositoryFactory } from '@/sdk/infra/adapters/task/deployed-task-case-repository-factory';
+import { DeployedWhatsAppGatewayFactory } from '@/sdk/infra/adapters/task/deployed-whatsapp-gateway-factory';
 import { TASK_CALL_LIMITS } from '@/sdk/infra/adapters/task/post-to-walde';
 import { StsTaskIdentitySigner, loadTaskIdentityModules } from '@/sdk/infra/adapters/task/sts-task-identity-signer';
+import { deployedTaskSite } from '@/sdk/infra/runtime/deployed-task-site';
 import { JsonTaskLogger, taskLogSiteFromEnvironment } from '@/sdk/infra/runtime/json-task-logger';
 import { runningCaseInvocation } from '@/sdk/infra/runtime/running-case-invocation';
+import { runningStripeInvocation } from '@/sdk/infra/runtime/running-stripe-invocation';
+import { runningSiteUserAccountsTask } from '@/sdk/infra/runtime/running-site-user-accounts-task';
+import { runningRunUsageInvocation } from '@/sdk/infra/runtime/running-run-usage-invocation';
+import { runningStaffNotificationInvocation } from '@/sdk/infra/runtime/running-staff-notification-invocation';
+import { runningWhatsAppInvocation } from '@/sdk/infra/runtime/running-whatsapp-invocation';
+import type { TaskSiteFactory } from '@/sdk/infra/runtime/task-runtime';
 
 export interface WaldeCloudConfig {
   topicArn?: string;
@@ -226,8 +244,9 @@ export function resetDefaultWaldeFeedPublisherFactory(): void {
   defaultFeedPublisherFactory = createDeployedFeedPublisherFactory();
 }
 
-function createDeployedTaskCaseRepositoryFactory(): ITaskCaseRepositoryFactory {
-  return new DeployedTaskCaseRepositoryFactory({
+/** What a deployed task calls the platform with. Its token is one for all of them, such as the cases and WhatsApp. */
+function createDeployedTaskAccess(): DeployedTaskAccess {
+  return new DeployedTaskAccess({
     readEnvironment: readProcessEnvironment,
     signer: new StsTaskIdentitySigner({ loadModules: loadTaskIdentityModules }),
     fetchImpl: async (input, init) => await globalThis.fetch(input, init),
@@ -237,7 +256,9 @@ function createDeployedTaskCaseRepositoryFactory(): ITaskCaseRepositoryFactory {
   });
 }
 
-let defaultTaskCaseRepositoryFactory: ITaskCaseRepositoryFactory = createDeployedTaskCaseRepositoryFactory();
+let deployedTaskAccess = createDeployedTaskAccess();
+
+let defaultTaskCaseRepositoryFactory: ITaskCaseRepositoryFactory = new DeployedTaskCaseRepositoryFactory(deployedTaskAccess);
 
 /**
  * Composition seam for the cases of the site: the case API in a deployed
@@ -249,7 +270,112 @@ export function setDefaultWaldeTaskCaseRepositoryFactory(factory: ITaskCaseRepos
 }
 
 export function resetDefaultWaldeTaskCaseRepositoryFactory(): void {
-  defaultTaskCaseRepositoryFactory = createDeployedTaskCaseRepositoryFactory();
+  deployedTaskAccess = createDeployedTaskAccess();
+  defaultTaskCaseRepositoryFactory = new DeployedTaskCaseRepositoryFactory(deployedTaskAccess);
+}
+
+let defaultWaldeWhatsAppGatewayFactory: IWhatsAppGatewayFactory = new DeployedWhatsAppGatewayFactory(deployedTaskAccess);
+
+/**
+ * Composition seam for the WhatsApp numbers of the stage: the platform's
+ * route in a deployed task, the lines of the terminal under `walde dev`, and
+ * a refusal everywhere else. Package-internal.
+ */
+export function setDefaultWaldeWhatsAppGatewayFactory(factory: IWhatsAppGatewayFactory): void {
+  defaultWaldeWhatsAppGatewayFactory = factory;
+}
+
+export function resetDefaultWaldeWhatsAppGatewayFactory(): void {
+  deployedTaskAccess = createDeployedTaskAccess();
+  defaultWaldeWhatsAppGatewayFactory = new DeployedWhatsAppGatewayFactory(deployedTaskAccess);
+}
+
+let defaultWaldeStripeGatewayFactory: IStripeGatewayFactory = new DeployedStripeGatewayFactory(deployedTaskAccess);
+
+/**
+ * Composition seam for the Stripe account of the stage: the platform's route
+ * in a deployed task, and a refusal everywhere else until something is
+ * installed here. Package-internal.
+ */
+export function setDefaultWaldeStripeGatewayFactory(factory: IStripeGatewayFactory): void {
+  defaultWaldeStripeGatewayFactory = factory;
+}
+
+export function resetDefaultWaldeStripeGatewayFactory(): void {
+  deployedTaskAccess = createDeployedTaskAccess();
+  defaultWaldeStripeGatewayFactory = new DeployedStripeGatewayFactory(deployedTaskAccess);
+}
+
+/** The push writes the id into every deployed task. Without it nothing is deployed, and the gateway refuses the call. */
+const readSiteIdOfTask = (): string => readProcessEnvironment('WALDE_SITE_ID') ?? '';
+
+const readDeployedTaskSite: TaskSiteFactory = () => deployedTaskSite(readProcessEnvironment);
+
+let defaultTaskSiteFactory: TaskSiteFactory = readDeployedTaskSite;
+
+/**
+ * Composition seam for `this.context.site`: the address in the environment of
+ * a deployed task, and the address of Vite under `walde dev`. Package-internal.
+ */
+export function setDefaultWaldeTaskSiteFactory(factory: TaskSiteFactory): void {
+  defaultTaskSiteFactory = factory;
+}
+
+export function resetDefaultWaldeTaskSiteFactory(): void {
+  defaultTaskSiteFactory = readDeployedTaskSite;
+}
+
+/** The stage that a task reads as `this.context.site`. Package-internal. */
+export function readTaskSite(): TaskSite {
+  return defaultTaskSiteFactory();
+}
+
+let defaultStaffNotificationGatewayFactory: IStaffNotificationGatewayFactory = new DeployedStaffNotificationGatewayFactory(deployedTaskAccess);
+
+/**
+ * Composition seam for the way to Walde's staff: the platform's route in a
+ * deployed task, the lines of the terminal under `walde dev`, and a refusal
+ * everywhere else. Package-internal.
+ */
+export function setDefaultStaffNotificationGatewayFactory(factory: IStaffNotificationGatewayFactory): void {
+  defaultStaffNotificationGatewayFactory = factory;
+}
+
+export function resetDefaultStaffNotificationGatewayFactory(): void {
+  deployedTaskAccess = createDeployedTaskAccess();
+  defaultStaffNotificationGatewayFactory = new DeployedStaffNotificationGatewayFactory(deployedTaskAccess);
+}
+
+let defaultSiteUserAccountsFactory: ISiteUserAccountsFactory = new DeployedSiteUserAccountsFactory(deployedTaskAccess);
+
+/**
+ * Composition seam for the linked accounts of the users of a pool: the
+ * platform's route in a deployed task, the files of the local pool under
+ * `walde dev`, and a refusal everywhere else. Package-internal.
+ */
+export function setDefaultSiteUserAccountsFactory(factory: ISiteUserAccountsFactory): void {
+  defaultSiteUserAccountsFactory = factory;
+}
+
+export function resetDefaultSiteUserAccountsFactory(): void {
+  deployedTaskAccess = createDeployedTaskAccess();
+  defaultSiteUserAccountsFactory = new DeployedSiteUserAccountsFactory(deployedTaskAccess);
+}
+
+let defaultRunUsageGatewayFactory: IRunUsageGatewayFactory = new DeployedRunUsageGatewayFactory(deployedTaskAccess);
+
+/**
+ * Composition seam for the usage of runs: the platform's route in a deployed
+ * task, no usage at all under `walde dev`, and a refusal everywhere else.
+ * Package-internal.
+ */
+export function setDefaultRunUsageGatewayFactory(factory: IRunUsageGatewayFactory): void {
+  defaultRunUsageGatewayFactory = factory;
+}
+
+export function resetDefaultRunUsageGatewayFactory(): void {
+  deployedTaskAccess = createDeployedTaskAccess();
+  defaultRunUsageGatewayFactory = new DeployedRunUsageGatewayFactory(deployedTaskAccess);
 }
 
 /**
@@ -283,6 +409,17 @@ bindWaldeHandlerCloudFactory({
       feedPublisherFactory: (): IFeedPublisherFactory => defaultFeedPublisherFactory,
       taskCaseRepositoryFactory: (): ITaskCaseRepositoryFactory => defaultTaskCaseRepositoryFactory,
       caseInvocation: () => runningCaseInvocation(task),
+      whatsAppGatewayFactory: (): IWhatsAppGatewayFactory => defaultWaldeWhatsAppGatewayFactory,
+      whatsAppInvocation: runningWhatsAppInvocation,
+      stripeGatewayFactory: (): IStripeGatewayFactory => defaultWaldeStripeGatewayFactory,
+      stripeInvocation: () => runningStripeInvocation(readSiteIdOfTask),
+      staffNotificationGatewayFactory: (): IStaffNotificationGatewayFactory => defaultStaffNotificationGatewayFactory,
+      staffNotificationInvocation: runningStaffNotificationInvocation,
+      siteUserAccountsFactory: (): ISiteUserAccountsFactory => defaultSiteUserAccountsFactory,
+      siteUserAccountsTask: runningSiteUserAccountsTask,
+      runUsageGatewayFactory: (): IRunUsageGatewayFactory => defaultRunUsageGatewayFactory,
+      runUsageInvocation: runningRunUsageInvocation,
+      digestOf: (text) => createHash('sha256').update(text).digest('hex'),
       now: systemClock,
       newId: randomUUID,
       logger: (): ITaskLogger => invocationLogger(grants),

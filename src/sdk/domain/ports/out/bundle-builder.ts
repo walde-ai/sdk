@@ -4,6 +4,17 @@ import type { JsonSchemaDocument } from '@/sdk/domain/entities/json-schema/expor
 import type { TaskKind } from '@/sdk/domain/entities/task-context';
 
 /**
+ * The code of a finished bundle. It stays outside of the memory of the push,
+ * because the bundles of a large project add up to more than a small machine
+ * has: whoever needs the bytes reads them, and lets go of them again.
+ */
+export interface BundleContents {
+  /** How many bytes `read` answers. */
+  readonly size: number;
+  read(): Promise<Uint8Array>;
+}
+
+/**
  * The bundle of one task, with the name the task is deployed under and the
  * Lambda that runs it. Tasks of one shared Lambda have the same
  * `lambdaName`, `hash` and `bundle`: the Lambda has one bundle for all.
@@ -12,7 +23,7 @@ export interface CloudTaskBundle {
   name: string;
   lambdaName: string;
   hash: string;
-  bundle: Uint8Array;
+  bundle: BundleContents;
   /** Whether the bundle belongs to a Lambda of a shared runtime. */
   sharedLambda: boolean;
   /**
@@ -149,4 +160,6 @@ export interface BundleBuilderInput {
 
 export interface IBundleBuilder {
   build(input: BundleBuilderInput): Promise<CloudTaskBundle[]>;
+  /** Removes the contents of every bundle built so far. None can be read after it. */
+  discard(): Promise<void>;
 }

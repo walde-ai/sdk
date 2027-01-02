@@ -4,7 +4,8 @@ import { resolveLocalTime } from './resolve-local-time';
 import { type OnceScheduleSpec, type WaldeScheduleSpec, validateScheduleSpec } from './schedule-spec';
 import { type IdentifiedTriggerKind, SCHEDULE_BRAND, TRIGGER_BRAND } from './task-trigger';
 import {
-  EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN, RESERVED_OP_PREFIXES, type WaldeEventDefinition, isWaldeEventDefinition, isWaldeEventName, reservedOpPrefixOf,
+  EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN, RESERVED_OP_PREFIXES, type WaldeEventDefinition, isPlatformEventName, isSubscribableEventName, isWaldeEventDefinition, isWaldeEventName,
+  reservedOpPrefixOf,
 } from './walde-event';
 
 /** A trigger id: one to thirty lowercase letters, digits or dashes that never start or end with a dash. */
@@ -111,7 +112,7 @@ export class QueuedTriggerReader {
       : refuse(`declares the trigger "${id.value}" with a static input that is not a JSON object; an input is a plain object.`, details);
   }
 
-  /** An event that `WaldeEvent` defined, whose name belongs to the application. */
+  /** An event that `WaldeEvent` defined, or for a task one that the platform publishes. */
   readEvent(entry: DeclaredTrigger): Result<DeclaredEventTrigger, TriggerProblem> {
     const id = this.readId(entry, 'event');
     if (id.isErr()) {
@@ -126,7 +127,14 @@ export class QueuedTriggerReader {
       );
     }
     const name: unknown = event.name;
-    if (!isWaldeEventName(name)) {
+    if (this.params.owner === 'workflow' && isPlatformEventName(name)) {
+      return refuse(
+        `declares the trigger "${id.value}" with the event "${name}"; only a task can subscribe to it, with a trigger of its own.`,
+        { ...details, eventName: name },
+      );
+    }
+    const allowed = this.params.owner === 'task' ? isSubscribableEventName(name) : isWaldeEventName(name);
+    if (!allowed) {
       return refuse(
         typeof name === 'string' && reservedOpPrefixOf(name) !== undefined
           ? `declares the trigger "${id.value}" with the reserved event name "${name}"; the prefixes ${RESERVED_OP_PREFIXES.join(' and ')} belong to the platform.`

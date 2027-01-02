@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
 import { type DeclaredTrigger, QueuedTriggerReader, isDeclaredTrigger } from '../queued-trigger-reader';
+import { WaldeWhatsApp } from '../channel-connectors';
 import { WaldeSchedule } from '../schedule';
 import { WaldeTrigger } from '../task-trigger';
 import { WaldeEvent } from '../walde-event';
@@ -62,6 +63,15 @@ describe('QueuedTriggerReader', () => {
     const reading = readerOf().readEvent(entryOf(WaldeTrigger.event('sent', { ...Placed, name })));
 
     expect(reading).toMatchObject({ error: { problem: expect.stringContaining(`with the reserved event name "${name}"`) } });
+  });
+
+  it('lets a task alone subscribe to an event of the platform', () => {
+    for (const event of [WaldeWhatsApp.Message, WaldeWhatsApp.Status]) {
+      const trigger = entryOf({ ...WaldeTrigger.event('on-whatsapp', Placed), event });
+
+      expect(readerOf('task').readEvent(trigger).unwrap()).toEqual({ id: 'on-whatsapp', event });
+      expect(readerOf('workflow').readEvent(trigger)).toMatchObject({ error: { problem: `declares the trigger "on-whatsapp" with the event "${event.name}"; only a task can subscribe to it, with a trigger of its own.` } });
+    }
   });
 });
 

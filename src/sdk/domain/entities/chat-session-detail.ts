@@ -1,5 +1,6 @@
 import type { ChatWorkflowRequestData } from '@walde.ai/ws-protocol';
 import type { ConversationAgentInfo, ConversationRunInfo } from './conversation-agent';
+import type { ChatCallLine, VoiceCall } from './voice-call';
 
 /**
  * One resolved quote an external-channel user message carried (spec
@@ -83,6 +84,13 @@ export interface ChatSessionDetail extends ConversationAgentInfo, ConversationRu
    * and from an older one: keep those that are known.
    */
   workflowRequests?: readonly ChatWorkflowRequest[];
+  /**
+   * The voice calls of the conversation. Absent when the platform could not
+   * read them, where calls are switched off, and from an older platform.
+   */
+  calls?: readonly VoiceCall[];
+  /** What was said in `calls`, absent when they are. */
+  callLines?: readonly ChatCallLine[];
 }
 
 /** The same as the frame `chat.workflow_request` brings, with its place in the conversation. */

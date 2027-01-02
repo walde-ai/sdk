@@ -1,6 +1,8 @@
 import { createHash } from 'crypto';
 import { createRequire } from 'module';
 import { realpathSync } from 'fs';
+import * as fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 import { performance } from 'perf_hooks';
 
@@ -10,7 +12,7 @@ import { AGENT_TASK_KIND } from '@/sdk/domain/entities/agent-task-name';
 import { FEED_GATE_TASK_KIND, FEED_GATE_TASK_NAME } from '@/sdk/domain/entities/feed-gate';
 import { WORKFLOW_UPGRADE_TASK_KIND } from '@/sdk/domain/entities/workflow/workflow-upgrade-task';
 import { WaldeConfigurationError, WaldeSystemError } from '@/sdk/domain/errors';
-import { PROGRAM_STARTING_MODULES, type BuiltinImport, BundleAgentInput, BundleTaskInput, BundleBuilderInput, BundleWorkflowUpgradeInput, CloudTaskBundle, IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
+import { PROGRAM_STARTING_MODULES, type BuiltinImport, type BundleContents, BundleAgentInput, BundleTaskInput, BundleBuilderInput, BundleWorkflowUpgradeInput, CloudTaskBundle, IBundleBuilder } from '@/sdk/domain/ports/out/bundle-builder';
 import { buildAgentDefinitionEntrySource, buildAgentEntrySource, buildStepDefinitionEntrySource } from '@/sdk/infra/adapters/agent-bundle-entry';
 import { connectorImportRefusalOf, connectorStubPlugin, type ConnectorStubFile } from '@/sdk/infra/adapters/connector-stub-plugin';
 import { findCloudPackageDirectory } from '@/sdk/infra/adapters/cloud-package-directory';
@@ -38,11 +40,8 @@ const TASK_ENTRY_NAMESPACE = 'walde-task-entry';
 const TASK_ENTRY_PREFIX = `${TASK_ENTRY_NAMESPACE}:`;
 /** A metafile input that is no file: `walde-task-entry:<task>`, `(disabled):<path>`. Two characters, so a drive letter is a path. */
 const NAMESPACED_INPUT_PATTERN = /^(?:\(disabled\)|[A-Za-z][\w-]+):/;
-/**
- * The directory esbuild names its outputs under. With `write: false` it is
- * never created; it only keys the output files.
- */
-const SCRATCH_OUTDIR_NAME = '.walde-push-bundles';
+/** The directory of the finished bundles, in the temporary directory of the machine. */
+const OUTPUT_DIRECTORY_PREFIX = 'walde-push-bundles-';
 
 export interface BundleBuilderParams {
   /** How many tasks one esbuild call bundles; the calls run one after another. */
@@ -474,9 +473,14 @@ function taskEntriesPlugin(entries: ReadonlyMap<string, PreparedEntry>): Plugin 
  * cloud package, so a bundle's bytes depend only on its sources and on where
  * each module sits relative to the cloud package: an unchanged task keeps
  * its hash from push to push.
+ *
+ * esbuild writes the bundles to a temporary directory, and this process reads
+ * one at a time to hash it. So the memory of a build follows the size of one
+ * call and not the number of tasks. `discard` removes the directory.
  */
 export class BundleBuilder implements IBundleBuilder {
   private readonly maxEntryPointsPerBuild: number;
+  private readonly outputDirectories: string[] = [];
 
   constructor(params: BundleBuilderParams = { maxEntryPointsPerBuild: MAX_BUNDLE_ENTRY_POINTS_PER_BUILD }) {
     if (!Number.isInteger(params.maxEntryPointsPerBuild) || params.maxEntryPointsPerBuild < 1) {
@@ -514,7 +518,8 @@ export class BundleBuilder implements IBundleBuilder {
     // before.
     const firstTaskDirectory = path.dirname(path.resolve((input.tasks[0] ?? entries[0].tasks[0]).filePath));
     const absWorkingDir = findCloudPackageDirectory(firstTaskDirectory) ?? firstTaskDirectory;
-    const outdir = path.join(absWorkingDir, SCRATCH_OUTDIR_NAME);
+    const outdir = await fs.mkdtemp(path.join(os.tmpdir(), OUTPUT_DIRECTORY_PREFIX));
+    this.outputDirectories.push(outdir);
 
     const bundlesByTask = new Map<string, CloudTaskBundle>();
     const definitionHashes = new Map<string, string>();
@@ -527,13 +532,12 @@ export class BundleBuilder implements IBundleBuilder {
       chunk(entries.filter((entry) => (entry.agentName !== undefined) === isOfAgents), this.maxEntryPointsPerBuild)
     ));
     for (const batch of batches) {
-      const result = await this.buildBatch({ batch, connectorFiles, absWorkingDir, outdir });
+      const { metafile } = await this.buildBatch({ batch, connectorFiles, absWorkingDir, outdir });
       for (const entry of batch) {
         const expectedPath = path.join(outdir, `${entry.key}.js`);
-        const output = result.outputFiles.find((file) => path.resolve(file.path) === expectedPath);
-        const described = Object.entries(result.metafile.outputs)
+        const described = Object.entries(metafile.outputs)
           .find(([outputPath]) => path.resolve(absWorkingDir, outputPath) === expectedPath);
-        if (!output || !described) {
+        if (!described) {
           throw new WaldeSystemError('esbuild produced no bundle for a task', undefined, {
             taskName: entry.tasks.map((task) => task.name).join(', '),
             filePath: entry.tasks[0].filePath,
@@ -543,7 +547,7 @@ export class BundleBuilder implements IBundleBuilder {
         // file, the source artifact alone: the control plane packages it into
         // the Lambda's ZIP, so the deploy target's contract stays out of the
         // SDK.
-        const bundle = output.contents;
+        const bundle = await fs.readFile(expectedPath);
         if (entry.shared && bundle.length > SHARED_BUNDLE_MAX_BYTES) {
           throw sharedBundleTooLarge(entry, bundle.length);
         }
@@ -556,6 +560,7 @@ export class BundleBuilder implements IBundleBuilder {
         const hash = bundleHash(bundle);
         if (entry.definitionOnly === true) {
           definitionHashes.set(entry.key, hash);
+          await fs.rm(expectedPath);
           continue;
         }
         debugLog('BundleBuilder produced bundle', {
@@ -566,18 +571,22 @@ export class BundleBuilder implements IBundleBuilder {
           hash,
           bundleBytes: bundle.length,
         });
+        const contents: BundleContents = Object.freeze({
+          size: bundle.length,
+          read: async (): Promise<Uint8Array> => await fs.readFile(expectedPath),
+        });
         for (const task of entry.tasks) {
           const reachable = entry.shared
-            ? inputsReachableFrom([task.filePath, ...entry.commonFilePaths], result.metafile, absWorkingDir)
+            ? inputsReachableFrom([task.filePath, ...entry.commonFilePaths], metafile, absWorkingDir)
             : undefined;
           bundlesByTask.set(task.name, {
             name: task.name,
             lambdaName: entry.lambdaName,
             hash,
-            bundle,
+            bundle: contents,
             sharedLambda: entry.shared,
             sourceFilePaths: sourceFilePathsOf(described[1], absWorkingDir, entry.sdkPackageDirectory, reachable),
-            builtinImports: builtinImportsOf(described[1], result.metafile, { absWorkingDir, sdkPackageDirectory: entry.sdkPackageDirectory, reachable }),
+            builtinImports: builtinImportsOf(described[1], metafile, { absWorkingDir, sdkPackageDirectory: entry.sdkPackageDirectory, reachable }),
           });
         }
       }
@@ -599,6 +608,10 @@ export class BundleBuilder implements IBundleBuilder {
       buildCalls: batches.length,
     });
     return bundles;
+  }
+
+  async discard(): Promise<void> {
+    await Promise.all(this.outputDirectories.splice(0).map(async (directory) => await fs.rm(directory, { recursive: true, force: true })));
   }
 
   /** The connectors with the names their files export, as esbuild reads them. */
@@ -635,7 +648,7 @@ export class BundleBuilder implements IBundleBuilder {
       format: 'cjs',
       target: 'node22',
       outdir,
-      write: false,
+      write: true,
       metafile: true,
       external: ['esbuild'],
       // Two modules of a bundle may declare one class name; each class keeps

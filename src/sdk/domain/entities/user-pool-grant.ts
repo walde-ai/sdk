@@ -8,7 +8,7 @@ import type { WaldeUserPoolClass } from './user-pool';
 export const USER_POOL_GRANT_KIND_NAME = 'user-pool' as const;
 
 /**
- * The eight capabilities a user-pool grant offers, by wire name.
+ * The nine capabilities a user-pool grant offers, by wire name.
  */
 export type UserPoolCapability =
   | 'read'
@@ -18,7 +18,8 @@ export type UserPoolCapability =
   | 'suspend'
   | 'revoke-sessions'
   | 'reset-password'
-  | 'delete';
+  | 'delete'
+  | 'link-accounts';
 
 /**
  * Canonical order of user-pool capabilities. Single source for grant sorting,
@@ -34,6 +35,7 @@ export const USER_POOL_CAPABILITIES: readonly UserPoolCapability[] = Object.free
   'revoke-sessions',
   'reset-password',
   'delete',
+  'link-accounts',
 ]);
 
 /**
@@ -49,11 +51,13 @@ export const USER_POOL_CAPABILITY_METHODS: Readonly<Record<UserPoolCapability, s
   'revoke-sessions': 'revokeSessions',
   'reset-password': 'resetPassword',
   delete: 'delete',
+  'link-accounts': 'linkAccounts',
 });
 
 /**
  * Maps each capability wire name to the exact Cognito IAM actions it unlocks
  * on the target user pool ARN (13 actions total, no extra actions).
+ * `link-accounts` has none: the task asks the platform, which checks the grant.
  */
 export const USER_POOL_CAPABILITY_IAM_ACTIONS: Readonly<Record<UserPoolCapability, readonly string[]>> =
   Object.freeze({
@@ -76,6 +80,7 @@ export const USER_POOL_CAPABILITY_IAM_ACTIONS: Readonly<Record<UserPoolCapabilit
     'revoke-sessions': Object.freeze(['cognito-idp:AdminUserGlobalSignOut']),
     'reset-password': Object.freeze(['cognito-idp:AdminResetUserPassword']),
     delete: Object.freeze(['cognito-idp:AdminDeleteUser']),
+    'link-accounts': Object.freeze([]),
   });
 
 /**
@@ -94,7 +99,8 @@ export type UserPoolOperationName =
   | 'enable'
   | 'signOut'
   | 'resetPassword'
-  | 'delete';
+  | 'delete'
+  | 'linkedAccounts';
 
 export interface UserPoolOperationSpec {
   readonly operation: UserPoolOperationName;
@@ -179,6 +185,11 @@ export const USER_POOL_OPERATIONS_TABLE: Readonly<Record<UserPoolOperationName, 
       requiredCapabilities: Object.freeze(['delete'] as readonly UserPoolCapability[]),
       cognitoActions: Object.freeze(['cognito-idp:AdminDeleteUser']),
     }),
+    linkedAccounts: Object.freeze({
+      operation: 'linkedAccounts' as const,
+      requiredCapabilities: Object.freeze(['link-accounts'] as readonly UserPoolCapability[]),
+      cognitoActions: Object.freeze([]),
+    }),
   });
 
 const USER_POOL_CLASS_SUFFIX = 'UserPool';
@@ -213,7 +224,7 @@ export function formatUserPoolCapabilityChain(capabilities: readonly UserPoolCap
 
 /**
  * A frozen grant over a `WaldeUserPool` subclass, built through
- * `<PoolClass>.grant()` and extended with any combination of the eight
+ * `<PoolClass>.grant()` and extended with any combination of the nine
  * capability methods.
  */
 export class WaldeUserPoolGrant<
@@ -281,6 +292,14 @@ export class WaldeUserPoolGrant<
     return new WaldeUserPoolGrant<TPoolClass, TCapability | 'delete'>(
       this.resource,
       [...this.capabilities, 'delete'],
+    );
+  }
+
+  /** Lets the handler link accounts on WhatsApp and Telegram to a user, list them, and end a link. */
+  linkAccounts(): WaldeUserPoolGrant<TPoolClass, TCapability | 'link-accounts'> {
+    return new WaldeUserPoolGrant<TPoolClass, TCapability | 'link-accounts'>(
+      this.resource,
+      [...this.capabilities, 'link-accounts'],
     );
   }
 }

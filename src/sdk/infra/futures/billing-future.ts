@@ -256,7 +256,7 @@ export class BillingInvoiceFuture extends Future<never, never> {
 
 /**
  * `admin.billing()` (spec issues/2026-12-19-stripe-billing, spec-02): the
- * tenant's plan, credits, card, details, and invoices, for account owners.
+ * tenant's plan, credits, card, details, and invoices.
  * Pure navigation; every leaf resolves through the `BillingRepository`
  * and is never mediated, because billing is live state.
  */

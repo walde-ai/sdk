@@ -71,7 +71,7 @@ export async function checkLocalAgents(params: CheckLocalAgentsParams): Promise<
   const agentFiles = await listAgentFiles(agentsDirectory);
   const projectConnectors = agentFiles.length === 0 ? [] : await readConnectors(connectorsDirectory);
   const project = new ReadAgentsModule(new AgentDefinitionReader(), new AgentProfileDefinitionReader())
-    .execute({ files: await loadModules(agentFiles), projectTools, projectSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, report });
+    .execute({ files: await loadModules(agentFiles), projectTools, projectSkills, projectConnectors, pushesNotes: true, pushesModelNeeds: true, pushesVoices: true, report });
   const { agents, profiles } = project;
   for (const { definition, filePath } of agents) {
     const { tools, skills } = composeAgent(definition);

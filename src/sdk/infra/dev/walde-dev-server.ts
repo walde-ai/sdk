@@ -7,6 +7,7 @@ import * as fs from 'fs/promises';
 import type { Dirent } from 'fs';
 import { pathToFileURL } from 'url';
 
+import type { AgentProfileDefinition } from '@/sdk/domain/entities/agent-definition';
 import { WaldeApi } from '@/sdk/domain/entities/api';
 import {
   type CloudApiAuthRule,
@@ -63,7 +64,8 @@ import {
   resolveDefaultUserPool,
 } from '@/sdk/domain/entities/user-pool-definition-reader';
 import { declaresRawRequest, rawRequestRefusal } from '@/sdk/domain/entities/raw-request';
-import { WaldeConfigurationError } from '@/sdk/domain/errors';
+import { WaldeConfigurationError, WaldeValidationError } from '@/sdk/domain/errors';
+import { STRIPE_EVENT_TYPES, WHATSAPP_MESSAGE_EVENT_NAME, WaldeCloudEvent, stripeEventName } from '@/sdk/domain/entities/walde-cloud-event';
 import { readApiPermissions } from '@/sdk/domain/interactors/cloud/read-api-permissions';
 import { validateCloudPermissions } from '@/sdk/domain/interactors/cloud/validate-cloud-permissions';
 import type { RuntimeUserPoolConfig } from '@/sdk/domain/ports/out/user-pool-config-source';
@@ -99,6 +101,7 @@ import {
   presetsDirectoryBeside,
   taskSourceKindOfDirectory,
   casesDirectoryBeside,
+  templatesDirectoryBeside,
   workflowsDirectoryBeside,
 } from '@/sdk/infra/adapters/cloud-source-files';
 import { type PresetDefinition, readPresetModule } from '@/sdk/domain/entities/preset-definition-reader';
@@ -125,7 +128,7 @@ import { isWaldeCallbackStepClass } from '@/sdk/domain/entities/workflow/walde-c
 import { isWaldeHumanStepClass } from '@/sdk/domain/entities/workflow/walde-human-step';
 import type { NamedTaskClass } from '@/sdk/domain/entities/workflow/workflow-definition-reader';
 import { SCHEDULE_BRAND, TRIGGER_BRAND, type WaldeScheduleValue } from '@/sdk/domain/entities/task-trigger';
-import { EVENT_BRAND, isWaldeEventName, reservedOpPrefixOf } from '@/sdk/domain/entities/walde-event';
+import { EVENT_BRAND, isSubscribableEventName, reservedOpPrefixOf } from '@/sdk/domain/entities/walde-event';
 import { EVENT_NAME_MAX_LENGTH, EVENT_NAME_PATTERN } from '@/sdk/domain/entities/walde-event';
 import { describeSchedule } from '@/sdk/domain/entities/schedule';
 import type { TaskExecutionOutcome } from '@/sdk/domain/entities/task-outcome';
@@ -164,8 +167,20 @@ import type { LocalEventSubscriber } from '@/sdk/infra/dev/local-event-dispatche
 import { OutcomeRecordingAdapter } from '@/sdk/infra/dev/outcome-recording-adapter';
 import { localTaskHost, withTaskTimeout } from '@/sdk/infra/dev/run-with-task-timeout';
 import { LocalCaseCategories } from '@/sdk/infra/dev/local-case-categories';
+import { LocalWhatsAppTemplates } from '@/sdk/infra/dev/local-whatsapp-templates';
 import { LocalEngineLoader } from '@/sdk/infra/dev/workflows/local-engine-loader';
 import type { LocalStepTask } from '@/sdk/infra/dev/workflows/local-step-runner';
+import { localTaskSite } from '@/sdk/infra/dev/local-task-site';
+import { LocalStripe } from '@/sdk/infra/dev/stripe/local-stripe';
+import { readLocalStripeKeys } from '@/sdk/infra/dev/stripe/local-stripe-keys';
+import { STRIPE_ADDRESS } from '@/sdk/infra/dev/stripe/stripe-test-api';
+import { LocalLinkPage } from '@/sdk/infra/dev/local-link-page';
+import { businessNameOfPool, LOCAL_LINK_ROUTE_PREFIX, LocalSiteUserAccountsFactory } from '@/sdk/infra/dev/local-site-user-accounts';
+import { LocalRunUsage } from '@/sdk/infra/dev/local-run-usage';
+import { LocalStaffNotifications } from '@/sdk/infra/dev/local-staff-notifications';
+import { LocalWhatsApp } from '@/sdk/infra/dev/local-whatsapp';
+import { LOCAL_WHATSAPP_ROUTE } from '@/sdk/infra/adapters/local-whatsapp-http-client';
+import type { LocalWhatsAppMessage } from '@/sdk/domain/ports/out/local-whatsapp-client';
 import { LocalTaskCaseRepositoryFactory } from '@/sdk/infra/dev/workflows/local-task-case-repository-factory';
 import type { LocalWorkflowRoutes } from '@/sdk/infra/dev/workflows/local-workflow-routes';
 import { LocalWorkflowRuntime } from '@/sdk/infra/dev/workflows/local-workflow-runtime';
@@ -181,6 +196,12 @@ import {
   setDefaultWaldeFilesTargetSigner,
   setDefaultWaldeStoreEngineFactory,
   setDefaultWaldeTaskCaseRepositoryFactory,
+  setDefaultWaldeTaskSiteFactory,
+  setDefaultWaldeStripeGatewayFactory,
+  setDefaultSiteUserAccountsFactory,
+  setDefaultRunUsageGatewayFactory,
+  setDefaultStaffNotificationGatewayFactory,
+  setDefaultWaldeWhatsAppGatewayFactory,
   setDefaultWaldeUserPoolAdminEngineFactory,
   setLocalEventDispatcher,
 } from '@/sdk/make-walde-cloud';
@@ -195,6 +216,9 @@ interface LoadedLocalTool {
 
 /** What publishes an event the event route delivers: the terminal, through `walde event emit`. */
 const CLI_EVENT_SOURCE = 'cli';
+
+/** What an event of the platform names as its publisher, as on a deployed site. */
+const PLATFORM_EVENT_SOURCE = 'walde';
 
 interface WaldeDevServerResponse {
   payload: unknown;
@@ -280,6 +304,9 @@ function describeOutcome(document: TriggerRunDocument): string {
 
 /** How a `Local trigger:` line says a trigger is delivered by hand: a schedule runs, an event is emitted. */
 function triggerDeliveryHint(localTask: { readonly taskName: string }, trigger: LocalTrigger): string {
+  if (trigger.eventName === WHATSAPP_MESSAGE_EVENT_NAME) {
+    return 'receive: walde whatsapp receive "Hello" --from +393335550123';
+  }
   if (trigger.kind === 'event') {
     return `emit: walde event emit ${trigger.eventName} --data '{…}'`;
   }
@@ -324,6 +351,8 @@ export interface WaldeDevServerTasksParams {
   port: number;
   /** The file of the workflow engine, for a test of a build that does not have it. The one of this package when omitted. */
   localEngineFile?: string;
+  /** Where a test answers in the place of Stripe. Stripe's own address when omitted. */
+  stripeAddress?: string;
 }
 
 /** The parameters the server took while every task was a Cloud API: one APIs directory. */
@@ -396,6 +425,8 @@ export class WaldeDevServer {
   private readonly poolTasks: LocalPoolTask[] = [];
   private readonly routeAuthRules: Map<string, CloudApiAuthRule>;
   private localUserPools: readonly LoadedLocalUserPool[] = [];
+  /** Read last, so a request has them and a module that loads has not. */
+  private agentProfiles: readonly AgentProfileDefinition[] = [];
   private presets: readonly PresetDefinition[] = [];
   private localAuthServer: LocalAuthServer | null = null;
   private fileStores: ReadonlyMap<string, FilesDefinition> = new Map();
@@ -406,6 +437,16 @@ export class WaldeDevServer {
   private localFilesSigner: LocalFilesTargetSigner | null = null;
   private localFeeds: LocalFeeds | null = null;
   private httpServer: http.Server | null = null;
+  /** Installed for the handlers of this process at the start. */
+  private readonly whatsApp = new LocalWhatsApp({ now: () => new Date(), newId: randomUUID, print: (line) => console.log(line) });
+  /** What the tasks and the page that stands for the phone read of the linked accounts. */
+  private readonly linkedAccounts = {
+    pools: (): readonly LocalUserPoolStore[] => this.localUserPools.map(({ store }) => store),
+    businessName: async (pool: string): Promise<string | null> => businessNameOfPool(this.agentProfiles, pool),
+    now: (): Date => new Date(),
+  };
+  /** Null until the start has read the file of the keys. */
+  private stripe: LocalStripe | null = null;
 
   constructor(private readonly params: WaldeDevServerParams) {
     this.tasksDirectories = isLegacyParams(params) ? [params.apisDirectory] : params.tasksDirectories;
@@ -424,6 +465,7 @@ export class WaldeDevServer {
   }
 
   async start(): Promise<void> {
+    const startedAtMs = Date.now();
     this.configureLocalNotificationRelay();
     await this.configureLocalEnvironment();
     this.presets = await this.loadPresets();
@@ -445,11 +487,17 @@ export class WaldeDevServer {
     // it loads must find the dispatcher installed.
     this.installLocalEventDispatcher();
     this.installLocalCases();
+    setDefaultWaldeWhatsAppGatewayFactory(this.whatsApp);
+    setDefaultWaldeTaskSiteFactory(() => localTaskSite(path.dirname(this.params.environmentFile)));
+    setDefaultStaffNotificationGatewayFactory(new LocalStaffNotifications({ newId: randomUUID, print: (line) => console.log(line) }));
+    setDefaultSiteUserAccountsFactory(new LocalSiteUserAccountsFactory({ ...this.linkedAccounts, port: this.params.port }));
+    setDefaultRunUsageGatewayFactory(new LocalRunUsage({ now: () => new Date(), print: (line) => console.log(line) }));
     const feedBroker = this.installLocalFeedBroker();
     const feedDefinitions = await this.loadFeeds();
     await this.loadTasks();
     // As in the push: after the tasks and before the workflows, which use them.
     const caseCategories = await new LocalCaseCategories(casesDirectoryBeside(this.params.storesDirectory)).load();
+    this.whatsApp.templates = await new LocalWhatsAppTemplates(templatesDirectoryBeside(this.params.storesDirectory)).load();
     this.validateRoutePermissions(storeDefinitions, chartDefinitions, ledgerDefinitions, filesDefinitions, feedDefinitions);
     this.validateAndSummarizeRouteAuth();
     await new LocalContainerPools(new BundleBuilder({ maxEntryPointsPerBuild: MAX_BUNDLE_ENTRY_POINTS_PER_BUILD }), LOCAL_SITE_ID)
@@ -473,6 +521,7 @@ export class WaldeDevServer {
       projectSkills: this.localSkills.definitions(),
       displayPath: (filePath: string): string => this.displayPath(filePath),
     });
+    this.agentProfiles = localSteps.profiles;
     await this.loadWorkflows(localSteps, caseCategories);
 
     const server = http.createServer(async (request, response) => {
@@ -492,10 +541,12 @@ export class WaldeDevServer {
       });
     });
     await this.workflows.recover();
+    this.followStripe(startedAtMs);
   }
 
   async stop(): Promise<void> {
     this.workflows.stop();
+    this.stripe?.stop();
     this.localSkills?.stop();
     if (this.httpServer === null) {
       return;
@@ -505,6 +556,31 @@ export class WaldeDevServer {
     this.localFeeds?.stop();
     await new Promise<void>((resolve) => {
       server.close(() => resolve());
+    });
+  }
+
+  /** Runs beside the server, which does not wait for Stripe. */
+  private followStripe(startedAtMs: number): void {
+    const names = new Map(STRIPE_EVENT_TYPES.map((type) => [stripeEventName(type), type]));
+    const heard = [...this.localTriggerTasks.values()]
+      .map(({ triggers }) => triggers.flatMap(({ eventName }) => names.get(eventName ?? '') ?? []))
+      .filter((types) => types.length > 0);
+    // The lines of Stripe say what happened, so the dispatcher writes none.
+    const dispatcher = this.localEventDispatcherOver(() => undefined);
+    void this.stripe?.start({
+      startedAtMs,
+      receivers: {
+        tasks: heard.length,
+        types: [...new Set(heard.flat())],
+        deliver: async (event) => {
+          const { envelope } = WaldeCloudEvent.forApplication({ siteId: LOCAL_SITE_ID, name: stripeEventName(event.type), data: { ...event }, id: event.id, time: event.createdAt, source: PLATFORM_EVENT_SOURCE });
+          for (const { task, outcome, deadLetter } of await dispatcher.dispatch({ envelope })) {
+            console.log(`[stripe] ${event.type} ${event.id} -> ${task}: ${describeTriggerOutcome(outcome, deadLetter)}`);
+          }
+        },
+      },
+    }).catch((error: unknown) => {
+      console.log(`Stripe: walde dev no longer reads events: ${error instanceof Error ? error.message : String(error)}`);
     });
   }
 
@@ -527,7 +603,12 @@ export class WaldeDevServer {
    * dispatch, since they are loaded after this runs.
    */
   private installLocalEventDispatcher(): void {
-    this.eventDispatcher = new LocalEventDispatcher({
+    this.eventDispatcher = this.localEventDispatcherOver((line) => console.log(line));
+    setLocalEventDispatcher(this.eventDispatcher);
+  }
+
+  private localEventDispatcherOver(log: (line: string) => void): LocalEventDispatcher {
+    return new LocalEventDispatcher({
       workflows: this.workflows,
       subscribers: (): readonly LocalEventSubscriber[] => [...this.localTriggerTasks.values()]
         .map((localTask) => ({
@@ -542,8 +623,8 @@ export class WaldeDevServer {
       userPools: (): readonly WaldeUserPoolClass[] => this.localUserPools.map((entry) => entry.definition.poolClass),
       deadLetterRoot: this.deadLetterRoot(),
       displayPath: (targetPath: string): string => this.displayPath(targetPath),
+      log,
     });
-    setLocalEventDispatcher(this.eventDispatcher);
   }
 
   /**
@@ -590,12 +671,28 @@ export class WaldeDevServer {
         localFilePath: shownPath,
       }),
     );
-    if (!parsed.exists) {
+    if (parsed.exists) {
+      const nameList = parsed.names.length > 0 ? parsed.names.join(', ') : '(empty)';
+      console.log(`Local environment: loaded ${parsed.names.length} entries from ${shownPath} (${nameList})`);
+    } else {
       console.log(`Local environment: no local configuration file found (${shownPath}).`);
-      return;
     }
-    const nameList = parsed.names.length > 0 ? parsed.names.join(', ') : '(empty)';
-    console.log(`Local environment: loaded ${parsed.names.length} entries from ${shownPath} (${nameList})`);
+    this.installLocalStripe(parsed.entries, shownPath);
+  }
+
+  /** @throws WaldeConfigurationError for a live key, which ends the start */
+  private installLocalStripe(entries: ReadonlyMap<string, string>, keysFile: string): void {
+    this.stripe = new LocalStripe({
+      keys: readLocalStripeKeys(entries),
+      keysFile,
+      siteId: LOCAL_SITE_ID,
+      address: ('stripeAddress' in this.params ? this.params.stripeAddress : undefined) ?? STRIPE_ADDRESS,
+      fetchImpl: async (input, init) => await globalThis.fetch(input, init),
+      nowMs: () => Date.now(),
+      print: (line) => console.log(line),
+      pause: async (ms, signal) => { await pause(ms, undefined, { signal }).catch(() => undefined); },
+    });
+    setDefaultWaldeStripeGatewayFactory(this.stripe);
   }
 
   /**
@@ -1472,8 +1569,8 @@ export class WaldeDevServer {
    * with its messages: two triggers of one task never share an id, an id
    * is well formed, a schedule carries the brand of the builder and a spec
    * the platform's rule accepts, and an event carries the brand of
-   * `WaldeEvent.define` and a name that is well formed and reserved to
-   * nobody, subscribed to by no sibling trigger of the task.
+   * `WaldeEvent.define` and a name that is well formed and open to tasks,
+   * subscribed to by no sibling trigger of the task.
    */
   private localTriggersOf(instance: RuntimeTaskInstance, taskName: string, filePath: string): readonly LocalTrigger[] {
     const declared = (instance as { triggers?: unknown }).triggers;
@@ -1549,7 +1646,7 @@ export class WaldeDevServer {
       );
     }
     const name = definition.name;
-    if (typeof name !== 'string' || !isWaldeEventName(name)) {
+    if (typeof name !== 'string' || !isSubscribableEventName(name)) {
       const reserved = typeof name === 'string' ? reservedOpPrefixOf(name) : undefined;
       throw new WaldeConfigurationError(
         reserved !== undefined
@@ -1749,6 +1846,11 @@ export class WaldeDevServer {
       return;
     }
 
+    if (pathname.startsWith(LOCAL_LINK_ROUTE_PREFIX) && method === 'GET') {
+      await this.handleLinkPage(pathname.slice(LOCAL_LINK_ROUTE_PREFIX.length), response);
+      return;
+    }
+
     if (pathname.startsWith(LOCAL_FILES_ROUTE_PREFIX)) {
       await this.handleFilesRequest(request, requestPath, method, response);
       return;
@@ -1756,6 +1858,11 @@ export class WaldeDevServer {
 
     if (pathname.startsWith(LOCAL_EVENTS_ROUTE_PREFIX)) {
       await this.handleEventRequest(pathname, method, request, response);
+      return;
+    }
+
+    if (pathname === LOCAL_WHATSAPP_ROUTE && method === 'POST') {
+      await this.handleWhatsAppRequest(request, response);
       return;
     }
 
@@ -1843,13 +1950,7 @@ export class WaldeDevServer {
    * answers a local command alone and never sends a CORS header.
    */
   private async handleToolRequest(pathname: string, method: string, request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
-    const answer = (statusCode: number, body: unknown): void => {
-      response.statusCode = statusCode;
-      response.setHeader('Content-Type', 'application/json');
-      response.setHeader('Cache-Control', 'no-store');
-      response.end(JSON.stringify(body));
-      this.logRequest(pathname, statusCode);
-    };
+    const answer = this.answerToCommand(pathname, response);
     if (!isLocalDevCaller(request)) {
       answer(403, { code: 'not-local', error: 'This route answers only to a Walde command on this machine.' });
       return;
@@ -1934,7 +2035,11 @@ export class WaldeDevServer {
     if (!isJsonObject(data)) {
       return { kind: 'refused', status: 400, refusal: { code: 'invalid-body', error: 'The body of an event publication must be a JSON object: the payload of the event.' } };
     }
+    return { kind: 'delivered', document: await this.publishFromTerminal(eventName, data) };
+  }
 
+  /** Publishes an event as `cli`, and answers what each subscriber did. */
+  private async publishFromTerminal(eventName: string, data: Record<string, unknown>): Promise<LocalEventDispatchDocument> {
     const now = new Date();
     const envelope = buildLocalApplicationEventEnvelope({ name: eventName, data, source: CLI_EVENT_SOURCE, now });
     if (this.eventDispatcher === null) {
@@ -1942,13 +2047,69 @@ export class WaldeDevServer {
     }
     const { delivered, started } = await this.eventDispatcher.publish({ envelope });
     return {
-      kind: 'delivered',
-      document: {
-        eventId: envelope.id ?? '',
-        ...(started.length === 0 ? {} : { started: started.map(({ workflow, caseReference }) => ({ workflow, caseReference })) }),
-        delivered: delivered.map((delivery) => ({ task: delivery.task, triggerId: delivery.triggerId, outcome: delivery.outcome, ...(delivery.deadLetter !== undefined ? { deadLetter: delivery.deadLetter } : {}) })),
-      },
+      eventId: envelope.id ?? '',
+      ...(started.length === 0 ? {} : { started: started.map(({ workflow, caseReference }) => ({ workflow, caseReference })) }),
+      delivered: delivered.map((delivery) => ({ task: delivery.task, triggerId: delivery.triggerId, outcome: delivery.outcome, ...(delivery.deadLetter !== undefined ? { deadLetter: delivery.deadLetter } : {}) })),
     };
+  }
+
+  /** Answers a command on this machine, without a CORS header. */
+  private answerToCommand(pathname: string, response: http.ServerResponse): (statusCode: number, body: unknown) => void {
+    return (statusCode, body) => {
+      response.statusCode = statusCode;
+      response.setHeader('Content-Type', 'application/json');
+      response.setHeader('Cache-Control', 'no-store');
+      response.end(JSON.stringify(body));
+      this.logRequest(pathname, statusCode);
+    };
+  }
+
+  /**
+   * The page of a link code, `GET /_walde/link/<code>`, which stands for the
+   * phone of a pool user. The first visit links an account. The log names the
+   * route without the code, which is as good as the account until it is used.
+   */
+  private async handleLinkPage(code: string, response: http.ServerResponse): Promise<void> {
+    try {
+      const { status, html } = await new LocalLinkPage(this.linkedAccounts).open(code);
+      response.statusCode = status;
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.setHeader('Cache-Control', 'no-store');
+      response.end(html);
+      this.logRequest(LOCAL_LINK_ROUTE_PREFIX, status);
+    } catch (error) {
+      this.writeJsonResponse(response, 500, { payload: {}, metadata: { error: error instanceof Error ? error.message : 'Unexpected error' } });
+      this.logRequest(LOCAL_LINK_ROUTE_PREFIX, 500);
+    }
+  }
+
+  /**
+   * The WhatsApp route, which `walde whatsapp receive` posts to: a message of
+   * a customer, as JSON, for the tasks and workflows that subscribe to
+   * `WaldeWhatsApp.Message`. It answers what the event route does. The body
+   * can hold a file and starts the code of the project, so only a command on
+   * this machine may call it.
+   */
+  private async handleWhatsAppRequest(request: http.IncomingMessage, response: http.ServerResponse): Promise<void> {
+    const answer = this.answerToCommand(LOCAL_WHATSAPP_ROUTE, response);
+    if (!isLocalDevCaller(request)) {
+      answer(403, { code: 'not-local', error: 'This route answers only to a Walde command on this machine.' });
+      return;
+    }
+    const hasReceiver = this.workflows.subscribedEvents.includes(WHATSAPP_MESSAGE_EVENT_NAME)
+      || [...this.localTriggerTasks.values()].some(({ triggers }) => triggers.some(({ eventName }) => eventName === WHATSAPP_MESSAGE_EVENT_NAME));
+    if (!hasReceiver) {
+      answer(404, { code: 'no-receiver', error: 'no task receives WhatsApp messages.' });
+      return;
+    }
+    try {
+      const message = JSON.parse(await this.readRawBody(request) ?? '') as LocalWhatsAppMessage;
+      const payload = this.whatsApp.receive(message);
+      answer(200, await this.publishFromTerminal(WHATSAPP_MESSAGE_EVENT_NAME, { ...payload }));
+    } catch (error) {
+      const refused = error instanceof WaldeValidationError || error instanceof SyntaxError;
+      answer(refused ? 400 : 500, { code: refused ? 'invalid-body' : 'failed', error: error instanceof Error ? error.message : 'Unexpected error' });
+    }
   }
 
   /**

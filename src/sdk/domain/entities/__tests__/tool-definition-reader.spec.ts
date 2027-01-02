@@ -5,6 +5,7 @@ import { WaldeConfigurationError } from '@/sdk/domain/errors';
 
 import { WaldeModel } from '../model-capability';
 import { WaldeStore } from '../store';
+import { WaldeStripe } from '../stripe';
 import { WaldeTool } from '../tool';
 import { ToolDefinitionReader } from '../tool-definition-reader';
 
@@ -69,6 +70,7 @@ describe('ToolDefinitionReader', () => {
       [`the needs ${JSON.stringify(needs)}`, toolWith({ needs }), FILE, `${SHOWN}: "needs" of tool "get-order" must list WaldeModel.IMAGES or WaldeModel.PDFS, each once.`] as const
     )),
     ['an environment', toolWith({ environment: {} }), FILE, `${SHOWN}: tool "get-order" declares "environment". A tool reads no variable and no secret; write a connector for a service that needs a key.`],
+    ['a grant on Stripe', toolWith({ permissions: [WaldeStripe.grant().read()] }), FILE, `${SHOWN}: tool "get-order" grants Stripe. A tool of an agent cannot use the Stripe account of the stage. Call Stripe from a task or an API.`],
     ['an input that is no object', toolWith({ inputSchema: z.string() }), FILE, `${SHOWN}: "inputSchema" of tool "get-order" must describe an object.`],
     ['a schema that cannot be expressed', toolWith({ inputSchema: z.object({ at: z.date() }) }), FILE, `${SHOWN}: "inputSchema" of tool "get-order" cannot be exported completely to JSON Schema: Date cannot be represented in JSON Schema.`],
     ['a library without the export', toolWith({ inputSchema: { safeParse: () => ({ success: true }) } }), FILE, `${SHOWN}: "inputSchema" of tool "get-order" has no JSON Schema export. Use zod 4.2.0 or later.`],

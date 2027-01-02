@@ -1,11 +1,12 @@
 import type { WaldeRecipient } from './auth/walde-user';
+import type { CaseUser } from './case/walde-case';
 import { CHANNEL_CONNECTOR_TOOL, ChannelConnectorUse, type ConversationChannel, type WaldeChannelConnector } from './channel-connectors';
 import { cloudFileError } from './cloud-class-file';
 import { connectorToolLabelOf } from './connector-naming';
 import type { WaldeConnectorClass } from './connector';
 import type { ConnectorUse } from './connector-use';
 import type { JsonSchemaDocument } from './json-schema/export-json-schema';
-import { type JsonSchemaPart, type JsonSchemaShape, branchesOf, objectShapeOfDocument, shapeOf } from './json-schema/json-schema-part';
+import { type JsonSchemaObjectShape, type JsonSchemaPart, type JsonSchemaShape, branchesOf, objectShapeOfDocument, shapeOf } from './json-schema/json-schema-part';
 import type { ConnectorUser } from './resolve-run-connectors';
 import { parseWaldeDuration } from './walde-duration';
 
@@ -115,7 +116,7 @@ function warmSecondsOf({ channel, options }: Entry, refuse: (message: string) =>
   return seconds;
 }
 
-function recipientOf({ label, to }: Entry, { owner, inputJsonSchema, refuse }: {
+function recipientOf({ channel, label, to }: Entry, { owner, inputJsonSchema, refuse }: {
   readonly owner: string;
   readonly inputJsonSchema: JsonSchemaDocument | null;
   readonly refuse: (message: string) => Error;
@@ -131,46 +132,60 @@ function recipientOf({ label, to }: Entry, { owner, inputJsonSchema, refuse }: {
     throw refuse(`${label} of ${owner} needs "to", the person the agent may write to.`);
   }
   if (inputJsonSchema !== null) {
-    checkField({ field, owner, inputJsonSchema, refuse });
+    checkField({ field, channel, owner, inputJsonSchema, refuse });
   }
   return Object.freeze({ kind, field });
 }
 
-function checkField({ field, owner, inputJsonSchema, refuse }: {
+function checkField({ field, channel, owner, inputJsonSchema, refuse }: {
   readonly field: string;
+  readonly channel: ConversationChannel;
   readonly owner: string;
   readonly inputJsonSchema: JsonSchemaDocument;
   readonly refuse: (message: string) => Error;
 }): void {
   const input = objectShapeOfDocument(inputJsonSchema);
   const fields = input?.fields ?? new Map<string, JsonSchemaPart>();
-  const canName = (name: string): boolean => input?.required.has(name) === true && branchesOf(fields.get(name)!).every((branch) => namesUser(shapeOf(branch)));
+  // A user of a user pool has an account on a phone, and no hub.
+  const canBePoolUser = channel !== 'hub';
+  const canName = (name: string): boolean => input?.required.has(name) === true && branchesOf(fields.get(name)!).every((branch) => {
+    const shape = shapeOf(branch);
+    return namesUser(shape) || (canBePoolUser && namesPoolUser(shape));
+  });
   if (!fields.has(field)) {
     const candidates = [...fields.keys()].filter(canName);
     const hint = candidates.length === 0 ? 'None of its fields can name a user.' : `The fields that can name a user are: ${candidates.join(', ')}.`;
     throw refuse(`WaldeUser.fromInput(${JSON.stringify(field)}) names no field of the input of ${owner}. ${hint}`);
   }
   if (!canName(field)) {
-    throw refuse(`the input field "${field}" of ${owner} must be a required text, or a required object { scope: 'walde', userId }.`);
+    throw refuse(`the input field "${field}" of ${owner} must be a required text, or a required object { scope: 'walde', userId }${canBePoolUser ? " or { scope: 'pool', pool, userId }" : ''}.`);
   }
 }
 
-/** Whether every value of a shape can be an address, or a user in the form that a case names one. */
+/** Whether every value of a shape can be an address, or a Walde user in the form that a case names one. */
 function namesUser(shape: JsonSchemaShape): boolean {
-  if (shape.kind !== 'object') {
-    return isText(shape);
-  }
-  const { fields, required } = shape;
+  return shape.kind === 'object' ? canHaveScope(shape, 'walde') && hasText(shape, 'userId') : isText(shape);
+}
+
+/** Whether every value of a shape can be a user of a user pool, in the form that a case names one. */
+function namesPoolUser(shape: JsonSchemaShape): boolean {
+  return shape.kind === 'object' && canHaveScope(shape, 'pool') && hasText(shape, 'pool') && hasText(shape, 'userId');
+}
+
+function canHaveScope({ fields, required }: JsonSchemaObjectShape, wanted: CaseUser['scope']): boolean {
   const scope = fields.get('scope');
-  const userId = fields.get('userId');
-  return scope !== undefined && userId !== undefined && required.has('scope') && required.has('userId')
-    && branchesOf(scope).some((branch) => canBeWalde(shapeOf(branch))) && branchesOf(userId).every((branch) => isText(shapeOf(branch)));
+  return scope !== undefined && required.has('scope') && branchesOf(scope).some((branch) => canBe(shapeOf(branch), wanted));
+}
+
+function hasText({ fields, required }: JsonSchemaObjectShape, name: string): boolean {
+  const part = fields.get(name);
+  return part !== undefined && required.has(name) && branchesOf(part).every((branch) => isText(shapeOf(branch)));
 }
 
 function isText(shape: JsonSchemaShape): boolean {
   return shape.kind === 'string' || (shape.kind === 'values' && shape.values.every((value) => typeof value === 'string'));
 }
 
-function canBeWalde(shape: JsonSchemaShape): boolean {
-  return shape.kind === 'string' || (shape.kind === 'values' && shape.values.includes('walde'));
+function canBe(shape: JsonSchemaShape, text: string): boolean {
+  return shape.kind === 'string' || (shape.kind === 'values' && shape.values.includes(text));
 }
